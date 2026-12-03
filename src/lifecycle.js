@@ -1,0 +1,396 @@
+/* 聚言 PolyChat — 回复生命周期：runProvider/sendPrompt/retry/抓取/持久化/stale 修复/导出 *
+ * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
+'use strict';
+  async function runProvider(p, round, payload, timeoutMs) {
+    const rt = RT[p.id];
+    const r = round.replies[p.id];
+    rt.busy = true; patchCard(p.id);
+    const finish = (status, text, error) => {
+      r.status = status;
+      if (text !== undefined) r.text = text;
+      r.error = error;
+      rt.busy = false; patchCard(p.id);
+      // Harness 循环期间协议原文不上屏：由 hxDrive 收敛为思考/终答后统一渲染，避免卡片高度来回跳
+      if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
+      persistHistory();
+    };
+    try {
+      if (!rt.wv) connect(p);
+      // 等待 dom-ready（最多 20s）
+      for (let i = 0; i < 40 && !rt.ready; i++) await sleep(500);
+      if (!rt.ready) throw new Error('站点尚未加载完成');
+      // 直接探测一次（pollOne 在 busy 时会跳过）
+      const pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
+      const onLogin = (p.loginHosts || []).some((h) => pre.url.includes(h));
+      if (onLogin || (!pre.loggedIn && pre.loginHint)) throw new Error('未登录：请先在站点窗口完成登录');
+      if (!pre.loggedIn) throw new Error('站点加载受限（网络/地区），可尝试刷新或更换站点');
+
+      const sendRes = await execGuest(rt.wv,
+        '(' + guestSend.toString() + ')(' + JSON.stringify(cfgOf(p)) + ',' + JSON.stringify(payload) + ')', 30000);
+      if (!sendRes || !sendRes.ok) throw new Error(sendRes && sendRes.error === 'NO_COMPOSER' ? '找不到输入框：请在「调校」中更新选择器' : '注入失败');
+      const before = sendRes.before || 0;
+
+      const t0 = Date.now();
+      const baseText = pre.text || '';
+      const baseStop = !!pre.stopVisible;
+      let lastText = '', lastHtml = '', stable = 0;
+      while (Date.now() - t0 < timeoutMs) {
+        await sleep(800);
+        let s;
+        try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); }
+        catch (_) { continue; }
+        // 「有新内容」= 回复节点增多，或末条回复文本相对发送前发生变化
+        const changed = s.count > before || (!!s.text && s.text !== baseText);
+        // 停止按钮只有在「发送后才出现」时才作为生成中信号；
+        // 选择器误匹配到常驻元素（发送前就可见）时忽略它，避免永远等待
+        const stopVeto = s.stopVisible && !baseStop;
+        if (s.text && changed) {
+          if (s.text === lastText) stable++; else { stable = 0; lastText = s.text; lastHtml = s.html || ''; }
+          r.text = s.text; r.html = s.html || ''; r.status = 'streaming';
+          if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
+        }
+        const idleReady = s.composerEmpty && s.sendState !== 'disabled';
+        // 完成：有新内容 + 文本连续 3 次稳定 + 无有效停止信号
+        if (changed && lastText && !stopVeto && stable >= 3) {
+          rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml);
+          finish('done', lastText);
+          return;
+        }
+        // 兜底：停止按钮残留可见，但文本已长时间稳定且输入区空闲 → 视为完成
+        if (changed && lastText && stopVeto && stable >= 8 && idleReady) {
+          rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml);
+          finish('done', lastText);
+          return;
+        }
+        // 25s 仍无新内容且输入框没清空 → 发送未生效
+        if (!changed && Date.now() - t0 > 25000 && !s.composerEmpty) {
+          throw new Error('发送未生效：站点可能改版或需要人机验证，请打开站点窗口手动发送后点「抓取」');
+        }
+      }
+      if (lastText) { rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml); finish('done', lastText + '\n\n[等待超时，以上为已生成部分]'); }
+      else throw new Error('等待回复超时');
+    } catch (e) {
+      finish('failed', r.text || '', e.message || String(e));
+    }
+  }
+
+  async function sendPrompt(rawPrompt, atts, targets) {
+    if (sending) { toast('上一轮仍在生成中，请稍候', 'warn'); return; }
+    const prompt = (rawPrompt || '').trim();
+    if (!prompt && !atts.length) { toast('先输入问题或添加附件', 'warn'); return; }
+    targets = targets || [...joined].filter((id) => PROVIDERS.some((p) => p.id === id));
+    if (!targets.length) { toast('请先在「链接窗口」勾选至少一个「参与聚合」的站点', 'warn'); openLink(); return; }
+
+    const prevRound = history.length ? history[history.length - 1] : null;
+    const hxOn = $('#hxToggle').checked;
+    const payload = buildPayload(prompt, atts, hxOn ? null : prevRound);
+    if (hxOn) {
+      // Harness 模式：附带环境感知 + 工具协议，让 LLM 返回可执行查询命令而非纸面建议
+      const envLine = await hxEnvLine().catch(() => '');
+      payload.text = '提示：本机查询类需求（磁盘/目录/版本等）优先只读工具或只读命令（如 shell.exec{"cmd":"dir C:\\\\"}，输出末尾含剩余字节）；复杂目标先拆解成多步只读查询，逐步核实后再给终答。\n' +
+        hxProtocol(payload.text, envLine, $('#agMem').checked ? agentMemLine() : '', HX_MAX, HX_PHASES);
+      payload.ctxSrc = '';
+    }
+    const round = {
+      id: 'r' + (roundSeq++), ts: now(), prompt: prompt || '(仅附件)',
+      ctx: hxOn ? false : $('#ctxToggle').checked && !!prevRound,
+      ctxSrc: payload.ctxSrc || '',
+      hx: hxOn ? {} : undefined,
+      atts: atts.map((a) => ({ name: a.name, kind: a.kind, size: a.size, dataUrl: a.kind === 'image' && a.dataUrl && a.dataUrl.length < 400000 ? a.dataUrl : undefined })),
+      replies: {}
+    };
+    targets.forEach((pid) => { round.replies[pid] = { status: 'queued', text: '' }; });
+    history.push(round);
+    renderRound(round, true);
+    persistHistory();
+
+    sending = true;
+    $('#sendBtn').disabled = true;
+    setActivity('send', { icon: ICONS.external, label: '聚合发送', detail: targets.length + ' 个站点生成中', state: 'run', target: { tab: 'aggregate', rid: round.id } });
+    const timeoutMs = parseInt($('#timeoutSel').value, 10) * 1000;
+    const jobs = targets.map((pid) => {
+      const p = PROVIDERS.find((x) => x.id === pid);
+      return async () => {
+        await ensureBindingNav(pid);
+        // Harness 首轮也静默：协议 JSON 不糊上屏，收敛后由 hxDrive 渲染思考/终答
+        if (round.hx) hxQuiet.add(round.id + ':' + pid);
+        await runProvider(p, round, payload, timeoutMs);
+        if (round.hx) { hxQuiet.delete(round.id + ':' + pid); if (round.replies[pid].status !== 'done') updateReplyCard(round, pid); }
+      };
+    });
+    if ($('#modeSel').value === 'serial') { for (const j of jobs) await j(); }
+    else await Promise.all(jobs.map((j) => j()));
+    // Harness 轮：回复完成后继续「命令 → 执行 → 回灌 → 终答」循环，期间保持发送锁
+    if (round.hx) await hxWait(round);
+    sending = false;
+    $('#sendBtn').disabled = false;
+
+    // 未手动选定主回复时，按全局默认采用自动落定本轮主回复
+    if (!round.primary && defaultPrimary) {
+      const dr = round.replies[defaultPrimary];
+      if (dr && dr.status === 'done' && dr.text) {
+        round.primary = defaultPrimary;
+        persistHistory();
+        Object.keys(round.replies).forEach((k) => paintPrimary(round, k));
+      }
+    }
+    updateCtxSource();
+    const done = Object.values(round.replies).filter((r) => r.status === 'done').length;
+    const failed = targets.length - done;
+    if (done && !failed) toast('本轮完成：' + done + ' 个站点已回复', 'ok');
+    else if (done) toast(done + ' 个成功，' + failed + ' 个失败（可在卡片上重试）', 'warn');
+    else toast('本轮全部失败：请检查登录状态，或先用演示站点验证', 'err');
+    setActivity('send', { icon: ICONS.external, label: '聚合发送', detail: done + ' 成功 / ' + failed + ' 失败', state: done ? (failed ? 'bad' : 'ok') : 'bad', target: { tab: 'aggregate', rid: round.id } });
+  }
+
+  async function retryReply(round, pid) {
+    if (RT[pid].busy) { toast('该站点正在生成中', 'warn'); return; }
+    if (hxActive.has(round.id + ':' + pid)) { toast('该回复的 Harness 循环仍在进行（含待批准），请先完成或停止', 'warn'); return; }
+    const p = PROVIDERS.find((x) => x.id === pid);
+    round.replies[pid] = { status: 'queued', text: '' };
+    updateReplyCard(round, pid);
+    const prev = history[history.indexOf(round) - 1];
+    const attsFull = (round.atts || []).map((a) => ({ ...a, text: a.text }));
+    const payload = buildPayload(round.prompt === '(仅附件)' ? '' : round.prompt, attsFull, round.hx ? null : prev);
+    if (round.hx) {
+      round.hx[pid] = [];
+      const envLine = await hxEnvLine().catch(() => '');
+      payload.text = hxProtocol(payload.text, envLine, $('#agMem').checked ? agentMemLine() : '', HX_MAX, HX_PHASES);
+    }
+    if (round.hx) hxQuiet.add(round.id + ':' + pid);
+    await runProvider(p, round, payload, parseInt($('#timeoutSel').value, 10) * 1000);
+    if (round.hx) { hxQuiet.delete(round.id + ':' + pid); if (round.replies[pid].status !== 'done') updateReplyCard(round, pid); }
+    if (round.hx) await hxDrive(round, pid);
+  }
+
+  async function captureLatest(p) {
+    const rt = RT[p.id];
+    if (!rt.wv || !rt.ready) { toast('请先连接该站点', 'warn'); return; }
+    try {
+      const b = await ensureBindingNav(p.id);
+      for (let i = 0; i < 20 && !rt.ready; i++) await sleep(400);
+      const s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
+      if (!s.text) { toast('未抓取到回复内容（可在「调校」中更新回复选择器）', 'warn'); return; }
+      const ih = await inlineHtml(p, s.html || '');
+      const round = {
+        id: 'r' + (roundSeq++), ts: now(), prompt: '手动抓取 · ' + p.name + ' 的最新回复', ctx: false, atts: [],
+        replies: { [p.id]: { status: 'done', text: s.text, html: ih } }
+      };
+      history.push(round);
+      renderRound(round);
+      persistHistory();
+      switchTab('aggregate');
+      scrollThread(true);
+      toast('已抓取 ' + p.name + (b ? '「' + (b.title || b.cid) + '」' : '') + ' 的最新回复', 'ok');
+    } catch (e) { toast('抓取失败：' + e.message, 'err'); }
+  }
+
+  /* ---------------- 站点新会话：切断站点侧上下文 ---------------- */
+  function newSession(p, silent) {
+    const rt = RT[p.id];
+    if (!rt.wv) { if (!silent) toast('请先连接该站点', 'warn'); return false; }
+    if (rt.busy) { if (!silent) toast(p.name + ' 正在生成中，稍后再开新会话', 'warn'); return false; }
+    rt.ready = false; rt.state = 'loading'; rt.lastText = '';
+    if (p.local) rt.wv.reload();
+    else rt.wv.loadURL(p.url);
+    patchCard(p.id);
+    if (!silent) toast('已在 ' + p.name + ' 开启新会话，旧上下文已切断', 'ok');
+    return true;
+  }
+
+  /* ---------------- 历史持久化 / 导出 / 清空 ---------------- */
+  function persistHistory() {
+    const slim = slimRounds(history);
+    if (!store.set('history', slim)) {
+      store.set('history', slim.map((r) => ({ ...r, replies: Object.fromEntries(Object.entries(r.replies).map(([k, v]) => [k, { ...v, html: '' }])) })));
+    }
+    // 写穿多会话：当前会话用刚瘦身的 slim，其它会话各自瘦身，避免超出 localStorage 配额
+    const sessSlim = sessions.map((s) => ({ id: s.id, name: s.name, ts: s.ts, bindings: s.bindings || [], rounds: s.id === activeSid ? slim : slimRounds(s.rounds) }));
+    if (!store.set('sessions', sessSlim)) {
+      store.set('sessions', sessSlim.map((s) => ({ ...s, rounds: s.rounds.map((r) => ({ ...r, replies: Object.fromEntries(Object.entries(r.replies).map(([k, v]) => [k, { ...v, html: '' }])) })) })));
+    }
+    store.set('activeSession', activeSid);
+    updateCtxSource();
+    paintSessionBar();
+  }
+  // 修复前（思考占位适配上线前）收尾的历史回复只存占位词：标记 stale，站点就绪后只读自动更新
+  const STALE_RE = /^(正在思考|思考中|深度思考中|正在深度思考|正在搜索|搜索中|正在阅读|阅读中|正在执行|执行中|Thinking|Reasoning|Searching|Executing)(…|\.{3})?$/;
+  const PROGRESS_RE = /^(搜索|阅读|浏览|查阅|参考|已搜索|已阅读)\s*\d*\s*个?(网页|页面|篇|结果|来源)?\s*(…|\.{3})?$/;
+  const repairTrace = [];
+  const isPlaceLine = (s) => STALE_RE.test(s) || PROGRESS_RE.test(s) || /^搜索确认/.test(s) ||
+    s.split(/\s+/).every((w) => STALE_RE.test(w) || PROGRESS_RE.test(w) || /^\d+$/.test(w) || /^个?(网页|页面|篇|结果|来源)$/.test(w));
+  const isPlaceText = (t) => !!t && t.split(/\n+/).every((l) => { const s = l.trim(); return !s || isPlaceLine(s); });
+  function markStaleReplies() {
+    history.forEach((r) => Object.values(r.replies).forEach((x) => {
+      if (x.status === 'done' && isPlaceText((x.text || '').trim())) { x.status = 'stale'; x.text = ''; x.html = ''; }
+    }));
+  }
+  async function repairStaleFor(p) {
+    const rt = RT[p.id];
+    const staleRounds = history.filter((r) => r.replies[p.id] && r.replies[p.id].status === 'stale').reverse();
+    if (!staleRounds.length || !rt.wv || !rt.ready || rt.busy || rt.repairing) return;
+    rt.repairing = true;
+    const trace = (m) => { repairTrace.push(p.id + ' ' + m); if (repairTrace.length > 120) repairTrace.shift(); };
+    trace('start stale=' + staleRounds.length);
+    // 只读：按 DOM 顺序配对 user/assistant 轮次，供「问题原文校验」定位历史轮
+    function guestTurns(cfg) {
+      const userSels = ['.segment-user', '[class*="user-message"]', '[class*="msg-user"]', '.msg.user', '[class*="conv--human__text-wrap"]'];
+      const respSels = cfg.response || [];
+      const isUser = (n) => userSels.some((s) => { try { return n.matches(s); } catch (_) { return false; } });
+      const isResp = (n) => respSels.some((s) => { try { return n.matches(s); } catch (_) { return false; } });
+      const PLACE = /^(正在思考|思考中|深度思考中|正在深度思考|正在搜索|搜索中|正在阅读|阅读中|正在执行|执行中|Thinking|Reasoning|Searching|Executing)(…|\.{3})?$/;
+      const PROG = /^(搜索|阅读|浏览|查阅|参考|已搜索|已阅读)\s*\d*\s*个?(网页|页面|篇|结果|来源)?\s*(…|\.{3})?$/;
+      const placeLine = (s) => PLACE.test(s) || PROG.test(s) || /^搜索确认/.test(s) ||
+        s.split(/\s+/).every((w) => PLACE.test(w) || PROG.test(w) || /^\d+$/.test(w) || /^个?(网页|页面|篇|结果|来源)$/.test(w));
+      const CHROME = /(__code|__hd|__inner|__lang|__option|__expand|__table|__actions|__toolbar|__footer|__header|actions-sticky)/;
+      const thinkSels = (cfg.thinking || []).join(',');
+      const turns = [];
+      let nodes = [];
+      try { nodes = Array.from(document.querySelectorAll(userSels.concat(respSels).join(','))).filter((n) => !CHROME.test(String(n.className))); } catch (_) {}
+      nodes.forEach((n) => {
+        if (isUser(n)) { turns.push({ user: (n.innerText || '').trim(), assistant: '' }); return; }
+        if (!isResp(n)) return;
+        try { if (respSels.some((s) => n.querySelector(s))) return; } catch (_) {} // 只保留内层正文节点（外层气泡还含进度头）
+        if (thinkSels) { try { const md = n.querySelector('[class*="markdown"]') || (/markdown/.test(String(n.className)) ? n : null); const mt = md ? (md.innerText || '').trim() : ''; if (n.querySelector(thinkSels) && (!mt || mt.split(/\n+/).every((l) => { const s = l.trim(); return !s || placeLine(s); }))) return; } catch (_) {} }
+        let t = (n.innerText || '').replace(/[​-‍﻿]/g, '').replace(/^思考已完成\s*\n?/, '').trim();
+        const ls = t.split('\n'); while (ls.length && placeLine(ls[0].trim())) ls.shift(); t = ls.join('\n').trim();
+        if (t && t.split(/\n+/).every((l) => { const s = l.trim(); return !s || placeLine(s); })) return;
+        if (!turns.length) turns.push({ user: '', assistant: t });
+        else if (!turns[turns.length - 1].assistant) turns[turns.length - 1].assistant = t;
+      });
+      return turns.slice(-10);
+    }
+    // 隐藏标签懒渲染：在屏但被当前视图不透明遮盖（用户无感），抓完还原
+    const wrap = $('.wv-wrap[data-pid="' + p.id + '"]');
+    const view = $('.view.active');
+    const off = wrap && !wrap.classList.contains('active');
+    const oldWrap = wrap ? wrap.getAttribute('style') : null;
+    const oldView = view ? view.getAttribute('style') : null;
+    if (off) {
+      wrap.style.cssText = 'opacity:1;pointer-events:none;z-index:0;';
+      if (view) view.style.cssText = 'background:var(--bg);z-index:2;';
+    }
+    const readTurns = () => execGuest(rt.wv, '(' + guestTurns.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 10000);
+    // 遮盖后 guest 才恢复渲染：等到「有正文的轮次」出现再匹配，避免拿半截 DOM 配错
+    const waitTurns = async (ms) => {
+      const t0 = Date.now(); let ts = [];
+      while (Date.now() - t0 < ms) {
+        ts = await readTurns().catch(() => []);
+        if (ts.length && ts.some((t) => t.assistant)) return ts;
+        await sleep(1500);
+      }
+      trace('waitTurns exhausted n=' + ts.length + ' asst=' + ts.filter((t) => t.assistant).length);
+      return ts;
+    };
+    // 问题原文校验：注入上下文会回声上一轮问题，includes 会配错轮次。
+    // 只认「【我的问题】」之后的正文（去掉站点操作行），且取最新一条匹配轮（重试后的最终答案）。
+    const questionOf = (u) => {
+      let s = String(u || '');
+      const i = s.lastIndexOf('【我的问题】');
+      if (i >= 0) s = s.slice(i + 6);
+      return s.split('\n').map((l) => l.trim()).filter((l) => l && !/^(编辑|复制|分享|重试|删除|引用|更多|赞|踩)$/.test(l)).join('\n').trim();
+    };
+    const findFor = (turns, round) => {
+      const want = (round.prompt || '').trim();
+      if (!want) return null;
+      for (let i = turns.length - 1; i >= 0; i--) {
+        const t = turns[i];
+        if (t.assistant && t.user && questionOf(t.user) === want) return t;
+      }
+      return null;
+    };
+    let n = 0;
+    try {
+      await sleep(800);
+      let turns = await waitTurns(9000);
+      trace('home turns=' + turns.length + ' asst=' + turns.filter((t) => t.assistant).length + ' url=' + rt.wv.getURL());
+      // 会话候选：Kimi/DeepSeek 用历史锚点；元宝历史项不是 <a>，用 data-conversation-id + dt-agent-id 拼 URL
+      const hrefsRaw = await execGuest(rt.wv, 'JSON.stringify([...new Set([...document.querySelectorAll("a[href]")].map(a=>a.getAttribute("href")).filter(h=>h&&(/\\/chat\\/(s\\/)?[0-9a-f]{8}-/.test(h)||/\\/chat\\/[A-Za-z0-9]{8,}(\\/|$)/.test(h))).concat([...document.querySelectorAll("[data-conversation-id]")].map(el=>{const cid=el.getAttribute("data-conversation-id");const aid=el.getAttribute("dt-agent-id")||location.pathname.split("/")[2]||"";return aid&&cid?"/chat/"+aid+"/"+cid:null;}).filter(Boolean)))].slice(0,8))', 8000).catch(() => '[]');
+      const chats = JSON.parse(hrefsRaw || '[]');
+      trace('chats=' + chats.length);
+      for (const round of staleRounds) {
+        let hit = findFor(turns, round);
+        trace('round ' + round.id + ' prompt=' + (round.prompt || '').slice(0, 14) + ' hit0=' + !!hit);
+        for (const href of chats) {
+          if (hit) break;
+          const url = href.startsWith('http') ? href : new URL(href, rt.wv.getURL()).toString();
+          if (url === rt.wv.getURL()) { turns = await waitTurns(6000); hit = findFor(turns, round); trace('re-read current hit=' + !!hit + ' turns=' + turns.length); continue; }
+          rt.wv.loadURL(url);
+          turns = await waitTurns(12000);
+          hit = findFor(turns, round);
+          trace('nav ' + url.slice(-12) + ' turns=' + turns.length + ' asst=' + turns.filter((t) => t.assistant).length + ' hit=' + !!hit);
+        }
+        if (!hit) continue; // 校验不通过绝不写回：宁可保持待更新，也不配错轮次
+        const x = round.replies[p.id];
+        x.status = 'done'; x.text = hit.assistant; x.html = ''; x.error = undefined;
+        updateReplyCard(round, p.id); n++;
+        trace('repaired ' + round.id + ' len=' + hit.assistant.length);
+      }
+      if (n) { persistHistory(); toast('已只读更新 ' + n + ' 条 ' + p.name + ' 历史占位回复', 'ok'); }
+    } catch (e) { trace('ERR ' + (e && e.message || e)); }
+    finally {
+      rt.repairing = false;
+      if (off) {
+        if (oldWrap === null) wrap.removeAttribute('style'); else wrap.setAttribute('style', oldWrap);
+        if (view) { if (oldView === null) view.removeAttribute('style'); else view.setAttribute('style', oldView); }
+      }
+    }
+  }
+  function restoreHistory() {
+    markStaleReplies();
+    if (!history.length) return;
+    $('#hero') && $('#hero').remove();
+    history.forEach((r) => renderRound(r));
+  }
+  function buildExportMarkdown() {
+    const lines = ['# 聚言 PolyChat · 聚合对话导出', '', '导出时间：' + new Date().toLocaleString('zh-CN'), ''];
+    history.forEach((r, i) => {
+      lines.push('## 第 ' + (i + 1) + ' 轮 · ' + r.ts, '', '**我：**', '', r.prompt, '');
+      (r.atts || []).forEach((a) => lines.push('> 附件：' + a.name));
+      Object.entries(r.replies).forEach(([pid, x]) => {
+        const p = PROVIDERS.find((v) => v.id === pid);
+        lines.push('### ' + (p ? p.name : pid) + (x.status === 'failed' ? '（失败：' + (x.error || '') + '）' : x.status === 'stale' ? '（待更新：历史思考占位）' : ''), '', replyMarkdown(x), '');
+        const hs = (r.hx && r.hx[pid]) || [];
+        hs.forEach((s, i) => lines.push('> Harness 步骤 ' + (i + 1) + '：' + (s.tool || s.k) +
+          (s.perm ? ' · ' + ({ auto: '自动', approved: '已批准', denied: '已拒绝', pending: '待批准' }[s.perm] || s.perm) : '') +
+          (s.obs ? ' · 观察' + (s.obs.ok ? '成功' : '失败') : '') +
+          (!s.tool && s.text ? ' · ' + s.text : '')));
+        if (hs.length) lines.push('');
+      });
+      lines.push('---', '');
+    });
+    return lines.join('\n');
+  }
+  $('#exportBtn').addEventListener('click', async () => {
+    if (!history.length) { toast('暂无对话可导出', 'warn'); return; }
+    const res = await window.polychat.exportChat('polychat-对话-' + new Date().toISOString().slice(0, 10) + '.md', buildExportMarkdown());
+    if (res.ok) toast('已导出到 ' + res.path, 'ok');
+  });
+  $('#clearBtn').addEventListener('click', () => {
+    if (!history.length) { toast('对话已经是空的', 'warn'); return; }
+    if (sending) { toast('上一轮仍在生成中，请稍候再清空', 'warn'); return; }
+    $('#clearScrim').hidden = false;
+  });
+  $('#clearCancel').addEventListener('click', () => { $('#clearScrim').hidden = true; });
+  $('#clearScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) $('#clearScrim').hidden = true; });
+  $('#clearConfirm').addEventListener('click', () => {
+    $('#clearScrim').hidden = true;
+    const resetSites = $('#clearSitesChk').checked;
+    const stash = history.slice();
+    history = [];
+    activeSession().rounds = history;
+    cardRefsClear();
+    $('#thread').innerHTML = '';
+    persistHistory();
+    restoreHero();
+    if (resetSites) {
+      [...joined].forEach((pid, i) => {
+        const p = PROVIDERS.find((x) => x.id === pid);
+        if (p && RT[pid].wv) setTimeout(() => newSession(p, true), i * 350);
+      });
+    }
+    store.set('clearSites', resetSites);
+    toast(resetSites ? '已清空聚合记录，并让已勾选站点开启新会话' : '已清空聚合记录；站点自身会话仍保留旧上下文', 'warn',
+      { label: '撤销', fn: () => { history = stash; activeSession().rounds = history; restoreHistory(); persistHistory(); toast('已恢复聚合记录（站点会话不受影响）', 'ok'); } });
+  });
+

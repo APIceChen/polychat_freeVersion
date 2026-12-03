@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; script-src 'self'">
+<title>聚言 PolyChat</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#5eead4"/><stop offset=".5" stop-color="#6d8bff"/><stop offset="1" stop-color="#e879f9"/>
+        </linearGradient>
+      </defs>
+      <path d="M6 6 C 18 10, 22 16, 20 34" fill="none" stroke="url(#lg)" stroke-width="3" stroke-linecap="round"/>
+      <path d="M20 4 C 22 14, 22 20, 20 34" fill="none" stroke="url(#lg)" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+      <path d="M34 6 C 24 10, 20 16, 20 34" fill="none" stroke="url(#lg)" stroke-width="3" stroke-linecap="round" opacity=".6"/>
+      <circle cx="20" cy="34" r="3.4" fill="url(#lg)"/>
+    </svg>
+    <div class="brand-text">
+      <h1>聚言 <span>PolyChat</span></h1>
+      <p>免费 Web 端 AI 聚合对话台 · 无需 API</p>
+    </div>
+  </div>
+  <div class="top-status" id="topStatus" title="各站点登录状态汇总">
+    <span class="pill ok"><i></i><b id="readyCount">0</b> 就绪</span>
+    <span class="pill warn"><i></i><b id="loginCount">0</b> 待登录</span>
+    <span class="pill idle"><i></i><b id="offCount">0</b> 未连接</span>
+  </div>
+  <div class="top-actions">
+    <button class="btn ghost" id="acctBtn" title="账号与同步：本机加密档案、备份恢复、OAuth 关联">
+      <span class="acct-dot" id="acctDot"></span>
+      <svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2.5 13.5c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      账号与同步
+    </button>
+    <button class="btn ghost memory" id="memoryBtn" title="记忆库：把结论、约定、偏好存成本机记忆条目，可关联会话并一键注入 Agent 目标">
+      <svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 1.8c-2.6 0-4.4 1.7-4.4 4 0 1.5.7 2.6 1.6 3.5.6.6.9 1.2.9 2h3.8c0-.8.3-1.4.9-2 .9-.9 1.6-2 1.6-3.5 0-2.3-1.8-4-4.4-4Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.4 13.4h3.2M6.9 14.8h2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      记忆库
+    </button>
+    <button class="btn ghost relay" id="relayBtn" title="会话接力：导出对话 → 压缩（本地提取 / 免费 Web 大脑）→ 注入站点新会话，跨会话延续上下文并重置网页侧轮次">
+      <svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 5.5h7.5M7 2.5l3 3-3 3M14 10.5H6.5M9 7.5l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      会话接力
+    </button>
+    <button class="btn ghost" id="exportBtn" title="把聚合对话导出为 Markdown">
+      <svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 1v9M4.5 6.5 8 10l3.5-3.5M2 12v2.5h12V12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      导出对话
+    </button>
+    <button class="btn ghost danger" id="clearBtn" title="清空聚合对话（可撤销）">
+      <svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 10h6.6L12 4M6.5 7v4.5M9.5 7v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      清空
+    </button>
+  </div>
+</header>
+
+<!-- ============ 全宽标签条：横向滚动 + 边缘渐隐 + 滚动按钮 ============ -->
+<div class="tabbar" id="tabbar">
+  <button class="tab-scroll" id="tabScrollL" title="向左滚动标签" aria-label="向左滚动标签">
+    <svg viewBox="0 0 16 16" width="14" height="14"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="aggregate">
+      <svg viewBox="0 0 16 16" width="13" height="13"><path d="M2 3h12M2 8h12M2 13h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      聚合对话
+    </button>
+    <button class="tab" data-tab="agent">
+      <svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="8" r="2.2" fill="currentColor"/><path d="M8 1.5v2.6M8 11.9v2.6M1.5 8h2.6M11.9 8h2.6M3.4 3.4l1.8 1.8M10.8 10.8l1.8 1.8M12.6 3.4l-1.8 1.8M5.2 10.8l-1.8 1.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      Agent 工作台
+    </button>
+    <!-- 站点 tab 动态生成 -->
+  </nav>
+  <button class="tab-scroll" id="tabScrollR" title="向右滚动标签" aria-label="向右滚动标签">
+    <svg viewBox="0 0 16 16" width="14" height="14"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+</div>
+
+<div class="layout">
+  <!-- ============ 左侧会话栏：多会话历史常驻，链接窗口收进二级页 ============ -->
+  <aside class="sidebar">
+    <div class="side-head">
+      <h2>会话</h2>
+      <span class="side-sub" id="sessTotal">1 条会话</span>
+    </div>
+    <div class="session-rail" id="sessionBar">
+      <button class="sess-cur" id="sessCur" title="当前会话：点击打开会话历史管理">
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <b id="sessCurName">会话 1</b>
+        <span class="sess-count mono" id="sessCurCount">0 轮</span>
+      </button>
+      <div class="sess-chips" id="sessChips"></div>
+      <div class="sess-rail-btns">
+        <button class="btn ghost small" id="sessNewBtn" title="新建一条独立会话历史（不影响现有会话）">
+          <svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          新建会话
+        </button>
+        <button class="btn ghost small" id="sessHistBtn" title="会话历史：切换 / 重命名 / 删除多条聚合会话">
+          <svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.6 6.4A5.6 5.6 0 1 1 2.4 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M2.4 3.4v3h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          会话历史
+        </button>
+      </div>
+      <button class="btn ghost small bind-wide sess-bind-entry" id="sessBindBtn" title="会话关联：把本地会话绑定到网页侧会话 ID（每站可多条）；发送 / 抓取 / Agent 循环优先进入已关联会话">
+        <svg viewBox="0 0 16 16" width="13" height="13"><path d="M6.4 9.6 9.6 6.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M7.6 4.8 9 3.4a2.3 2.3 0 0 1 3.3 3.3L10.9 8.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.4 11.2 7 12.6a2.3 2.3 0 0 1-3.3-3.3L5.1 7.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        会话关联<span class="sess-bind-n mono" id="sessBindCount" hidden></span>
+      </button>
+    </div>
+    <div class="side-foot">
+      <button class="btn ghost link-entry" id="linkWinBtn" title="链接窗口：站点登录、参与聚合、默认采用与连接状态管理">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.8" y="3" width="12.4" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.8 6h12.4" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="4.5" r=".7" fill="currentColor"/><circle cx="6" cy="4.5" r=".7" fill="currentColor"/></svg>
+        <span>链接窗口</span>
+        <b class="mono" id="linkWinCount">0</b>
+      </button>
+      <p class="side-hint">站点登录与「参与聚合」在链接窗口里管理；这里常驻会话切换与关联。</p>
+    </div>
+  </aside>
+
+  <!-- ============ 主区：聚合 + 站点窗口 ============ -->
+  <main class="main">
+    <section class="stage">
+      <!-- 聚合视图 -->
+      <div class="view aggregate-view active" id="aggregateView">
+        <div class="thread" id="thread">
+          <div class="hero" id="hero">
+            <div class="hero-glyph">
+              <svg viewBox="0 0 120 80" width="150" height="100" aria-hidden="true">
+                <path d="M15 10 C 50 22, 62 40, 60 70" fill="none" stroke="#5eead4" stroke-width="2.5" stroke-linecap="round" opacity=".9"/>
+                <path d="M60 6 C 62 30, 61 46, 60 70" fill="none" stroke="#6d8bff" stroke-width="2.5" stroke-linecap="round" opacity=".8"/>
+                <path d="M105 10 C 72 22, 60 40, 60 70" fill="none" stroke="#e879f9" stroke-width="2.5" stroke-linecap="round" opacity=".7"/>
+                <circle cx="60" cy="70" r="5" fill="#f5b83d"/>
+              </svg>
+            </div>
+            <h3>百川汇流，一问多答</h3>
+            <p class="hero-sub">把同一个问题同时发给多个 AI 网页端，回复汇入同一条上下文。不花一分钱 API 费用。</p>
+            <ol class="hero-steps">
+              <li><b>① 登录站点</b><span>点左下角「链接窗口」打开任意站点，像平常一样登录（会话会持久保存）。</span></li>
+              <li><b>② 勾选参与站点</b><span>在链接窗口打开站点卡片上的「参与聚合」开关，决定问题发给谁。</span></li>
+              <li><b>③ 直接提问</b><span>在下方输入问题，可附图片与文件。先用「演示站点」体验完整链路。</span></li>
+            </ol>
+            <button class="btn primary" id="heroDemoBtn">用演示站点试一轮 →</button>
+          </div>
+        </div>
+
+        <!-- 底部活动状态栏：正在执行什么（代码执行 / Agent 循环 / 压缩 / 聚合发送） -->
+        <div class="statusbar" id="statusBar" data-idle="1">
+          <span class="sb-label"><i class="sb-pulse"></i>执行状态</span>
+          <div class="sb-chips" id="sbChips"></div>
+          <span class="sb-idle" id="sbIdle">空闲 · 无正在执行的任务</span>
+          <span class="flex-sp"></span>
+          <button class="sb-clear" id="sbClear" hidden title="清除已结束的状态条目">清除</button>
+        </div>
+
+        <!-- 输入区 -->
+        <div class="composer">
+          <div class="att-row" id="attRow" hidden></div>
+          <div class="composer-box">
+            <button class="attach-btn" id="attachBtn" title="添加图片 / 文件">
+              <svg viewBox="0 0 20 20" width="18" height="18"><path d="M10.5 6.5 6 11a2.6 2.6 0 0 0 3.7 3.7l6-6a4.4 4.4 0 0 0-6.2-6.2l-6 6a6.2 6.2 0 0 0 8.8 8.8l4.2-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" transform="scale(.86) translate(1.5 1.5)"/></svg>
+            </button>
+            <textarea id="promptInput" rows="1" placeholder="向所有已勾选站点提问…（Ctrl+Enter 发送，Shift+Enter 换行）"></textarea>
+            <button class="send-btn" id="sendBtn" title="发送 (Ctrl+Enter)">
+              <svg viewBox="0 0 20 20" width="17" height="17"><path d="M3 10h13M11 4.5 16.5 10 11 15.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>发送</span>
+            </button>
+          </div>
+          <div class="composer-bar">
+            <label class="switch" title="开启后携带上一轮上下文：选定主回复则只采纳该回复，未选定则仅携带上一轮问题">
+              <input type="checkbox" id="ctxToggle" checked><i></i><span>共享上下文</span>
+            </label>
+            <span class="ctx-source" id="ctxSource" data-state="idle" title="下一轮共享上下文的采纳来源。在回复卡点 ★ 选定主回复，或在链接窗口的站点卡设定默认采用"></span>
+            <label class="switch hx-switch" title="开启后提问附带本机环境感知与工具协议：LLM 返回查询命令 → 本机沙箱执行（只读自动、写入/执行需批准）→ 观察回灌 → 终答。回复不守协议会自动提醒重输出（2 次）；每阶段 4 步，用尽自动压缩上下文续跑，共 3 阶段 / 12 步">
+              <input type="checkbox" id="hxToggle"><i></i><span>Harness 执行</span>
+            </label>
+            <button class="hx-root" id="hxRootBtn" title="Harness 沙箱工作区根目录：fs.list / fs.read / 写入 / 执行命令都以此为边界。点击可切换到其它盘或目录（如 D:\），重启后保持">
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M1.8 4.2c0-.6.4-1 1-1h3l1.2 1.4h6.2c.6 0 1 .4 1 1v6.2c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1V4.2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+              <span>工作区</span><code class="mono" id="hxRootLabel">—</code>
+            </button>
+            <label class="mini-select" title="单站点等待回复的最长时间">
+              超时
+              <select id="timeoutSel">
+                <option value="90">90s</option>
+                <option value="180" selected>180s</option>
+                <option value="300">300s</option>
+                <option value="600">600s</option>
+              </select>
+            </label>
+            <label class="mini-select" title="并行：同时发给所有站点；串行：逐站发送，更稳">
+              模式
+              <select id="modeSel">
+                <option value="parallel" selected>并行</option>
+                <option value="serial">串行</option>
+              </select>
+            </label>
+            <span class="sel-summary" id="selSummary">已选 0 个站点</span>
+          </div>
+          <input type="file" id="fileInput" multiple hidden
+                 accept="image/*,.txt,.md,.markdown,.json,.csv,.log,.js,.ts,.py,.java,.c,.cpp,.html,.css,.xml,.yaml,.yml,.pdf,.docx,.xlsx">
+        </div>
+      </div>
+
+      <!-- Agent 工作台：Harness 循环（感知 + 工具 + 过程控制） -->
+      <div class="view agent-view" id="agentView">
+        <aside class="agent-rail">
+          <div class="rail-sec">
+            <h4>运行</h4>
+            <label class="rail-l">推理大脑（免费 Web 端）
+              <select id="agBrain"></select>
+            </label>
+            <div class="rail-btns">
+              <button class="btn primary small" id="agRun">运行</button>
+              <button class="btn ghost small danger" id="agStop" disabled>停止</button>
+              <button class="btn ghost small" id="agExport" title="把当前运行轨迹导出为 Markdown">导出</button>
+            </div>
+            <button class="adv-toggle" id="agAdvToggle" aria-expanded="false" title="展开 / 收起高级运行参数">
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>高级选项</span>
+              <span class="adv-summary mono" id="agAdvSummary">6 步 · 120s · 自动</span>
+            </button>
+            <div class="ag-adv" id="agAdv" hidden>
+              <label class="rail-l">工作区根目录（沙箱边界）
+                <span class="rail-root"><code class="mono" id="agRoot">—</code><button class="btn ghost small" id="agPickRoot">更改</button></span>
+              </label>
+              <div class="rail-grid">
+                <label class="rail-l">最大步数
+                  <span class="stepper"><button id="agStepsDown" title="减少">−</button><b id="agStepsVal">6</b><button id="agStepsUp" title="增加">+</button></span>
+                </label>
+                <label class="rail-l">单步超时
+                  <select id="agTimeout"><option value="60">60s</option><option value="120" selected>120s</option><option value="180">180s</option></select>
+                </label>
+              </div>
+              <div class="rail-grid">
+                <label class="rail-l">循环模式
+                  <select id="agMode"><option value="auto" selected>自动循环</option><option value="confirm">每步确认</option></select>
+                </label>
+                <label class="rail-l">观察截断
+                  <select id="agObsCap"><option value="1000">1k 字</option><option value="4000" selected>4k 字</option><option value="16000">16k 字</option></select>
+                </label>
+              </div>
+              <label class="switch rail-sw"><input type="checkbox" id="agAutoRead" checked><i></i><span>只读工具自动批准</span></label>
+              <label class="switch rail-sw"><input type="checkbox" id="agEnv" checked><i></i><span>注入环境快照</span></label>
+              <label class="switch rail-sw"><input type="checkbox" id="agMem"><i></i><span>注入关联记忆（记忆库）</span></label>
+            </div>
+          </div>
+          <div class="rail-sec rail-tools">
+            <h4>工具</h4>
+            <div class="tool-grid">
+              <button class="btn ghost small relay-wide" id="agRelay" title="会话接力：选择会话 → 压缩成纪要 → 注入站点新会话（重置网页侧轮次限制）">会话接力</button>
+              <button class="btn ghost small relay-wide memory-wide" id="agMemory" title="记忆库：存储 / 检索记忆条目，关联会话，一键注入 Agent 目标">记忆库</button>
+              <button class="btn ghost small relay-wide import-wide" id="agImport" title="把聚合区最近一轮的主回复（无主回复则首条已完成回复）种子化为 Agent 目标，并预选该站点为大脑">聚合导入</button>
+              <button class="btn ghost small relay-wide bind-wide" id="agBind" title="会话关联：本地会话 ID ↔ 网页侧会话 ID（每站可多条），Agent 循环进入已关联会话">会话关联</button>
+            </div>
+          </div>
+          <div class="rail-sec rail-hist">
+            <h4>运行历史 <span class="rail-count" id="agHistCount">0</span></h4>
+            <div class="rail-hist-list" id="agHistList"></div>
+          </div>
+        </aside>
+        <div class="agent-main">
+          <div class="agent-status">
+            <span class="ag-dot" id="agDot"></span>
+            <b id="agStateText">空闲</b>
+            <span class="mono ag-meta" id="agMeta">—</span>
+            <span class="flex-sp"></span>
+            <span class="ag-legend"><i class="lg-thought"></i>思考 <i class="lg-tool"></i>工具 <i class="lg-obs"></i>观察 <i class="lg-final"></i>终答</span>
+          </div>
+          <div class="agent-timeline" id="agTimeline">
+            <div class="agent-empty" id="agEmpty">
+              <h3>Harness：感知 → 工具 → 循环</h3>
+              <p class="agent-empty-sub">免费 Web 端只当大脑，本机沙箱执行工具并把观察回灌循环，直至终答。输入目标点「运行」，或选一个快速目标：</p>
+              <div class="ag-quick">
+                <button class="btn primary small" id="agDemoGoal" title="立即运行：巡检工作区目录结构，读取 package.json 并总结技术栈">巡检工作区</button>
+                <button class="btn ghost small" data-qgoal="列出工作区根目录的文件与子目录，按用途给出一句话说明">目录速览</button>
+                <button class="btn ghost small" data-qgoal="读取 polychat/package.json 与 src 目录结构，总结项目技术栈与模块划分">技术栈总结</button>
+              </div>
+              <p class="agent-empty-tip">写入需批准、可撤销；步数 / 超时 / 批准策略在左侧「高级选项」，随时可停止。</p>
+            </div>
+          </div>
+          <div class="statusbar sb-ag" id="statusBarAg" data-idle="1">
+            <span class="sb-label"><i class="sb-pulse"></i>执行状态</span>
+            <div class="sb-chips" id="sbChipsAg"></div>
+            <span class="sb-idle" id="sbIdleAg">空闲 · 无正在执行的任务</span>
+            <span class="flex-sp"></span>
+            <button class="sb-clear" id="sbClearAg" hidden title="清除已结束的状态条目">清除</button>
+          </div>
+          <div class="ag-bindbar" id="agBindBar" hidden></div>
+          <div class="agent-composer">
+            <textarea id="agGoal" rows="2" placeholder="输入 Agent 目标，例如：巡检工作区目录结构并总结技术栈…（Ctrl+Enter 运行）"></textarea>
+            <button class="send-btn" id="agRunBtn" title="运行 Agent 循环 (Ctrl+Enter)">
+              <svg viewBox="0 0 20 20" width="17" height="17"><path d="M4 10h11M10.5 4.5 16 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>运行</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 站点 webview 栈（保持挂载以维持会话与自动化） -->
+      <div class="webview-stack" id="webviewStack"></div>
+    </section>
+  </main>
+</div>
+
+<!-- 选择器调校弹层 -->
+<div class="modal-scrim" id="tunerScrim" hidden>
+  <div class="tuner" role="dialog" aria-modal="true">
+    <h3 id="tunerTitle">站点调校</h3>
+    <p class="tuner-sub">站点改版导致无法自动发送/抓取时，可在此覆盖 CSS 选择器（多个用英文逗号分隔，按序命中）。留空使用内置默认。</p>
+    <label>输入框<input id="tComposer" placeholder="textarea, div[contenteditable=true]"></label>
+    <label>发送按钮<input id="tSend" placeholder="#send-btn"></label>
+    <label>停止按钮（生成中标志）<input id="tStop" placeholder="[data-testid=stop-button]"></label>
+    <label>回复内容<input id="tResponse" placeholder=".markdown-body"></label>
+    <div class="tuner-actions">
+      <button class="btn ghost small" id="tunerDevtools">打开站点 DevTools</button>
+      <span class="flex-sp"></span>
+      <button class="btn ghost small" id="tunerReset">恢复默认</button>
+      <button class="btn ghost small" id="tunerCancel">取消</button>
+      <button class="btn primary small" id="tunerSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 清空确认弹层：解释两层上下文 -->
+<div class="modal-scrim" id="clearScrim" hidden>
+  <div class="tuner" role="dialog" aria-modal="true" style="width:min(500px,92vw)">
+    <h3>清空当前会话</h3>
+    <p class="tuner-sub">只清空<b>当前这条会话</b>的聚合记录；其它会话历史不受影响。对话上下文存在两层，清空行为只作用于第一层：</p>
+    <div class="ctx-layers">
+      <div class="ctx-layer"><b>① 当前会话记录</b><span>本地保存的问答与参考上下文。清空后立即移除，可撤销；也可改用「新建会话」保留本条另起一条。</span></div>
+      <div class="ctx-layer"><b>② 站点自身会话</b><span>每个 AI 网页端自己的聊天记录（含此前注入的参考上下文）。清空聚合<b>不会</b>清除它——模型仍会记得旧内容。开启下方开关可让已勾选站点各自开启新会话来切断。</span></div>
+    </div>
+    <label class="switch" style="margin:14px 0 4px">
+      <input type="checkbox" id="clearSitesChk" checked><i></i><span>同时让已勾选站点开启新会话（切断站点侧旧上下文）</span>
+    </label>
+    <p class="tuner-sub" style="margin:6px 0 0">站点新会话不可撤销，但旧对话仍保留在各站点的历史列表中，可随时回去查看。</p>
+    <div class="tuner-actions">
+      <span class="flex-sp"></span>
+      <button class="btn ghost small" id="clearCancel">取消</button>
+      <button class="btn primary small" id="clearConfirm">清空</button>
+    </div>
+  </div>
+</div>
+
+<!-- 链接窗口二级页：站点登录 / 参与聚合 / 默认采用 / 连接状态 -->
+<div class="modal-scrim" id="linkScrim" hidden>
+  <div class="relay-modal link-modal" role="dialog" aria-modal="true" aria-label="链接窗口">
+    <div class="relay-head">
+      <svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><rect x="2.2" y="3.6" width="15.6" height="12.8" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.2 7.4h15.6" stroke="currentColor" stroke-width="1.6"/><circle cx="5" cy="5.5" r=".9" fill="currentColor"/><circle cx="7.6" cy="5.5" r=".9" fill="currentColor"/></svg>
+      <div class="relay-title">
+        <h3>链接窗口</h3>
+        <p>登录一次，会话持久保存。点卡片打开站点窗口；「参与聚合」决定问题发给谁，★ 设定默认采用该站回复。</p>
+      </div>
+      <button class="relay-close" id="linkClose" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="link-body">
+      <div class="provider-list" id="providerList"></div>
+      <div class="link-foot">
+        <p class="ctx-note">上下文有两层：聚合记录（本地）与各站点自己的会话（站点侧）。清空只清前者；切断后者请用「新会话」。</p>
+        <div class="side-foot-btns">
+          <button class="btn ghost small" id="connectAllBtn">全部连接</button>
+          <button class="btn ghost small" id="refreshAllBtn">刷新状态</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 会话接力：导出 → 压缩（本地提取 / 大脑压缩）→ 注入新会话 -->
+<div class="modal-scrim" id="relayScrim" hidden>
+  <div class="relay-modal" role="dialog" aria-modal="true" aria-label="会话接力">
+    <div class="relay-head">
+      <svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M2.5 6.5h10M9.5 3l3.5 3.5-3.5 3.5M17.5 13.5h-10M10.5 10l-3.5 3.5 3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div class="relay-title">
+        <h3>会话接力</h3>
+        <p>导出对话 → 压缩成纪要（本地提取零成本，或交给免费 Web 大脑做摘要）→ 注入站点新会话：跨会话延续上下文，同时重置网页侧的轮次限制。全程不经过任何付费 API。</p>
+      </div>
+      <button class="relay-close" id="relayClose" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="relay-body">
+      <div class="relay-rail">
+        <div class="rail-sec">
+          <h4>① 导出来源</h4>
+          <div class="relay-seg" id="relaySourceSeg">
+            <button data-src="history" class="on">聚合记录</button>
+            <button data-src="site">站点网页</button>
+          </div>
+          <label class="relay-fld" id="relaySessionFld">关联会话（二级选择）
+            <select id="relaySession"></select>
+          </label>
+          <label class="relay-fld" id="relaySiteFld" hidden>抓取站点
+            <select id="relaySite"></select>
+          </label>
+          <label class="relay-fld" id="relayBindFld" hidden>关联会话（二级选择）
+            <select id="relayBind"></select>
+          </label>
+          <button class="pbtn relay-scrape" id="relayScrape" hidden>抓取网页回复</button>
+          <div class="relay-fld relay-row" id="relayRoundsRow">
+            <span>轮次范围</span>
+            <div class="stepper">
+              <button id="relayRoundsDown" title="减少轮次">−</button>
+              <b id="relayRoundsVal">全部</b>
+              <button id="relayRoundsUp" title="增加轮次">＋</button>
+            </div>
+          </div>
+        </div>
+        <div class="rail-sec">
+          <h4>② 压缩引擎</h4>
+          <div class="relay-seg" id="relayEngineSeg">
+            <button data-eng="local" class="on">本地提取</button>
+            <button data-eng="brain">大脑压缩</button>
+          </div>
+          <label class="relay-fld">字数预算 <b id="relayBudgetVal">4000</b>
+            <input type="range" class="relay-range" id="relayBudget" min="800" max="12000" step="200" value="4000">
+          </label>
+          <div id="relayLocalCtl">
+            <label class="relay-fld">压缩模式
+              <select id="relayMode">
+                <option value="balanced">问答均衡</option>
+                <option value="answers">仅回复结论</option>
+                <option value="questions">仅我的提问</option>
+              </select>
+            </label>
+            <label class="switch relay-sw"><input type="checkbox" id="relayKeepCode" checked><i></i><span>保留代码块</span></label>
+            <label class="switch relay-sw"><input type="checkbox" id="relayDedupe" checked><i></i><span>跨站同旨回复去重</span></label>
+            <label class="switch relay-sw"><input type="checkbox" id="relayKeepAtts"><i></i><span>保留附件名</span></label>
+          </div>
+          <div id="relayBrainCtl" hidden>
+            <label class="relay-fld">压缩大脑（免费 Web）
+              <select id="relayBrain"></select>
+            </label>
+            <label class="relay-fld">单步超时
+              <select id="relayBrainTimeout">
+                <option value="60">60 秒</option>
+                <option value="120" selected>120 秒</option>
+                <option value="180">180 秒</option>
+              </select>
+            </label>
+            <button class="btn primary small relay-brain-run" id="relayBrainRun">生成大脑纪要</button>
+            <div class="relay-brain-state" id="relayBrainState" data-state="idle" hidden></div>
+            <button class="pbtn relay-scrape" id="relayBrainFallback" hidden>改用本地提取</button>
+          </div>
+        </div>
+        <div class="rail-sec">
+          <h4>③ 接力目标</h4>
+          <div class="relay-targets" id="relayTargets"></div>
+          <label class="switch relay-sw"><input type="checkbox" id="relayNewSession" checked><i></i><span>先开新会话（切断旧上下文 / 重置轮次）</span></label>
+        </div>
+      </div>
+      <div class="relay-main">
+        <div class="relay-stats" id="relayStats"></div>
+        <pre class="relay-preview" id="relayPreview"></pre>
+        <div class="relay-actions">
+          <button class="pbtn" id="relayCopy">复制纪要</button>
+          <button class="pbtn" id="relayExport">导出 .md</button>
+          <button class="btn primary" id="relayInject">开新会话并接力 →</button>
+        </div>
+        <p class="relay-note" id="relayNote">注入会把纪要作为目标站点新会话的第一条消息，站点只需回复「已接收」；之后的提问即基于该上下文继续，网页侧轮次计数随新会话归零。大脑压缩复用 Agent 的网页注入链路：导出文本发给所选免费站点做摘要，失败可一键回退本地提取。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 账号与同步中心 -->
+<div class="modal-scrim" id="acctScrim" hidden>
+  <div class="tuner acct" role="dialog" aria-modal="true">
+    <h3>账号与同步</h3>
+    <p class="tuner-sub">配置、历史与偏好保存在本机加密档案中，每次打开自动恢复；登录会话由各站点独立加密分区持久保存。</p>
+
+    <div class="acct-sec">
+      <div class="acct-sec-head"><b>本机档案</b><span class="pill" id="acctEnc">—</span><span class="save-badge" id="saveBadge">尚未保存</span></div>
+      <p class="acct-path mono" id="acctPath">—</p>
+      <div class="acct-counts" id="acctCounts"></div>
+      <div class="acct-btns">
+        <button class="btn ghost small" id="acctSaveNow">立即保存</button>
+        <button class="btn ghost small" id="acctExport">导出备份</button>
+        <button class="btn ghost small" id="acctImport">导入备份</button>
+        <button class="btn ghost small" id="acctRestart" title="保存后重启，验证配置与历史是否完整恢复">重启验证</button>
+      </div>
+    </div>
+
+    <div class="acct-sec">
+      <div class="acct-sec-head"><b>个人配置记录</b><span class="pill info" id="recStampPill">—</span></div>
+      <div class="rec-owner" id="recOwner"></div>
+      <div class="rec-sync">
+        <div class="rec-sync-state" id="recSyncState">—</div>
+        <div class="acct-btns">
+          <button class="btn ghost small" id="giteaBackup" title="把整份个人配置记录写入你 Gitea 的私有仓库 polychat-profile">备份到 Gitea</button>
+          <button class="btn ghost small" id="giteaRestore" title="从你 Gitea 仓库的云记录恢复配置与历史">从 Gitea 恢复</button>
+          <button class="btn ghost small" id="recSyncOpen" hidden>查看仓库</button>
+        </div>
+        <p class="tuner-sub rec-scope-warn" id="recScopeWarn" hidden>当前令牌仅含身份权限（openid/profile/email），不足以读写仓库。
+          <button class="btn primary small" id="oauthScopeUpgrade">扩展授权（repository 读写）</button>
+          重新授权后即可把配置记录备份到你自己的私有仓库。</p>
+      </div>
+      <div class="rec-archives" id="recArchives"></div>
+    </div>
+
+    <div class="acct-sec">
+      <div class="acct-sec-head"><b>关联账号（Gitea OAuth 2.0 / PKCE）</b></div>
+      <div class="oauth-state" id="oauthState"></div>
+      <div class="oauth-redirect">
+        <span>回调地址</span>
+        <code class="mono" id="oauthRedirectVal">http://127.0.0.1:17321/callback</code>
+        <button class="btn ghost small" id="oauthRedirectCopy" title="复制回调地址，粘贴到 Gitea 应用的重定向 URI">复制</button>
+      </div>
+      <div class="oauth-form">
+        <label>预设
+          <select id="oauthPreset">
+            <option value="gitea">Gitea · xxltech.pw:3000</option>
+            <option value="custom">自定义 Issuer</option>
+          </select>
+        </label>
+        <label class="wide">Issuer<input id="oauthIssuer" placeholder="http://你的-gitea:3000" value="http://xxltech.pw:3000"></label>
+        <label>Client ID<input id="oauthClient" placeholder="Gitea 应用颁发的 Client ID"></label>
+        <label>Client Secret（可选）<input id="oauthSecret" type="password" placeholder="公开客户端 + PKCE 可留空" autocomplete="off"></label>
+        <label>Scope<input id="oauthScope" value="openid profile email"></label>
+        <label class="adv" id="oauthAuthPathWrap" hidden>授权路径<input id="oauthAuthPath" placeholder="/login/oauth/authorize"></label>
+        <label class="adv" id="oauthTokenPathWrap" hidden>令牌路径<input id="oauthTokenPath" placeholder="/login/oauth/access_token"></label>
+      </div>
+      <p class="tuner-sub" style="margin:8px 0 0">在 Gitea「设置 → 应用 → 管理 OAuth2 应用程序」创建应用：重定向 URI 逐字填写上方回调地址；客户端类型「公开」或「保密」均可（公开客户端走 PKCE，保密客户端再填 Secret）。已验证该实例支持 OIDC（openid/profile/email）与 S256。未关联时本机加密档案已保证数据不丢失。</p>
+      <div class="acct-btns">
+        <button class="btn primary small" id="oauthLink">关联账号</button>
+        <button class="btn ghost small" id="oauthRefresh" hidden>刷新令牌</button>
+        <button class="btn ghost small danger" id="oauthUnlink" hidden>解除关联</button>
+      </div>
+    </div>
+
+    <div class="tuner-actions">
+      <span class="flex-sp"></span>
+      <button class="btn ghost small" id="acctClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 会话历史管理：多条聚合会话 切换 / 重命名 / 删除 / 新建 -->
+<div class="modal-scrim" id="sessionScrim" hidden>
+  <div class="tuner session-modal" role="dialog" aria-modal="true" aria-label="会话历史">
+    <h3>会话历史</h3>
+    <p class="tuner-sub">每条会话独立保存问答与参考上下文，切换不会丢失其它会话；「清空」只作用于当前会话。需要另起话题时请「新建会话」。</p>
+    <div class="sess-mgr-head">
+      <input id="sessSearch" placeholder="搜索会话名…">
+      <button class="btn primary small" id="sessNewBtn2">＋ 新建会话</button>
+    </div>
+    <div class="sess-list" id="sessList"></div>
+    <div class="tuner-actions">
+      <span class="flex-sp"></span>
+      <button class="btn ghost small" id="sessClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 记忆库：本机记忆条目 存储 / 检索 / 关联会话 / 注入 Agent -->
+<div class="modal-scrim" id="memoryScrim" hidden>
+  <div class="relay-modal memory-modal" role="dialog" aria-modal="true" aria-label="记忆库">
+    <div class="relay-head">
+      <svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M10 2.2c-3.2 0-5.5 2.1-5.5 5 0 1.9.9 3.2 2 4.4.7.7 1.1 1.5 1.1 2.5h4.8c0-1 .4-1.8 1.1-2.5 1.1-1.2 2-2.5 2-4.4 0-2.9-2.3-5-5.5-5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 16.6h4M8.6 18.4h2.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <div class="relay-title">
+        <h3>记忆库</h3>
+        <p>把结论、约定、偏好存成本机记忆条目；可关联某条会话，并一键注入 Agent 目标，或开启「注入关联记忆」让循环自动携带。全程本机存储，不经过任何付费 API。</p>
+      </div>
+      <button class="relay-close" id="memoryClose" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="relay-body">
+      <div class="relay-rail memory-rail">
+        <div class="rail-sec">
+          <h4>记忆条目 <span class="rail-count" id="memCount">0</span></h4>
+          <input class="mem-search" id="memSearch" placeholder="搜索标题 / 正文 / 标签…">
+          <button class="btn primary small mem-new" id="memNew">＋ 新建记忆</button>
+          <div class="mem-list" id="memList"></div>
+        </div>
+      </div>
+      <div class="relay-main memory-main">
+        <div class="mem-empty" id="memEmpty">
+          <h3>还没有记忆条目</h3>
+          <p>点左侧「＋ 新建记忆」，把值得长期保留的结论、约定或偏好写进来；之后可在 Agent 循环里一键注入，避免每次重复交代背景。</p>
+        </div>
+        <div class="mem-editor" id="memEditor" hidden>
+          <label class="relay-fld">标题<input id="memTitle" placeholder="例如：项目技术栈约定"></label>
+          <label class="relay-fld">正文<textarea id="memBody" rows="9" placeholder="要记住的结论 / 约定 / 偏好…"></textarea></label>
+          <div class="mem-row">
+            <label class="relay-fld">标签<input id="memTags" placeholder="逗号分隔，如：架构,约定"></label>
+            <label class="relay-fld">关联会话（二级选择）<select id="memSession"></select></label>
+          </div>
+          <div class="relay-actions">
+            <button class="pbtn" id="memCopy">复制</button>
+            <button class="pbtn" id="memInject">注入 Agent 目标</button>
+            <button class="btn ghost small danger" id="memDelete">删除</button>
+            <span class="flex-sp"></span>
+            <button class="btn primary" id="memSave">保存记忆</button>
+          </div>
+          <p class="relay-note" id="memNote">保存后条目立即写入本机加密档案。「注入 Agent 目标」会把正文追加到工作台目标框；开启运行控制里的「注入关联记忆」后，循环会自动携带与当前会话关联的条目。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 会话关联：本地会话 ID ↔ 网页侧会话 ID（每站可多条）；发送/抓取/Agent 循环优先进入已关联会话 -->
+<div class="modal-scrim" id="bindScrim" hidden>
+  <div class="relay-modal bind-modal" role="dialog" aria-modal="true" aria-label="会话关联">
+    <div class="relay-head">
+      <svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M8 12 12 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M9.5 6 11.4 4.1a3 3 0 0 1 4.2 4.2L13.7 10.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M10.5 14 8.6 15.9a3 3 0 0 1-4.2-4.2L6.3 9.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      <div class="relay-title">
+        <h3>会话关联</h3>
+        <p>把本地会话关联到网页侧会话（每站可多条，首条为默认）。打开即自动读取当前窗口与站点历史，点「关联」即可；之后发送 / 抓取 / Agent 循环自动进入已关联会话。</p>
+      </div>
+      <button class="relay-close" id="bindClose" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="relay-body">
+      <div class="relay-rail bind-rail">
+        <div class="rail-sec">
+          <h4>本地会话</h4>
+          <label class="relay-fld">管理哪条会话
+            <select id="bindSession"></select>
+          </label>
+          <div class="bind-idrow">
+            <span>会话 ID</span>
+            <code class="mono" id="bindSid">—</code>
+            <button class="btn ghost small" id="bindSidCopy" title="复制本地会话 ID">复制</button>
+          </div>
+        </div>
+        <div class="rail-sec">
+          <h4>站点 <span class="rail-sub">关联数</span></h4>
+          <div class="bind-providers" id="bindProviders"></div>
+        </div>
+      </div>
+      <div class="relay-main bind-main">
+        <div class="bind-sec">
+          <h4>当前窗口会话</h4>
+          <div class="bind-cur" id="bindCurInfo"></div>
+          <button class="pbtn bind-cur-btn" id="bindCurBtn">关联当前窗口会话</button>
+        </div>
+        <div class="bind-sec">
+          <h4>站点历史会话 <span class="rail-sub">自动读取</span> <button class="btn ghost small" id="bindHistBtn" title="重新只读枚举站点侧栏的会话列表">重新读取</button></h4>
+          <input class="mem-search" id="bindHistSearch" placeholder="搜索历史会话标题 / ID…">
+          <div class="bind-hist-list" id="bindHistList"></div>
+        </div>
+        <div class="bind-sec">
+          <h4>已关联会话 <span class="rail-count" id="bindCount"></span></h4>
+          <div class="bind-list" id="bindList"></div>
+        </div>
+        <div class="bind-sec bind-manual">
+          <input id="bindManual" placeholder="手动粘贴网页侧会话链接或会话 ID…">
+          <button class="btn ghost small bind-wide" id="bindManualBtn">手动关联</button>
+        </div>
+        <p class="relay-note">「打开」导航到该会话；「抓取」经接力页抓取回复；首条为默认关联。解绑可撤销，也可手动粘贴链接兜底。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast-zone" id="toastZone"></div>
+
+<script src="adapters.js"></script>
+<script src="core.js"></script>
+<script src="sessions.js"></script>
+<script src="rich.js"></script>
+<script src="shell.js"></script>
+<script src="cards.js"></script>
+<script src="lifecycle.js"></script>
+<script src="relay.js"></script>
+<script src="memory.js"></script>
+<script src="harness.js"></script>
+<script src="agent.js"></script>
+<script src="account.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

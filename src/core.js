@@ -1,0 +1,64 @@
+/* 聚言 PolyChat — 渲染进程核心：DOM/转义/存储/加密档案写穿/全局状态 *
+ * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
+'use strict';
+  const { PROVIDERS, guestSend, guestPoll, guestScrape, guestInlineImages, guestConvInfo, guestHistory } = window.PolyAdapters;
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const now = () => new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+
+  /* ---------------- 状态 ---------------- */
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('pc.' + k); return v ? JSON.parse(v) : d; } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem('pc.' + k, JSON.stringify(v)); scheduleVaultSave(); return true; } catch (_) { return false; } }
+  };
+  /* 主进程加密档案为真正来源：启动时若本地缓存缺失则回灌，任何变更写穿备份。 */
+  let vaultMeta = { savedAt: null, encrypted: false, path: '' };
+  let vaultTimer = null;
+  function collectProfile() {
+    const data = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('pc.')) data[k.slice(3)] = store.get(k.slice(3), null);
+    }
+    return { v: 1, savedAt: Date.now(), data };
+  }
+  function scheduleVaultSave() {
+    clearTimeout(vaultTimer);
+    vaultTimer = setTimeout(async () => {
+      const payload = collectProfile();
+      const r = await window.polychat.profileSave(payload);
+      if (r && r.ok) { vaultMeta.savedAt = r.savedAt; paintSaveBadge(); }
+    }, 350);
+  }
+  function hydrateFromVault() {
+    try {
+      if (localStorage.getItem('pc.joined') !== null) return false;
+      const mirror = window.polychat.profileLoadSync();
+      if (!mirror || !mirror.data) return false;
+      Object.entries(mirror.data).forEach(([k, v]) => {
+        try { localStorage.setItem('pc.' + k, JSON.stringify(v)); } catch (_) {}
+      });
+      vaultMeta.savedAt = mirror.savedAt || null;
+      return true;
+    } catch (_) { return false; }
+  }
+  const restoredFromVault = hydrateFromVault();
+  const RT = {};                     // 每站点运行时
+  let joined = new Set(store.get('joined', ['demo']));
+  let overrides = store.get('overrides', {});
+  let history = store.get('history', []);   // [{id,ts,prompt,atts,ctx,replies:{pid:{status,text,error}}}]
+  let attachments = [];              // [{name,type,size,kind:'image'|'text'|'file',dataUrl?,text?}]
+  let activeTab = 'aggregate';
+  let focusedPid = store.get('focused', 'demo');   // 侧栏聚焦堆叠：当前展开并置顶的站点
+  let defaultPrimary = store.get('defaultPrimary', '');  // 全局默认采用：该站回复自动成为主回复
+  let sending = false;
+  let roundSeq = Date.now();
+  const cardRefs = {};               // roundId -> pid -> {body, status, card}
+
+  function fmtTime(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    return d.toLocaleDateString('zh-CN') + ' ' + d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }

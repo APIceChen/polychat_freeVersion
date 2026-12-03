@@ -1,0 +1,490 @@
+/* 聚言 PolyChat — 外壳：toast/侧栏/标签/连接/附件/输入栏/滚动/链接窗口/调校/发送接线 *
+ * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
+'use strict';
+  /* ---------------- toast ---------------- */
+  function toast(msg, kind, action) {
+    const zone = $('#toastZone');
+    const el = document.createElement('div');
+    el.className = 'toast ' + (kind || '');
+    el.innerHTML = '<span>' + esc(msg) + '</span>';
+    let timer;
+    if (action) {
+      const b = document.createElement('button');
+      b.textContent = action.label;
+      b.onclick = () => { clearTimeout(timer); dismiss(); action.fn(); };
+      el.appendChild(b);
+    }
+    const dismiss = () => { el.classList.add('out'); setTimeout(() => el.remove(), 260); };
+    el._dismiss = dismiss;
+    // 堆叠上限 4 条：连续操作时旧 toast 让位，优先保留带撤销按钮的 toast
+    const live = [...zone.children].filter((t) => !t.classList.contains('out'));
+    while (live.length >= 4) {
+      const victim = live.find((t) => !t.querySelector('button')) || live[0];
+      live.splice(live.indexOf(victim), 1);
+      victim._dismiss ? victim._dismiss() : victim.remove();
+    }
+    zone.appendChild(el);
+    timer = setTimeout(dismiss, action ? 8000 : 4200);
+    return dismiss;
+  }
+
+  /* ---------------- 侧栏卡片 ---------------- */
+  const STATE_LABEL = { off: '未连接', loading: '连接中', login: '待登录', ready: '就绪', busy: '生成中', error: '受限/错误' };
+  function renderSidebar() {
+    const list = $('#providerList');
+    list.innerHTML = '';
+    PROVIDERS.forEach((p) => {
+      const rt = RT[p.id];
+      const card = document.createElement('div');
+      card.className = 'pcard' + (rt.wv ? ' connected' : '') + (rt.busy ? ' busy' : '');
+      card.style.setProperty('--hue', p.hue);
+      card.dataset.pid = p.id;
+      const st = rt.busy ? 'busy' : rt.state;
+      card.innerHTML =
+        '<div class="pcard-top">' +
+          '<span class="pavatar">' + esc(p.short) + '</span>' +
+          '<span class="pname">' + esc(p.name) + (p.local ? ' <small style="color:var(--faint);font-weight:400">本地</small>' : '') + '</span>' +
+          '<span class="pstate s-' + st + '" data-role="state"><i></i>' + STATE_LABEL[st] + '</span>' +
+          '<label class="pjoin" data-tip="参与聚合发送" title="参与聚合发送"><input type="checkbox" data-act="join" aria-label="参与聚合发送"' + (joined.has(p.id) ? ' checked' : '') + '><i></i><span>参与聚合</span></label>' +
+          '<button class="ibtn star pstar' + (defaultPrimary === p.id ? ' on' : '') + '" data-act="defprimary" data-tip="' + (defaultPrimary === p.id ? '取消默认采用' : '默认采用该站回复为主回复') + '" aria-label="' + (defaultPrimary === p.id ? '取消默认采用' : '默认采用该站回复为主回复') + '">' + isvg(ICONS.star, 13) + '</button>' +
+        '</div>' +
+        '<div class="pcard-detail">' +
+          '<span class="focus-tag">当前聚焦</span>' +
+          (rt.wv
+            ? '<button class="pbtn accent" data-act="open">窗口</button>' +
+              '<button class="pbtn" data-act="capture" title="抓取该站点最新一条回复到聚合对话">抓取</button>' +
+              '<button class="pbtn" data-act="newsession" title="在该站点开启新对话，切断站点侧旧上下文">新会话</button>'
+            : '<button class="pbtn accent" data-act="connect">连接</button>') +
+        '</div>';
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('.pjoin')) return; // join 开关独立，不触发聚焦
+        const actBtn = e.target.closest('[data-act]');
+        const act = actBtn && actBtn.dataset.act;
+        if (act === 'defprimary') { setDefaultPrimary(p.id); return; }
+        if (act === 'connect') { connect(p); setFocus(p.id, true); closeLink(); return; }
+        if (act === 'open') { connect(p); switchTab(p.id); closeLink(); return; }
+        else if (act === 'capture') { captureLatest(p); return; }
+        else if (act === 'newsession') { newSession(p); return; }
+        else if (act === 'tune') { openTuner(p); return; }
+        // 点击卡片本体：聚焦置顶 + 打开该站点窗口（离开二级页）
+        setFocus(p.id, true); connect(p); switchTab(p.id); closeLink();
+      });
+      card.querySelector('[data-act="join"]').addEventListener('change', (e) => {
+        if (e.target.checked) { joined.add(p.id); if (!RT[p.id].wv) connect(p); }
+        else joined.delete(p.id);
+        store.set('joined', [...joined]);
+        updateSelSummary();
+      });
+      list.appendChild(card);
+    });
+    layoutSidebar(false);
+    updateTopCounts();
+    updateSelSummary();
+  }
+  // 聚焦堆叠：focused 置顶展开，其余压缩为紧凑行；FLIP 平滑过渡
+  function setFocus(pid, animate) {
+    focusedPid = pid;
+    store.set('focused', pid);
+    layoutSidebar(animate);
+  }
+  function layoutSidebar(animate) {
+    const list = $('#providerList');
+    const cards = [...list.children];
+    if (!cards.length) return;
+    const first = animate ? new Map(cards.map((c) => [c, c.getBoundingClientRect()])) : null;
+    cards.forEach((c) => {
+      const foc = c.dataset.pid === focusedPid;
+      c.classList.toggle('focused', foc);
+      c.style.order = foc ? '-1' : String(PROVIDERS.findIndex((p) => p.id === c.dataset.pid) + 1);
+    });
+    if (!animate) return;
+    list.classList.add('flip-measure');
+    const last = new Map(cards.map((c) => [c, c.getBoundingClientRect()]));
+    list.classList.remove('flip-measure');
+    cards.forEach((c) => {
+      const dy = first.get(c).top - last.get(c).top;
+      if (Math.abs(dy) > 0.5) { c.style.transition = 'none'; c.style.transform = 'translateY(' + dy + 'px)'; }
+    });
+    void list.offsetHeight;
+    requestAnimationFrame(() => cards.forEach((c) => { c.style.transition = ''; c.style.transform = ''; }));
+  }
+  function patchCard(pid) {
+    const card = $('.pcard[data-pid="' + pid + '"]');
+    if (!card) return;
+    const rt = RT[pid];
+    const st = rt.busy ? 'busy' : rt.state;
+    const s = $('[data-role="state"]', card);
+    s.className = 'pstate s-' + st;
+    s.innerHTML = '<i></i>' + STATE_LABEL[st];
+    card.classList.toggle('connected', !!rt.wv);
+    card.classList.toggle('busy', rt.busy);
+    const dot = $('.tab[data-tab="' + pid + '"] .tdot');
+    if (dot) dot.className = 'tdot s-' + st;
+    updateTopCounts();
+  }
+  function updateTopCounts() {
+    let ready = 0, login = 0, off = 0;
+    PROVIDERS.forEach((p) => {
+      const s = RT[p.id].state;
+      if (s === 'ready' || s === 'busy') ready++;
+      else if (s === 'login') login++;
+      else off++;
+    });
+    $('#readyCount').textContent = ready;
+    $('#loginCount').textContent = login;
+    $('#offCount').textContent = off;
+  }
+  function updateSelSummary() {
+    const n = [...joined].filter((id) => RT[id] && RT[id].wv).length;
+    $('#selSummary').innerHTML = '已选 <b>' + joined.size + '</b> 个站点 · 在线 ' + n;
+    const lw = $('#linkWinCount');
+    if (lw) { lw.textContent = joined.size; lw.title = '已勾选参与聚合的站点数'; }
+  }
+
+  /* ---------------- webview 连接 ---------------- */
+  function connect(p) {
+    const rt = RT[p.id];
+    if (rt.wv) return rt.wv;
+    rt.state = 'loading';
+    const wrap = document.createElement('div');
+    wrap.className = 'wv-wrap';
+    wrap.dataset.pid = p.id;
+    wrap.innerHTML =
+      '<div class="wv-banner" data-role="banner"></div>' +
+      '<div class="wv-toolbar">' +
+        '<span class="pavatar" style="--hue:' + p.hue + ';background:' + p.hue + ';width:20px;height:20px;border-radius:6px;font-size:8px">' + esc(p.short) + '</span>' +
+        '<b style="color:var(--text)">' + esc(p.name) + '</b>' +
+        '<span class="wv-url" data-role="url">' + esc(p.url) + '</span>' +
+        '<button class="pbtn" data-wv="capture">抓取最新回复</button>' +
+        '<button class="pbtn" data-wv="newsession" title="在该站点开启新对话，切断站点侧旧上下文">新会话</button>' +
+        '<button class="pbtn" data-wv="reload">刷新</button>' +
+        '<button class="pbtn" data-wv="tune">调校</button>' +
+        '<button class="pbtn" data-wv="back">← 聚合</button>' +
+      '</div>';
+    const wv = document.createElement('webview');
+    wv.setAttribute('partition', 'persist:' + p.id);
+    wv.setAttribute('allowpopups', '');
+    wv.setAttribute('src', p.url);
+    wrap.appendChild(wv);
+    $('#webviewStack').appendChild(wrap);
+    rt.wv = wv; rt.ready = false; rt.failCode = 0;
+
+    wv.addEventListener('dom-ready', () => {
+      rt.ready = true;
+      pollOne(p);
+    });
+    wv.addEventListener('did-navigate', (e) => { rt.url = e.url; const u = $('[data-role="url"]', wrap); if (u) u.textContent = e.url; pollOne(p); });
+    wv.addEventListener('did-navigate-in-page', (e) => { rt.url = e.url; const u = $('[data-role="url"]', wrap); if (u) u.textContent = e.url; });
+    wv.addEventListener('did-fail-load', (e) => {
+      if (e.errorCode === -3) return; // aborted
+      rt.ready = false; rt.state = 'error'; rt.failCode = e.errorCode;
+      banner(wrap, '加载失败（' + e.errorCode + ' ' + (e.errorDescription || '') + '）。可能是网络/地区限制，点「刷新」重试，或改用其他站点。', true);
+      patchCard(p.id);
+    });
+    wv.addEventListener('destroyed', () => { rt.wv = null; rt.ready = false; });
+    wrap.addEventListener('click', (e) => {
+      const act = e.target.dataset && e.target.dataset.wv;
+      if (act === 'reload') { banner(wrap, '', false); wv.reload(); }
+      else if (act === 'capture') captureLatest(p);
+      else if (act === 'newsession') newSession(p);
+      else if (act === 'tune') openTuner(p);
+      else if (act === 'back') switchTab('aggregate');
+    });
+
+    addTab(p);
+    renderSidebar();
+    return wv;
+  }
+  function banner(wrap, msg, isErr) {
+    const b = $('[data-role="banner"]', wrap);
+    b.textContent = msg;
+    b.classList.toggle('show', !!msg);
+    b.classList.toggle('err', !!isErr);
+  }
+  function disconnect(p) {
+    const rt = RT[p.id];
+    if (rt.wv) { rt.wv.remove(); rt.wv = null; }
+    const wrap = $('.wv-wrap[data-pid="' + p.id + '"]');
+    if (wrap) wrap.remove();
+    const tab = $('.tab[data-tab="' + p.id + '"]');
+    if (tab) tab.remove();
+    rt.ready = false; rt.state = 'off'; rt.busy = false;
+    if (activeTab === p.id) switchTab('aggregate');
+    renderSidebar();
+  }
+
+  /* ---------------- tabs ---------------- */
+  function addTab(p) {
+    if ($('.tab[data-tab="' + p.id + '"]')) return;
+    const tab = document.createElement('button');
+    tab.className = 'tab';
+    tab.dataset.tab = p.id;
+    tab.style.setProperty('--hue', p.hue);
+    tab.innerHTML = '<span class="tdot"></span>' + esc(p.name) + '<span class="tclose" title="断开连接">×</span>';
+    tab.addEventListener('click', (e) => {
+      if (e.target.classList.contains('tclose')) { disconnect(p); return; }
+      switchTab(p.id);
+    });
+    $('#tabs').appendChild(tab);
+  }
+  function switchTab(id) {
+    activeTab = id;
+    $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === id));
+    $('#aggregateView').classList.toggle('active', id === 'aggregate');
+    $('#agentView').classList.toggle('active', id === 'agent');
+    $$('.wv-wrap').forEach((w) => w.classList.toggle('active', w.dataset.pid === id));
+    if (id !== 'aggregate' && id !== 'agent' && focusedPid !== id) setFocus(id, true);
+    revealTab(id);
+  }
+  $('.tab[data-tab="aggregate"]').addEventListener('click', () => switchTab('aggregate'));
+  $('.tab[data-tab="agent"]').addEventListener('click', () => switchTab('agent'));
+
+  /* ---- 标签条横向滚动：滚轮映射 / 两侧按钮 / 边缘渐隐 / 激活标签自动入视 ---- */
+  const tabsEl = $('#tabs'), tabbarEl = $('#tabbar');
+  function updateTabScroll() {
+    const max = tabsEl.scrollWidth - tabsEl.clientWidth;
+    const sl = tabsEl.scrollLeft;
+    tabbarEl.classList.toggle('can-left', sl > 2);
+    tabbarEl.classList.toggle('can-right', sl < max - 2);
+    $('#tabScrollL').disabled = sl <= 2;
+    $('#tabScrollR').disabled = sl >= max - 2;
+  }
+  function revealTab(id) {
+    const t = $('.tab[data-tab="' + id + '"]');
+    if (t) t.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+  }
+  tabsEl.addEventListener('scroll', updateTabScroll, { passive: true });
+  window.addEventListener('resize', updateTabScroll);
+  new MutationObserver(updateTabScroll).observe(tabsEl, { childList: true });
+  tabsEl.addEventListener('wheel', (e) => {
+    if (tabsEl.scrollWidth <= tabsEl.clientWidth) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); tabsEl.scrollLeft += e.deltaY; }
+  }, { passive: false });
+  $('#tabScrollL').addEventListener('click', () => tabsEl.scrollBy({ left: -260, behavior: 'smooth' }));
+  $('#tabScrollR').addEventListener('click', () => tabsEl.scrollBy({ left: 260, behavior: 'smooth' }));
+  updateTabScroll();
+
+  /* ---------------- 状态轮询 ---------------- */
+  async function execGuest(wv, code, ms) {
+    return Promise.race([
+      wv.executeJavaScript(code, true),
+      sleep(ms || 12000).then(() => { throw new Error('EXEC_TIMEOUT'); })
+    ]);
+  }
+  async function pollOne(p) {
+    const rt = RT[p.id];
+    if (!rt.wv || !rt.ready || rt.busy) return;
+    try {
+      const r = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
+      rt.url = r.url; rt.lastText = r.text;
+      const onLogin = (p.loginHosts || []).some((h) => r.url.includes(h));
+      rt.state = onLogin ? 'login' : (r.loggedIn ? 'ready' : (r.loginHint ? 'login' : 'loading'));
+      const wrap = $('.wv-wrap[data-pid="' + p.id + '"]');
+      if (wrap) {
+        if (rt.state === 'login') banner(wrap, '检测到登录页：请在此窗口完成登录，登录后状态会自动变为「就绪」。', false);
+        else if (rt.state === 'ready') banner(wrap, '', false);
+      }
+    } catch (_) { /* 页面跳转中，忽略 */ }
+    patchCard(p.id);
+    if (rt.state === 'ready' && !rt.busy && !rt.staleTried) { rt.staleTried = true; repairStaleFor(p); }
+  }
+  setInterval(() => { PROVIDERS.forEach((p) => pollOne(p)); }, 4000);
+
+  /* ---------------- 附件 ---------------- */
+  const TEXT_EXT = /\.(txt|md|markdown|json|csv|log|js|ts|jsx|tsx|py|java|c|cpp|h|html|css|xml|yaml|yml|ini|sh|bat|sql)$/i;
+  function fmtSize(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
+  function addFiles(files) {
+    Array.from(files).forEach((f) => {
+      if (attachments.length >= 8) { toast('最多同时附加 8 个文件', 'warn'); return; }
+      const isImg = f.type.startsWith('image/');
+      const isText = TEXT_EXT.test(f.name) && f.size <= 300 * 1024;
+      if (!isImg && !isText && f.size > 8 * 1048576) { toast('文件过大（>8MB）：' + f.name, 'warn'); return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const att = { name: f.name, type: f.type, size: f.size, kind: isImg ? 'image' : (isText ? 'text' : 'file') };
+        if (isText) att.text = reader.result;
+        else att.dataUrl = reader.result;
+        attachments.push(att);
+        renderAtts();
+      };
+      if (isText) reader.readAsText(f);
+      else reader.readAsDataURL(f);
+    });
+  }
+  function renderAtts() {
+    const row = $('#attRow');
+    row.hidden = attachments.length === 0;
+    row.innerHTML = '';
+    attachments.forEach((a, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'att-chip';
+      chip.innerHTML =
+        (a.kind === 'image' ? '<img src="' + a.dataUrl + '" alt="">' : '<span class="aicon">' + esc((a.name.split('.').pop() || 'FILE').slice(0, 4).toUpperCase()) + '</span>') +
+        '<span class="aname">' + esc(a.name) + '</span><span class="asize">' + fmtSize(a.size) + (a.kind === 'text' ? ' · 并入正文' : a.kind === 'file' ? ' · 粘贴投递' : '') + '</span>' +
+        '<button title="移除">×</button>';
+      chip.querySelector('button').onclick = () => { attachments.splice(i, 1); renderAtts(); };
+      row.appendChild(chip);
+    });
+  }
+  $('#attachBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#fileInput').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+  const promptInput = $('#promptInput');
+  promptInput.addEventListener('paste', (e) => {
+    const files = Array.from((e.clipboardData || {}).files || []);
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  promptInput.addEventListener('input', () => {
+    promptInput.style.height = 'auto';
+    promptInput.style.height = Math.min(168, promptInput.scrollHeight) + 'px';
+  });
+  const composerEl = $('.composer');
+  ['dragover', 'drop'].forEach((ev) => composerEl.addEventListener(ev, (e) => {
+    e.preventDefault();
+    if (ev === 'drop' && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+  }));
+
+  /* ---------------- 发送 ---------------- */
+  function buildPayload(prompt, atts, prevRound) {
+    let text = prompt;
+    const inline = atts.filter((a) => a.kind === 'text');
+    if (inline.length) {
+      text += '\n\n' + inline.map((a) => '【附件文件：' + a.name + '】\n```\n' + a.text + '\n```').join('\n\n');
+    }
+    let ctxSrc = '';
+    if ($('#ctxToggle').checked && prevRound) {
+      // 只采纳一条主回复作为上一轮回答，避免多模型对照参考稀释站点回复权重；
+      // 未选定主回复时仅携带上一轮问题，保持会话连续而不引入他站内容
+      const src = ctxSourceOf(prevRound);
+      if (src) {
+        ctxSrc = src;
+        const t0 = prevRound.replies[src].text;
+        const t = t0.length > 1600 ? t0.slice(0, 1600) + '…(截断)' : t0;
+        text = '【上下文 · 上一轮已采纳的回答】\n' + t + '\n\n【我的问题】\n' + text;
+      } else {
+        text = '【上下文 · 上一轮我的问题】\n' + prevRound.prompt + '\n\n【我的问题】\n' + text;
+      }
+    }
+    const pasteFiles = atts.filter((a) => a.kind !== 'text').map((a) => ({ name: a.name, type: a.type, dataUrl: a.dataUrl }));
+    return { text, files: pasteFiles, ctxSrc };
+  }
+
+  function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 140; }
+  function scrollThread(force) {
+    const t = $('#thread');
+    if (!(force || nearBottom(t))) return;
+    if (force) { t.scrollTop = t.scrollHeight; return; }
+    // 跟随流式输出用瞬时滚动：smooth 动画会被下一次刷新打断，视觉上整屏抖动
+    const sb = t.style.scrollBehavior;
+    t.style.scrollBehavior = 'auto';
+    t.scrollTop = t.scrollHeight;
+    t.style.scrollBehavior = sb;
+  }
+
+  /* ---- 链接窗口二级页接线：站点卡片移入弹层，左侧常驻会话 ---- */
+  function openLink() { $('#linkScrim').hidden = false; }
+  function closeLink() { $('#linkScrim').hidden = true; }
+  $('#linkWinBtn').addEventListener('click', openLink);
+  $('#linkClose').addEventListener('click', closeLink);
+  $('#linkScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeLink(); });
+  $('#topStatus').addEventListener('click', openLink);
+  $('#topStatus').style.cursor = 'pointer';
+  $('#topStatus').title = '各站点登录状态汇总 · 点击打开链接窗口';
+
+  function cardRefsClear() { Object.keys(cardRefs).forEach((k) => delete cardRefs[k]); }
+  function restoreHero() {
+    if ($('#hero') || history.length) return;
+    const hero = document.createElement('div');
+    hero.className = 'hero'; hero.id = 'hero';
+    hero.innerHTML =
+      '<h3 style="margin-top:4vh">对话已清空</h3><p class="hero-sub">各站点的登录会话仍然保留，随时可以继续提问。</p>' +
+      '<button class="btn primary" id="heroDemoBtn2">再来一轮演示 →</button>';
+    $('#thread').appendChild(hero);
+    $('#heroDemoBtn2').addEventListener('click', demoRound);
+  }
+
+  /* ---------------- 调校弹层 ---------------- */
+  let tuningPid = null;
+  function openTuner(p) {
+    tuningPid = p.id;
+    const o = overrides[p.id] || {};
+    $('#tunerTitle').textContent = '站点调校 · ' + p.name;
+    $('#tComposer').value = o.composer || '';
+    $('#tSend').value = o.send || '';
+    $('#tStop').value = o.stop || '';
+    $('#tResponse').value = o.response || '';
+    $('#tunerScrim').hidden = false;
+  }
+  $('#tunerCancel').addEventListener('click', () => { $('#tunerScrim').hidden = true; });
+  $('#tunerScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) $('#tunerScrim').hidden = true; });
+  $('#tunerSave').addEventListener('click', () => {
+    overrides[tuningPid] = {
+      composer: $('#tComposer').value.trim(), send: $('#tSend').value.trim(),
+      stop: $('#tStop').value.trim(), response: $('#tResponse').value.trim()
+    };
+    store.set('overrides', overrides);
+    $('#tunerScrim').hidden = true;
+    toast('选择器已保存，立即生效', 'ok');
+    pollOne(PROVIDERS.find((p) => p.id === tuningPid));
+  });
+  $('#tunerReset').addEventListener('click', () => {
+    delete overrides[tuningPid];
+    store.set('overrides', overrides);
+    $('#tComposer').value = $('#tSend').value = $('#tStop').value = $('#tResponse').value = '';
+    toast('已恢复内置默认选择器', 'ok');
+  });
+  $('#tunerDevtools').addEventListener('click', () => {
+    const rt = RT[tuningPid];
+    if (rt.wv && rt.ready) {
+      try { window.polychat.openGuestDevTools(rt.wv.getWebContentsId()); } catch (_) { toast('无法打开 DevTools', 'err'); }
+    } else toast('请先连接该站点', 'warn');
+  });
+
+  /* ---------------- 发送入口 ---------------- */
+  function doSend() {
+    const v = promptInput.value;
+    const atts = attachments.slice();
+    promptInput.value = ''; promptInput.style.height = 'auto';
+    attachments = []; renderAtts();
+    sendPrompt(v, atts);
+  }
+  $('#sendBtn').addEventListener('click', doSend);
+  promptInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSend(); }
+  });
+  const saveSettings = () => store.set('settings', { ctx: $('#ctxToggle').checked, timeout: $('#timeoutSel').value, mode: $('#modeSel').value, hx: $('#hxToggle').checked });
+  $('#ctxToggle').addEventListener('change', () => { saveSettings(); updateCtxSource(); });
+  $('#timeoutSel').addEventListener('change', saveSettings);
+  $('#modeSel').addEventListener('change', saveSettings);
+  $('#hxToggle').addEventListener('change', () => {
+    saveSettings();
+    toast($('#hxToggle').checked ? 'Harness 执行已开启：环境感知 + 工具协议，命令回卡内执行；违约自动提醒，步数用尽自动拆解续跑（3 阶段 / 12 步）' : 'Harness 执行已关闭：恢复普通聚合问答', 'ok');
+  });
+
+  async function demoRound() {
+    joined.add('demo'); store.set('joined', [...joined]);
+    connect(PROVIDERS.find((p) => p.id === 'demo'));
+    renderSidebar();
+    switchTab('aggregate');
+    await sleep(600);
+    sendPrompt('你好，请用两三句话介绍你自己，并说明这个聚合对话台是如何工作的。', [], ['demo']);
+  }
+  $('#heroDemoBtn').addEventListener('click', demoRound);
+
+  $('#connectAllBtn').addEventListener('click', () => {
+    PROVIDERS.forEach((p, i) => setTimeout(() => connect(p), i * 700));
+    toast('正在依次连接全部站点…', 'ok');
+  });
+  $('#refreshAllBtn').addEventListener('click', () => {
+    PROVIDERS.forEach((p) => { if (RT[p.id].wv && RT[p.id].ready) pollOne(p); });
+    toast('状态已刷新', 'ok');
+  });
+
+  window.polychat.onGuestCrashed((id) => {
+    PROVIDERS.forEach((p) => {
+      const rt = RT[p.id];
+      if (rt.wv && rt.ready) {
+        try { if (rt.wv.getWebContentsId() === id) { rt.state = 'error'; rt.ready = false; patchCard(p.id); } } catch (_) {}
+      }
+    });
+  });
+
