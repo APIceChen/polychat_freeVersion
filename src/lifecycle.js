@@ -100,10 +100,13 @@
       ctx: hxOn ? false : $('#ctxToggle').checked && !!prevRound,
       ctxSrc: payload.ctxSrc || '',
       hx: hxOn ? {} : undefined,
+      hxCtx: hxOn ? {} : undefined,
       atts: atts.map((a) => ({ name: a.name, kind: a.kind, size: a.size, dataUrl: a.kind === 'image' && a.dataUrl && a.dataUrl.length < 400000 ? a.dataUrl : undefined })),
       replies: {}
     };
     targets.forEach((pid) => { round.replies[pid] = { status: 'queued', text: '' }; });
+    // 上下文账目基准：首轮协议全文长度（站点两侧累积，hxCtxOf 据此累加每步喂入与回复）
+    if (hxOn) targets.forEach((pid) => { round.hxCtx[pid] = payload.text.length; });
     history.push(round);
     renderRound(round, true);
     persistHistory();
@@ -160,6 +163,8 @@
       round.hx[pid] = [];
       const envLine = await hxEnvLine().catch(() => '');
       payload.text = hxProtocol(payload.text, envLine, $('#agMem').checked ? agentMemLine() : '', HX_MAX, HX_PHASES);
+      round.hxCtx = round.hxCtx || {};
+      round.hxCtx[pid] = payload.text.length;
     }
     if (round.hx) hxQuiet.add(round.id + ':' + pid);
     await runProvider(p, round, payload, parseInt($('#timeoutSel').value, 10) * 1000);

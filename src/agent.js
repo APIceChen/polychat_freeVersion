@@ -70,9 +70,9 @@
     if (!steps.length) return '<div class="mon-empty">等待大脑首个决策…</div>';
     return steps.map((s, i) => {
       const live = running && i === steps.length - 1 ? ' live' : '';
-      if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume') {
+      if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume' || s.k === 'ctx') {
         return '<div class="mon-step k-div k-' + s.k + live + '"><span class="mon-idx mono">' + (i + 1) + '</span><span class="mon-tag">' +
-          (s.k === 'phase' ? '阶段 ' + (s.phase || '') : s.k === 'resume' ? '手动续跑' : '协议修复') + '</span><span class="mon-txt">' + esc(truncStr(s.text || '', 70)) + '</span></div>';
+          (s.k === 'phase' ? '阶段 ' + (s.phase || '') : s.k === 'resume' ? '手动续跑' : s.k === 'ctx' ? '上下文收尾' : '协议修复') + '</span><span class="mon-txt">' + esc(truncStr(s.text || '', 70)) + '</span></div>';
       }
       const tool = s.tool ? AG_TOOLS[s.tool] : null;
       let c = '<div class="mon-step k-' + (s.k || 'tool') + live + (s.perm === 'pending' ? ' pending' : '') + '">';

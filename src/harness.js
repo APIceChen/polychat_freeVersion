@@ -6,10 +6,20 @@
    * 只读工具与只读命令自动执行，写入 / 其余执行卡内 inline 批准。
    * 免费 Web 大脑输出不稳定 → 协议违约先提醒重输出（HX_REPAIR 次）再降级 plain；
    * 单阶段步数用尽 → 压缩已完成步骤 + 原目标续跑下一阶段（任务拆解），总量 HX_TOTAL 封顶。 */
-  const HX_MAX = 4;                // 每阶段工具步数
+  const HX_MAX = 4;                // 每阶段工具步数（次级安全阀：防死循环）
   const HX_PHASES = 3;             // 阶段数（分解对话续跑）
   const HX_TOTAL = HX_MAX * HX_PHASES;
   const HX_REPAIR = 2;             // 协议违约提醒次数上限
+  /* 上下文预算主控制：官方模型窗口（128K–1M）是 API/模型级口径，免费 Web 端每轮实际生效多少无公开保证，
+   * 不能据此设计。这里取保守的「每轮累计喂入字符预算」当主控制器：循环内累加协议/观察/摘要/大脑回复，
+   * 观察上限随剩余预算动态收缩，接近耗尽即压缩摘要强制收尾——执行次数由模型能吞多少反推，而非固定常数。
+   * 24000 字符 ≈ 混合文本 3 万 tokens 量级，对保守 Web 有效上下文留有余量。步数/阶段/续跑/批准配额降为次级安全阀。
+   * 演示站点（内部回归）跳过 enforcement，保证脚本化大脑的步序确定；真实站点生效。 */
+  const HX_CTX_BUDGET = 24000;     // 每轮累计喂入字符预算（含大脑回复）
+  const HX_CTX_MIN = 900;          // 剩余低于此值 → 压缩摘要强制收尾
+  const HX_CTX_REPLY = 400;        // 每步为大脑回复与下一条消息预留的字符
+  const HX_RESUME_MAX = 2;         // 手动续跑硬上限（防无限追加预算导致消耗失控）
+  const HX_GATED_MAX = 4;          // 每轮已批准的写入/非只读执行配额（次级安全阀）
   const hxActive = new Set();      // round.id:pid 正在循环
   const hxStopped = new Set();     // round.id 用户停止
   const hxPermResolve = new Map(); // key -> 批准/拒绝 resolver
@@ -24,6 +34,33 @@
       return HX_AUTO_BINS.has(bin) || HX_AUTO_CMD.some((re) => re.test(cmd));
     }
     return false;
+  }
+  // 真实站点判定：演示站点 / file:// 是内部回归夹具，上下文 enforcement 与沉降复抓都跳过，保证脚本化大脑步序确定
+  function hxLiveSite(p) {
+    const rt = p && RT[p.id];
+    const u = (rt && rt.url) || '';
+    return !!rt && !!rt.wv && !/demo-site\.html/.test(u) && !u.startsWith('file:');
+  }
+  /* 累计喂入字符账目：从已存步骤可重推导（续跑/重试/重启不丢账）。
+   * 基准＝首轮协议全文长度（lifecycle 发送时记入 round.hxCtx[pid]）；旧轮次无基准按协议+环境估算 1600。
+   * 每步计：喂给站点的消息长（s.fed）＋大脑该条回复原文长（s.in）——站点两侧都累积进上下文。
+   * 旧步骤无 fed/in 时按观察预览+开销估算，宁可高估不低估。 */
+  function hxCtxOf(round, pid) {
+    const steps = (round.hx && round.hx[pid]) || [];
+    let n = (round.hxCtx && round.hxCtx[pid]) || 1600;
+    for (const s of steps) {
+      if (s.tool) n += (s.fed != null ? s.fed : (s.obs ? String(s.obs.preview || '').length + 60 : 0)) + (s.in || 0);
+      else if (s.k === 'repair') n += (s.fed != null ? s.fed : 435) + (s.in || 0);
+      else if (s.k === 'phase' || s.k === 'resume' || s.k === 'ctx') n += (s.fed != null ? s.fed : 600);
+    }
+    return n;
+  }
+  // 观察回灌上限随剩余预算收缩：保底 200 字符（至少留住成败与错误信息），顶格 1600，预留大脑回复开销
+  function hxObsCap(left) { return Math.max(200, Math.min(1600, left - HX_CTX_REPLY)); }
+  function hxCtxFinalMsg(goal, steps) {
+    return '[[CTX-FINAL]] 本轮上下文预算已接近耗尽，不能再执行新工具。聚合台把已完成步骤压缩如下，请立刻基于已有信息输出 {"thought":"…","final":"…"} 收尾；信息不足也要如实说明已确认与未确认部分。\n' +
+      '【已完成步骤摘要】\n' + hxDigest(steps, 1200) + '\n' +
+      '仍然只输出一个 JSON 代码块、块外无文字。\n目标：' + goal;
   }
   function paintHarnessRoot(root) {
     const apply = (r) => {
@@ -62,11 +99,13 @@
       '3) 字符串必须是合法 JSON：双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n；Windows 路径优先正斜杠。\n' +
       '4) 格式示例（照此输出，不要加别的内容）：\n```json\n{"thought":"先看工作区结构","tool":"fs.list","args":{"path":"."}}\n```\n' +
       '【循环机制】工具结果会以 [[OBSERVATION]] 消息回灌给你。' + budget + '\n' +
+      '观察回灌有长度上限、整轮累计上下文受预算约束：请用小 maxBytes 与精确路径，避免重复读取同一文件，信息足够立刻 final。\n' +
       '若收到 [[PROTOCOL-REPAIR]]，说明你上次回复违约：只需重新输出一个合法 JSON 决策，不要道歉或解释。\n' +
+      '若收到 [[CTX-FINAL]]，说明上下文预算接近耗尽：不要再调用工具，立刻基于已有信息输出 final 收尾。\n' +
       '目标：' + goal;
   }
-  // 阶段续跑用的压缩摘要：只留工具名 + 关键参数 + 成败 + 观察首段，避免把整轮原文再灌一遍
-  function hxDigest(steps) {
+  // 阶段续跑用的压缩摘要：只留工具名 + 关键参数 + 成败 + 观察首段，避免把整轮原文再灌一遍；cap 随剩余上下文预算收缩
+  function hxDigest(steps, cap) {
     const lines = steps.filter((s) => s.tool).map((s, i) => {
       const a = s.args || {};
       const key = String(a.path || a.cmd || '');
@@ -74,7 +113,7 @@
       const pv = s.obs && s.obs.preview ? String(s.obs.preview).replace(/\s+/g, ' ').slice(0, 150) : '';
       return (i + 1) + '. ' + s.tool + ' ' + truncStr(key, 70) + ' → ' + st + (pv ? '：' + pv : '');
     });
-    return truncStr(lines.join('\n'), 1800) || '（尚无已执行步骤）';
+    return truncStr(lines.join('\n'), cap == null ? 1800 : cap) || '（尚无已执行步骤）';
   }
   function hxRepairMsg(badText) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
@@ -82,9 +121,9 @@
       '块外不要任何文字；字符串内反斜杠写成 \\\\、双引号写成 \\"、换行写成 \\n；路径用正斜杠 /。\n' +
       '你上一条回复开头（供定位问题）：' + truncStr(String(badText || '').replace(/\s+/g, ' '), 200);
   }
-  function hxContinueMsg(goal, steps, phase, lead) {
+  function hxContinueMsg(goal, steps, phase, lead, digestCap) {
     return '[[CONTINUE]] ' + (lead || '阶段 ' + (phase - 1) + ' 的 ' + HX_MAX + ' 步已用尽，任务还没给 final。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + HX_MAX + ' 步）。') + '\n' +
-      '【已完成步骤摘要】\n' + hxDigest(steps) + '\n' +
+      '【已完成步骤摘要】\n' + hxDigest(steps, digestCap) + '\n' +
       '【要求】不要重复已成功的步骤；信息已足够就直接输出 {"thought":"…","final":"…"}，否则继续输出一个工具决策。仍然只输出一个 JSON 代码块、块外无文字。\n' +
       '目标：' + goal;
   }
@@ -143,14 +182,18 @@
     const ph = steps.filter((s) => s.k === 'phase' || s.k === 'resume').length + 1;
     const tn = steps.filter((s) => s.tool).length;
     const lastK = (steps[steps.length - 1] || {}).k;
-    let h = '<div class="hx-head">HARNESS 循环<span class="hx-sub">' + esc(p ? p.name : pid) + ' · 阶段 ' + ph + '/' + (HX_PHASES + resumes) + ' · ' + tn + '/' + (HX_TOTAL + resumes * HX_MAX) + ' 步</span><span class="flex-sp"></span>' +
+    const ctxUsed = hxCtxOf(round, pid);
+    const ctxLeft = HX_CTX_BUDGET - ctxUsed;
+    // 续跑按钮：cap 续跑受硬上限与上下文预算双重约束（耗尽后再续跑无意义）；stop 续跑不追加预算，始终可点
+    const canResume = lastK === 'stop' || (lastK === 'cap' && resumes < HX_RESUME_MAX && (!hxLiveSite(p) || ctxLeft > HX_CTX_MIN));
+    let h = '<div class="hx-head">HARNESS 循环<span class="hx-sub">' + esc(p ? p.name : pid) + ' · 阶段 ' + ph + '/' + (HX_PHASES + resumes) + ' · ' + tn + '/' + (HX_TOTAL + resumes * HX_MAX) + ' 步 · 上下文 ' + (Math.round(ctxUsed / 100) / 10) + 'k/' + (HX_CTX_BUDGET / 1000) + 'k 字</span><span class="flex-sp"></span>' +
       (running ? '<button class="btn ghost small danger" data-hxstop="1">停止循环</button>'
-        : (lastK === 'cap' || lastK === 'stop') ? '<button class="btn ghost small" data-hxresume="1" title="保留已执行步骤，从断点压缩续跑' + (lastK === 'cap' ? '并追加一阶段预算' : '') + '" aria-label="继续循环">继续循环</button>' : '') + '</div>';
+        : canResume ? '<button class="btn ghost small" data-hxresume="1" title="保留已执行步骤，从断点压缩续跑' + (lastK === 'cap' ? '并追加一阶段预算（手动续跑上限 ' + HX_RESUME_MAX + ' 次）' : '') + '" aria-label="继续循环">继续循环</button>' : '') + '</div>';
     const rows = steps.map((s, i) => {
-      // 阶段分隔 / 协议修复：不是工具步，渲染为轻量分隔条，避免步骤轨被噪声撑爆
-      if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume') {
+      // 阶段分隔 / 协议修复 / 上下文收尾：不是工具步，渲染为轻量分隔条，避免步骤轨被噪声撑爆
+      if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume' || s.k === 'ctx') {
         return '<div class="hx-div ' + s.k + '" style="--i:' + i + '"><span class="hx-div-tag mono">' +
-          (s.k === 'phase' ? '阶段 ' + (s.phase || ph) : s.k === 'resume' ? '手动续跑' : '协议修复') + '</span><span>' + esc(s.text || '') + '</span></div>';
+          (s.k === 'phase' ? '阶段 ' + (s.phase || ph) : s.k === 'resume' ? '手动续跑' : s.k === 'ctx' ? '上下文收尾' : '协议修复') + '</span><span>' + esc(s.text || '') + '</span></div>';
       }
       const hue = s.k === 'final' ? 'final' : (s.k === 'error' || s.k === 'cap' || s.k === 'stop' || s.k === 'plain') ? 'err' : 'tool';
       const tool = s.tool ? AG_TOOLS[s.tool] : null;
@@ -186,9 +229,8 @@
   // 完成门可能提前收下半截 JSON → 被误判协议违约。判违约前对真实站点再做一次「沉降复抓」：
   // 文本仍在变化就继续采纳新文本，真正稳定且仍不可解析才发修复提醒。演示站点（内部回归）跳过，节奏不变。
   async function hxSettle(p, cur) {
+    if (!hxLiveSite(p)) return cur;
     const rt = RT[p.id];
-    const u = (rt && rt.url) || '';
-    if (!rt || !rt.wv || /demo-site\.html/.test(u) || u.startsWith('file:')) return cur;
     let text = cur, same = 0;
     for (let i = 0; i < 6 && same < 2; i++) {
       await sleep(900);
@@ -212,6 +254,9 @@
       // 续跑＝断点恢复：弹出 cap/stop 终止标记但保留全部已执行步骤；cap 续跑追加一阶段预算
       const last0 = steps[steps.length - 1];
       if (!last0 || (last0.k !== 'cap' && last0.k !== 'stop')) { toast('当前状态不支持续跑（仅上限/停止后可续跑）', 'warn'); return; }
+      // 次级安全阀：手动续跑硬上限 + 上下文预算耗尽后拒绝续跑（防消耗失控）
+      if (steps.filter((s) => s.k === 'resume').length >= HX_RESUME_MAX) { toast('手动续跑已达硬上限 ' + HX_RESUME_MAX + ' 次，请重试从头开始或送入 Agent 工作台', 'warn'); return; }
+      if (hxLiveSite(p) && HX_CTX_BUDGET - hxCtxOf(round, pid) <= HX_CTX_MIN) { toast('本轮上下文预算已耗尽，续跑无意义：请重试从头开始', 'warn'); return; }
       resumeWhy = last0.k === 'cap' ? '步数上限后手动追加预算' : '停止后手动恢复';
       steps.pop();
       if (last0.k === 'cap') steps.push({ k: 'resume', phase: Math.floor(steps.filter((s) => s.tool).length / HX_MAX) + 1, text: '手动续跑：保留已执行步骤，追加 ' + HX_MAX + ' 步预算（阶段 ' + (Math.floor(steps.filter((s) => s.tool).length / HX_MAX) + 1) + '），压缩上下文继续拆解。' });
@@ -245,7 +290,12 @@
       if (resume) {
         // 断点处正文已是思考一句话而非决策 JSON：先发压缩续跑消息拿新决策，再进循环
         renderHxSteps(round, pid);
-        if (!await ask(hxContinueMsg(goal, steps, phase, '用户手动续跑（' + resumeWhy + '）。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + (HX_MAX - step) + ' 步）。'), '手动续跑 · 压缩续跑')) return;
+        const leftR = HX_CTX_BUDGET - hxCtxOf(round, pid);
+        const dCapR = hxLiveSite(p) ? Math.max(300, Math.min(1800, leftR - 800)) : 1800;
+        const rmsg = hxContinueMsg(goal, steps, phase, '用户手动续跑（' + resumeWhy + '）。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + (HX_MAX - step) + ' 步）。', dCapR);
+        const rs = steps[steps.length - 1];
+        if (rs && rs.k === 'resume') rs.fed = rmsg.length;
+        if (!await ask(rmsg, '手动续跑 · 压缩续跑')) return;
       }
       while (!hxStopped.has(round.id)) {
         let d = parseDecision(r.text);
@@ -264,9 +314,10 @@
           if (repairs < HX_REPAIR) {
             repairs++;
             const bad = r.text;
-            steps.push({ k: 'repair', phase, text: '回复未遵循协议（无有效决策 JSON），已发约束提醒 ' + repairs + '/' + HX_REPAIR + '，等待重新决策。' });
+            const pmsg = hxRepairMsg(bad);
+            steps.push({ k: 'repair', phase, fed: pmsg.length, in: String(bad || '').length, text: '回复未遵循协议（无有效决策 JSON），已发约束提醒 ' + repairs + '/' + HX_REPAIR + '，等待重新决策。' });
             renderHxSteps(round, pid); persistHistory();
-            if (!await ask(hxRepairMsg(bad), '协议修复 ' + repairs + '/' + HX_REPAIR + ' · 提醒大脑重输出')) break;
+            if (!await ask(pmsg, '协议修复 ' + repairs + '/' + HX_REPAIR + ' · 提醒大脑重输出')) break;
             continue;
           }
           steps.push({ k: 'plain', text: '连续 ' + HX_REPAIR + ' 次提醒后仍未遵循 Harness 协议（无有效决策 JSON），按普通回复展示。' });
@@ -279,8 +330,20 @@
           updateReplyCard(round, pid);
           break;
         }
+        const rawLen = (r.text || '').length;
+        const live = hxLiveSite(p);
+        // 上下文预算主控制：剩余不足 → 压缩摘要强制收尾；收尾提醒后大脑仍不收敛 → 上限终止（不再执行新工具）
+        if (live && HX_CTX_BUDGET - hxCtxOf(round, pid) - rawLen <= HX_CTX_MIN) {
+          const ctxNow = hxCtxOf(round, pid) + rawLen;
+          if (steps.some((x) => x.k === 'ctx')) { steps.push({ k: 'cap', text: '上下文预算耗尽（累计喂入约 ' + ctxNow + ' 字符）且大脑未收敛终答，循环结束；请重试从头开始或送入 Agent 工作台。' }); break; }
+          const fmsg = hxCtxFinalMsg(goal, steps);
+          steps.push({ k: 'ctx', phase, fed: fmsg.length, text: '上下文预算接近耗尽（已喂入约 ' + ctxNow + ' 字符），压缩摘要并强制收尾。' });
+          renderHxSteps(round, pid); persistHistory();
+          if (!await ask(fmsg, '上下文收尾 · 强制终答')) break;
+          continue;
+        }
         const tool = AG_TOOLS[d.tool];
-        const s = { k: 'tool', phase, thought: d.thought || '', tool: d.tool, args: d.args || {}, perm: null, obs: null };
+        const s = { k: 'tool', phase, thought: d.thought || '', tool: d.tool, args: d.args || {}, perm: null, obs: null, in: rawLen };
         steps.push(s); step++; used++;
         // 正文收敛为思考一句话，命令与观察交给步骤轨，避免大段 JSON 糊在回复卡里
         r.text = d.thought ? String(d.thought) : '（Harness 决策命令见下方步骤轨）';
@@ -291,7 +354,10 @@
           s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '未知工具 ' + d.tool + '，可用：' + Object.keys(AG_TOOLS).join('/') }, null, 2) };
         } else {
           if (hxAutoAllowed(tool, s.args)) s.perm = 'auto';
-          else {
+          else if (steps.filter((x) => x.perm === 'approved').length >= HX_GATED_MAX) {
+            // 次级安全阀：本轮批准配额用尽 → 不再弹批准，直接回灌失败提示大脑收尾（防写入消耗失控）
+            s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '本轮写入/执行批准配额已用尽（' + HX_GATED_MAX + ' 次），请直接输出 final 收尾。' }, null, 2) };
+          } else {
             s.perm = 'pending'; renderHxSteps(round, pid); act('wait', '阶段 ' + phase + ' 步骤 ' + step + ' · ' + d.tool + ' 待批准');
             scrollThread(true);
             toast(p.name + ' 请求' + (tool.kind === 'exec' ? '执行命令' : '写入文件') + '：' + truncStr(JSON.stringify(s.args), 60) + ' · 请在回复卡内批准', 'warn');
@@ -299,7 +365,7 @@
             s.perm = ok ? 'approved' : 'denied';
             if (!ok) s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '用户拒绝了该操作' }, null, 2) };
           }
-          if (s.perm !== 'denied') {
+          if (!s.obs) {
             act('run', '阶段 ' + phase + ' 步骤 ' + step + ' · ' + d.tool + ' 执行中');
             const t0 = Date.now();
             let rr;
@@ -308,17 +374,25 @@
           }
         }
         renderHxSteps(round, pid); persistHistory();
-        if (used >= total) { steps.push({ k: 'cap', text: '达到总步数上限 ' + total + ' 步（' + phaseCap + ' 阶段 × ' + HX_MAX + ' 步），循环结束；可「继续循环」保留步骤追加预算，或重试从头开始，或送入 Agent 工作台。' }); break; }
+        if (used >= total) { if (s.fed == null) s.fed = 0; steps.push({ k: 'cap', text: '达到总步数上限 ' + total + ' 步（' + phaseCap + ' 阶段 × ' + HX_MAX + ' 步），循环结束；可「继续循环」保留步骤追加预算，或重试从头开始，或送入 Agent 工作台。' }); break; }
         if (hxStopped.has(round.id)) break;
         if (step >= HX_MAX) {
-          // 阶段续跑：压缩已完成步骤 + 原目标 → 分解对话继续，而不是硬截断
+          // 阶段续跑：压缩已完成步骤 + 原目标 → 分解对话继续，而不是硬截断；摘要上限随剩余上下文预算收缩
+          // 末步观察不再单独回灌（并入摘要），账目记 fed=0，避免按预览全长高估
+          if (s.fed == null) s.fed = 0;
           phase++; step = 0;
-          steps.push({ k: 'phase', phase, text: '阶段 ' + (phase - 1) + ' 步数用尽，已压缩 ' + used + ' 步上下文，进入阶段 ' + phase + '/' + phaseCap + ' 继续拆解任务。' });
+          const leftC = HX_CTX_BUDGET - hxCtxOf(round, pid);
+          const dCap = live ? Math.max(300, Math.min(1800, leftC - 800)) : 1800;
+          const cmsg = hxContinueMsg(goal, steps, phase, undefined, dCap);
+          steps.push({ k: 'phase', phase, fed: cmsg.length, text: '阶段 ' + (phase - 1) + ' 步数用尽，已压缩 ' + used + ' 步上下文，进入阶段 ' + phase + '/' + phaseCap + ' 继续拆解任务。' });
           renderHxSteps(round, pid); persistHistory();
-          if (!await ask(hxContinueMsg(goal, steps, phase), '阶段 ' + phase + '/' + HX_PHASES + ' · 压缩续跑')) break;
+          if (!await ask(cmsg, '阶段 ' + phase + '/' + HX_PHASES + ' · 压缩续跑')) break;
           continue;
         }
-        const obsMsg = '[[OBSERVATION]] step=' + used + ' tool=' + (d.tool || '?') + ' ok=' + !!(s.obs && s.obs.ok) + '\n' + (s.obs ? s.obs.preview : '');
+        // 观察回灌：真实站点按剩余预算动态截断（演示站点保持原样，回归步序确定）；s.obs.preview 仍存全量供展示/持久化
+        const pv = live ? truncStr(s.obs ? s.obs.preview : '', hxObsCap(HX_CTX_BUDGET - hxCtxOf(round, pid))) : (s.obs ? s.obs.preview : '');
+        const obsMsg = '[[OBSERVATION]] step=' + used + ' tool=' + (d.tool || '?') + ' ok=' + !!(s.obs && s.obs.ok) + '\n' + pv;
+        s.fed = obsMsg.length;
         if (!await ask(obsMsg, '步骤 ' + used + ' · 观察回灌')) break;
       }
       if (hxStopped.has(round.id) && (!steps.length || steps[steps.length - 1].k !== 'stop')) steps.push({ k: 'stop', text: '用户停止循环，已执行步骤保留在上方；可「继续循环」从断点续跑。' });

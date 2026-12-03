@@ -942,6 +942,8 @@ body {
 .hx-div.repair .hx-div-tag { color: var(--amber); border-color: rgba(245, 184, 61, .35); background: rgba(245, 184, 61, .1); }
 .hx-div.resume { border-left-color: var(--ok); background: rgba(52, 211, 153, .06); }
 .hx-div.resume .hx-div-tag { color: var(--ok); border-color: rgba(52, 211, 153, .35); background: rgba(52, 211, 153, .1); }
+.hx-div.ctx { border-left-color: var(--indigo); background: rgba(109, 139, 255, .06); }
+.hx-div.ctx .hx-div-tag { color: var(--indigo); border-color: rgba(109, 139, 255, .35); background: rgba(109, 139, 255, .1); }
 .hx-note { font-size: 11.5px; color: var(--faint); line-height: 1.6; padding: 2px 2px 0; }
 
 /* ---- 空态引导：一句话 + 快速目标 ---- */
@@ -1312,6 +1314,7 @@ body {
 .mon-step.k-div { color: var(--faint); }
 .mon-step .mon-tag { flex: none; font-size: 9px; color: var(--amber); background: rgba(245, 184, 61, .12); border-radius: 999px; padding: 0 6px; }
 .mon-step.k-resume .mon-tag { color: var(--teal); background: rgba(94, 234, 212, .12); }
+.mon-step.k-ctx .mon-tag { color: var(--indigo); background: rgba(109, 139, 255, .12); }
 .mon-step.live .mon-tool { color: var(--indigo); }
 .mon-step.live::before { content: ''; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--teal); animation: sbPulse 1.4s ease-in-out infinite; }
 .mon-thought { font-size: 9.5px; color: var(--faint); padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
