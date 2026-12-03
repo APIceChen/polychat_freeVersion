@@ -1,0 +1,9 @@
+{
+  "name": "polychat",
+  "productName": "聚言 PolyChat",
+  "version": "1.0.0",
+  "description": "免费 Web 端 AI 聚合对话台",
+  "main": "main.js",
+  "scripts": { "start": "electron ." },
+  "devDependencies": { "electron": "^33.2.0" }
+}

@@ -1,0 +1,678 @@
+const { app, BrowserWindow, ipcMain, dialog, session, shell, safeStorage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const crypto = require('crypto');
+
+const CLEAN_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+
+let win = null;
+
+/* ================= 持久化档案（主进程加密保险箱） =================
+   渲染进程 localStorage 易被清空/受配额限制；这里以 userData 下的加密文件
+   作为配置与历史的真正来源，启动时回灌，保证"每次打开都在"。 */
+const profileFile = () => path.join(app.getPath('userData'), 'profile.vault');
+const tokenFile = () => path.join(app.getPath('userData'), 'oauth.vault');
+
+function vaultWrite(file, obj) {
+  const json = JSON.stringify(obj);
+  let buf;
+  try {
+    buf = safeStorage.isEncryptionAvailable()
+      ? safeStorage.encryptString(json)
+      : Buffer.from('plain:' + json, 'utf8');
+  } catch (_) { buf = Buffer.from('plain:' + json, 'utf8'); }
+  fs.writeFileSync(file, buf);
+}
+function vaultRead(file) {
+  try {
+    const buf = fs.readFileSync(file);
+    if (buf.slice(0, 6).toString('utf8') === 'plain:') return JSON.parse(buf.slice(6).toString('utf8'));
+    return JSON.parse(safeStorage.decryptString(buf));
+  } catch (_) { return null; }
+}
+
+/* ================= OAuth 2.0 Authorization Code + PKCE =================
+   标准环回 redirect + 系统浏览器授权 + 加密令牌保险箱。可指向任何合规
+   _identity provider_（含用户自填的 Qoder 开放平台凭据）。 */
+let oauthServer = null;
+let oauthWaiter = null;
+
+function b64url(buf) { return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+
+function stopOAuthServer() {
+  if (oauthServer) { try { oauthServer.close(); } catch (_) {} oauthServer = null; }
+  if (oauthWaiter) { const w = oauthWaiter; oauthWaiter = null; w.reject(new Error('OAUTH_CANCELLED')); }
+}
+
+// Gitea OAuth2 端点与固定环回回调（端口固定，便于在 Gitea 应用中登记 redirect URI）
+const OAUTH_REDIRECT_PORT = 17321;
+const OAUTH_REDIRECT_URI = 'http://127.0.0.1:' + OAUTH_REDIRECT_PORT + '/callback';
+const GITEA_AUTH_PATH = '/login/oauth/authorize';
+const GITEA_TOKEN_PATH = '/login/oauth/access_token';
+
+ipcMain.handle('oauth-redirect', () => ({ uri: OAUTH_REDIRECT_URI, port: OAUTH_REDIRECT_PORT }));
+
+ipcMain.handle('oauth-start', async (event, cfg) => {
+  stopOAuthServer();
+  if (!cfg || !cfg.issuer || !cfg.clientId) return { ok: false, error: '缺少 issuer / client_id' };
+  const issuer = String(cfg.issuer).replace(/\/+$/, '');
+  const authPath = cfg.authPath || GITEA_AUTH_PATH;
+  const tokenPath = cfg.tokenPath || GITEA_TOKEN_PATH;
+  const verifier = b64url(crypto.randomBytes(32));
+  const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
+  const state = b64url(crypto.randomBytes(16));
+  try {
+    await new Promise((res, rej) => {
+      oauthServer = http.createServer((req, rsp) => {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        if (u.pathname !== '/callback') { rsp.writeHead(404); rsp.end(); return; }
+        const code = u.searchParams.get('code');
+        const st = u.searchParams.get('state');
+        const err = u.searchParams.get('error');
+        rsp.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        rsp.end('<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;background:#0a0d16;color:#5eead4;display:grid;place-items:center;height:100vh"><div style="text-align:center"><h2>' + (err ? '授权被拒绝' : '授权完成') + '</h2><p style="color:#8b93a7">可以关闭此页，返回聚言 PolyChat。</p></div>');
+        if (oauthWaiter) { const w = oauthWaiter; oauthWaiter = null; err ? w.reject(new Error(err)) : w.resolve({ code, state: st }); }
+        setTimeout(stopOAuthServer, 300);
+      });
+      oauthServer.on('error', rej);
+      oauthServer.listen(OAUTH_REDIRECT_PORT, '127.0.0.1', res);
+    });
+  } catch (e) { return { ok: false, error: '回调端口 ' + OAUTH_REDIRECT_PORT + ' 被占用：' + e.message }; }
+  const authUrl = issuer + authPath + '?' + new URLSearchParams({
+    response_type: 'code', client_id: cfg.clientId, redirect_uri: OAUTH_REDIRECT_URI,
+    scope: cfg.scope || 'openid profile email', state,
+    code_challenge: challenge, code_challenge_method: 'S256'
+  }).toString();
+  const wait = new Promise((res, rej) => { oauthWaiter = { resolve: res, reject: rej }; });
+  const timeout = setTimeout(() => { if (oauthWaiter) { const w = oauthWaiter; oauthWaiter = null; w.reject(new Error('OAUTH_TIMEOUT')); } stopOAuthServer(); }, 180000);
+  shell.openExternal(authUrl);
+  let cb;
+  try { cb = await wait; } catch (e) { clearTimeout(timeout); return { ok: false, error: e.message }; }
+  clearTimeout(timeout);
+  if (cb.state !== state) return { ok: false, error: 'state 不匹配（疑似 CSRF）' };
+  try {
+    const form = {
+      grant_type: 'authorization_code', code: cb.code, redirect_uri: OAUTH_REDIRECT_URI,
+      client_id: cfg.clientId, code_verifier: verifier
+    };
+    if (cfg.clientSecret) form.client_secret = cfg.clientSecret;
+    const tr = await fetch(issuer + tokenPath, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(form).toString()
+    });
+    const tok = await tr.json();
+    if (!tr.ok || tok.error) return { ok: false, error: tok.error_description || tok.error || ('HTTP ' + tr.status) };
+    const record = {
+      issuer, clientId: cfg.clientId, clientSecret: cfg.clientSecret || '', authPath, tokenPath,
+      scope: tok.scope || cfg.scope || '', obtainedAt: Date.now(), ...tok
+    };
+    record.user = await fetchGiteaUser(issuer, tok.access_token);
+    // 账号切换：旧账号配置先归档；新账号若有历史存档则恢复其个人配置记录
+    const newSub = record.user && record.user.login;
+    let profileSwitched = false;
+    if (newSub) {
+      const prev = vaultRead(profileFile());
+      if (prev && prev.account && prev.account.sub && prev.account.sub !== newSub) archiveCurrentProfile();
+      const arc = vaultRead(archiveFile(newSub));
+      if (arc && arc.data) { vaultWrite(profileFile(), arc); profileSwitched = true; }
+    }
+    vaultWrite(tokenFile(), record);
+    return { ok: true, account: describeToken(record), profileSwitched };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+async function fetchGiteaUser(issuer, accessToken) {
+  const hdr = { Authorization: 'Bearer ' + accessToken };
+  let u = null;
+  try {
+    const r = await fetch(issuer + '/login/oauth/userinfo', { headers: hdr });
+    if (r.ok) {
+      const j = await r.json();
+      u = { login: j.preferred_username || j.sub || '', name: j.name || j.preferred_username || j.sub || '', email: j.email || '', avatar: j.picture || '' };
+    }
+  } catch (_) {}
+  if (!u) {
+    try {
+      const r = await fetch(issuer + '/api/v1/user', { headers: hdr });
+      if (r.ok) { const j = await r.json(); u = { login: j.login, name: j.name || j.login, email: j.email || '', avatar: j.avatar_url || '' }; }
+    } catch (_) {}
+  }
+  if (u && u.avatar && /^https?:\/\//i.test(u.avatar)) u.avatar = await avatarDataUrl(u.avatar);
+  return u;
+}
+// 头像转 data URL：渲染页 CSP 只允许 self/data/blob，远程头像需主进程代取
+async function avatarDataUrl(url) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return '';
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 400000) return '';
+    return 'data:' + (r.headers.get('content-type') || 'image/png') + ';base64,' + buf.toString('base64');
+  } catch (_) { return ''; }
+}
+
+function describeToken(rec) {
+  let sub = (rec.user && rec.user.login) || '';
+  if (!sub && rec.id_token) {
+    try { sub = JSON.parse(Buffer.from(rec.id_token.split('.')[1], 'base64').toString('utf8')).sub || ''; } catch (_) {}
+  }
+  return {
+    issuer: rec.issuer, sub,
+    name: (rec.user && rec.user.name) || sub,
+    email: (rec.user && rec.user.email) || '',
+    avatar: (rec.user && rec.user.avatar) || '',
+    scope: rec.scope,
+    expiresAt: rec.expires_in ? rec.obtainedAt + rec.expires_in * 1000 : null,
+    hasRefresh: !!rec.refresh_token
+  };
+}
+
+ipcMain.handle('oauth-status', () => {
+  const rec = vaultRead(tokenFile());
+  return rec ? { linked: true, ...describeToken(rec) } : { linked: false };
+});
+ipcMain.handle('oauth-signout', () => {
+  archiveCurrentProfile();
+  try { fs.unlinkSync(tokenFile()); } catch (_) {}
+  stopOAuthServer();
+  return { ok: true };
+});
+ipcMain.handle('oauth-cancel', () => { stopOAuthServer(); return { ok: true }; });
+
+async function refreshRecord(rec) {
+  const form = { grant_type: 'refresh_token', refresh_token: rec.refresh_token, client_id: rec.clientId };
+  if (rec.clientSecret) form.client_secret = rec.clientSecret;
+  const tr = await fetch(rec.issuer + (rec.tokenPath || GITEA_TOKEN_PATH), {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(form).toString()
+  });
+  const tok = await tr.json();
+  if (!tr.ok || tok.error) return { ok: false, error: tok.error_description || tok.error || ('HTTP ' + tr.status) };
+  const next = { ...rec, ...tok, obtainedAt: Date.now() };
+  next.user = (await fetchGiteaUser(rec.issuer, tok.access_token)) || rec.user;
+  vaultWrite(tokenFile(), next);
+  return { ok: true, next };
+}
+ipcMain.handle('oauth-refresh', async () => {
+  const rec = vaultRead(tokenFile());
+  if (!rec || !rec.refresh_token) return { ok: false, error: '无 refresh_token' };
+  try {
+    const r = await refreshRecord(rec);
+    return r.ok ? { ok: true, account: describeToken(r.next) } : r;
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+/* ================= 个人配置记录：账号署名 + 分账号存档 + Gitea 云记录 =================
+   档案永远先落本机加密保险箱；关联后自动署名到账号，切换/解绑时按账号归档，
+   并可选地把整份个人配置记录备份到用户自己 Gitea 的私有仓库（跨设备恢复）。 */
+const archiveFile = (sub) => path.join(app.getPath('userData'), 'profile-' + String(sub).replace(/[^a-zA-Z0-9_-]/g, '_') + '.vault');
+const syncFile = () => path.join(app.getPath('userData'), 'sync.vault');
+
+function currentStamp() {
+  const rec = vaultRead(tokenFile());
+  if (!rec) return null;
+  const d = describeToken(rec);
+  if (!d.sub) return null;
+  return { issuer: d.issuer, sub: d.sub, name: d.name, email: d.email, stampedAt: Date.now() };
+}
+function archiveCurrentProfile() {
+  const p = vaultRead(profileFile());
+  if (!p || !p.data || !p.account || !p.account.sub) return null;
+  vaultWrite(archiveFile(p.account.sub), p);
+  return p.account.sub;
+}
+
+ipcMain.handle('profile-archives', () => {
+  const dir = app.getPath('userData');
+  const out = [];
+  let files = [];
+  try { files = fs.readdirSync(dir); } catch (_) {}
+  for (const f of files) {
+    const m = f.match(/^profile-(.+)\.vault$/);
+    if (!m) continue;
+    const p = vaultRead(path.join(dir, f));
+    if (!p || !p.data) continue;
+    out.push({
+      sub: (p.account && p.account.sub) || m[1],
+      name: (p.account && p.account.name) || m[1],
+      savedAt: p.savedAt || 0,
+      joined: (p.data.joined || []).length,
+      history: (p.data.history || []).length
+    });
+  }
+  return out.sort((a, b) => b.savedAt - a.savedAt);
+});
+ipcMain.handle('profile-archive-restore', (event, sub) => {
+  const p = vaultRead(archiveFile(sub));
+  if (!p || !p.data) return { ok: false, error: '该账号存档不存在' };
+  archiveCurrentProfile();
+  vaultWrite(profileFile(), p);
+  return { ok: true, savedAt: p.savedAt };
+});
+ipcMain.handle('profile-archive-delete', (event, sub) => {
+  try { fs.unlinkSync(archiveFile(sub)); return { ok: true }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+// 带自动续期的 Gitea API 代理（仅主进程持有令牌）
+async function giteaCall(method, apiPath, body, retried) {
+  let rec = vaultRead(tokenFile());
+  if (!rec) return { ok: false, status: 0, error: '未关联 Gitea 账号' };
+  try {
+    if (!retried && rec.refresh_token && rec.expires_in && rec.obtainedAt + rec.expires_in * 1000 < Date.now() + 30000) {
+      const rr = await refreshRecord(rec);
+      if (rr.ok) rec = rr.next;
+    }
+    const r = await fetch(rec.issuer + apiPath, {
+      method,
+      headers: { Authorization: 'Bearer ' + rec.access_token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    let data = null;
+    try { data = await r.json(); } catch (_) {}
+    if (r.status === 401 && !retried && rec.refresh_token) {
+      const rr = await refreshRecord(rec);
+      if (rr.ok) return giteaCall(method, apiPath, body, true);
+    }
+    return { ok: r.ok, status: r.status, data };
+  } catch (e) { return { ok: false, status: 0, error: e.message }; }
+}
+const giteaErr = (g) => (g.data && (g.data.message || g.data.error)) || g.error || ('HTTP ' + g.status);
+
+ipcMain.handle('gitea-backup', async (event, payload) => {
+  const rec = vaultRead(tokenFile());
+  if (!rec) return { ok: false, error: '未关联账号' };
+  const owner = (rec.user && rec.user.login) || describeToken(rec).sub;
+  if (!owner) return { ok: false, error: '无法确定 Gitea 用户名' };
+  const repo = 'polychat-profile';
+  let g = await giteaCall('GET', '/api/v1/repos/' + owner + '/' + repo);
+  if (g.status === 404) {
+    const c = await giteaCall('POST', '/api/v1/user/repos', {
+      name: repo, private: true, auto_init: true,
+      description: '聚言 PolyChat 个人配置记录（加密档案的云端副本）'
+    });
+    if (!c.ok) return { ok: false, status: c.status, error: giteaErr(c) };
+  } else if (!g.ok) return { ok: false, status: g.status, error: giteaErr(g) };
+  // 以渲染进程当前状态为准（避免防抖落盘延迟导致云记录落后），同步署名并落本机
+  const base = payload && payload.data ? payload : (vaultRead(profileFile()) || { v: 1, savedAt: Date.now(), data: {} });
+  const stamped = { ...base, account: currentStamp() };
+  vaultWrite(profileFile(), stamped);
+  const content = Buffer.from(JSON.stringify(stamped, null, 2), 'utf8').toString('base64');
+  const cur = await giteaCall('GET', '/api/v1/repos/' + owner + '/' + repo + '/contents/profile.json');
+  const sha = cur.ok && cur.data && cur.data.sha ? cur.data.sha : undefined;
+  const put = await giteaCall('PUT', '/api/v1/repos/' + owner + '/' + repo + '/contents/profile.json', {
+    content, message: '聚言个人配置记录 ' + new Date().toISOString(), ...(sha ? { sha } : {})
+  });
+  if (!put.ok) return { ok: false, status: put.status, error: giteaErr(put) };
+  const meta = {
+    lastBackupAt: Date.now(), owner, repo, file: 'profile.json', issuer: rec.issuer,
+    sha: put.data && put.data.content && put.data.content.sha,
+    url: (put.data && put.data.content && put.data.content.html_url) || (rec.issuer + '/' + owner + '/' + repo)
+  };
+  vaultWrite(syncFile(), meta);
+  return { ok: true, savedAt: stamped.savedAt, ...meta };
+});
+ipcMain.handle('gitea-restore', async () => {
+  const rec = vaultRead(tokenFile());
+  if (!rec) return { ok: false, error: '未关联账号' };
+  const owner = (rec.user && rec.user.login) || describeToken(rec).sub;
+  const g = await giteaCall('GET', '/api/v1/repos/' + owner + '/polychat-profile/contents/profile.json');
+  if (!g.ok) return { ok: false, status: g.status, error: giteaErr(g) };
+  try {
+    const payload = JSON.parse(Buffer.from(g.data.content, 'base64').toString('utf8'));
+    if (!payload || typeof payload !== 'object' || !payload.data) return { ok: false, error: '云记录格式不正确' };
+    archiveCurrentProfile();
+    vaultWrite(profileFile(), payload);
+    const meta = vaultRead(syncFile()) || {};
+    meta.lastRestoreAt = Date.now();
+    vaultWrite(syncFile(), meta);
+    return { ok: true, data: payload };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('gitea-sync-status', () => ({ linked: !!vaultRead(tokenFile()), ...(vaultRead(syncFile()) || {}) }));
+
+/* ================= Harness：本机感知 + 工具执行（手脚） =================
+   免费 Web 端 LLM 只做推理；这里提供受沙箱与白名单约束的本地工具，
+   由渲染进程的 Agent 循环（过程控制）按「决策 → 执行 → 观察」驱动。 */
+const { exec } = require('child_process');
+const { TextDecoder } = require('util');
+let harnessRoot = path.resolve(__dirname, '..');
+const undoBin = new Map();
+
+/* 工作区根目录持久化：用户可把沙箱工作区切到任意盘/目录（如 D:\），重启后保持。 */
+const harnessRootFile = () => path.join(app.getPath('userData'), 'harness-root.json');
+function saveHarnessRoot() {
+  try { fs.writeFileSync(harnessRootFile(), JSON.stringify({ root: harnessRoot }), 'utf8'); } catch (_) {}
+}
+(function loadHarnessRoot() {
+  try {
+    const r = JSON.parse(fs.readFileSync(harnessRootFile(), 'utf8')).root;
+    if (typeof r === 'string' && fs.existsSync(r) && fs.statSync(r).isDirectory()) harnessRoot = path.resolve(r);
+  } catch (_) {}
+})();
+
+/* Windows 控制台（dir/卷标/中文目录名）默认 GBK(CP936) 输出，按 UTF-8 解码会出现  乱码。
+   先以 fatal UTF-8 试解（纯 ASCII / 真 UTF-8 输出直接命中），失败再回退 GBK，保证观察文本可读。 */
+function decodeConsole(buf) {
+  if (!buf || !buf.length) return '';
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (_) {}
+  try { return new TextDecoder('gbk').decode(b); } catch (_) {}
+  return b.toString('utf8');
+}
+
+function safePath(p) {
+  if (typeof p !== 'string' || !p.trim()) throw new Error('路径为空');
+  const abs = path.resolve(harnessRoot, p.trim());
+  if (abs !== harnessRoot && !abs.startsWith(harnessRoot + path.sep)) throw new Error('沙箱拒绝：路径越出工作区 ' + harnessRoot);
+  return abs;
+}
+const trunc = (s, n) => (s.length > n ? s.slice(0, n) + '\n…[截断 ' + (s.length - n) + ' 字]' : s);
+
+ipcMain.handle('harness-root', () => ({ root: harnessRoot }));
+ipcMain.handle('harness-set-root', (e, r) => {
+  if (typeof r === 'string' && fs.existsSync(r) && fs.statSync(r).isDirectory()) { harnessRoot = path.resolve(r); saveHarnessRoot(); return { ok: true, root: harnessRoot }; }
+  return { ok: false, error: '目录不存在' };
+});
+ipcMain.handle('harness-pick-root', async () => {
+  const r = await dialog.showOpenDialog(win, { title: '选择 Harness 工作区（可切到其它盘/目录）', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  harnessRoot = r.filePaths[0];
+  saveHarnessRoot();
+  return { ok: true, root: harnessRoot };
+});
+ipcMain.handle('harness-sysinfo', () => ({
+  ok: true,
+  info: {
+    platform: process.platform, release: require('os').release(), arch: process.arch,
+    cpus: require('os').cpus().length, memGB: Math.round(require('os').totalmem() / 1073741824),
+    node: process.versions.node, electron: process.versions.electron,
+    workspace: harnessRoot, time: new Date().toLocaleString('zh-CN')
+  }
+}));
+ipcMain.handle('harness-list', (e, args) => {
+  try {
+    const dir = safePath((args && args.path) || '.');
+    const ents = fs.readdirSync(dir, { withFileTypes: true }).slice(0, 200).map((d) => {
+      let size = null;
+      try { if (d.isFile()) size = fs.statSync(path.join(dir, d.name)).size; } catch (_) {}
+      return { name: d.name, dir: d.isDirectory(), size };
+    });
+    return { ok: true, path: dir, entries: ents };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('harness-read', (e, args) => {
+  try {
+    const f = safePath(args && args.path);
+    const st = fs.statSync(f);
+    if (st.isDirectory()) return { ok: false, error: '目标是目录，请用 fs.list' };
+    const cap = Math.min(parseInt((args && args.maxBytes) || 65536, 10) || 65536, 262144);
+    if (st.size > cap) return { ok: false, error: '文件过大（' + st.size + 'B > ' + cap + 'B），请提高 maxBytes 或换文件' };
+    const buf = fs.readFileSync(f);
+    if (buf.includes(0)) return { ok: false, error: '二进制文件，拒绝读取' };
+    return { ok: true, path: f, bytes: st.size, content: trunc(buf.toString('utf8'), 20000) };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('harness-write', (e, args) => {
+  try {
+    const f = safePath(args && args.path);
+    const content = String((args && args.content) == null ? '' : args.content);
+    if (content.length > 524288) return { ok: false, error: '内容超过 512KB 上限' };
+    let undoId = null;
+    if (fs.existsSync(f)) {
+      undoId = 'u' + Date.now() + Math.random().toString(36).slice(2, 6);
+      undoBin.set(undoId, { path: f, prev: fs.readFileSync(f) });
+      if (undoBin.size > 40) undoBin.delete(undoBin.keys().next().value);
+    } else {
+      undoId = 'u' + Date.now() + Math.random().toString(36).slice(2, 6);
+      undoBin.set(undoId, { path: f, prev: null });
+    }
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, content, 'utf8');
+    return { ok: true, path: f, bytes: Buffer.byteLength(content), undoId, created: undoBin.get(undoId).prev === null };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('harness-undo', (e, id) => {
+  const rec = undoBin.get(id);
+  if (!rec) return { ok: false, error: '无可撤销记录' };
+  try {
+    if (rec.prev === null) fs.unlinkSync(rec.path);
+    else fs.writeFileSync(rec.path, rec.prev);
+    undoBin.delete(id);
+    return { ok: true, path: rec.path };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+const EXEC_BIN = new Set(['node', 'npm', 'npx', 'git', 'python', 'pip', 'dir', 'ls', 'pwd']);
+ipcMain.handle('harness-exec', (e, args) => {
+  const cmd = String((args && args.cmd) || '').trim();
+  if (!cmd) return Promise.resolve({ ok: false, error: '命令为空' });
+  if (/[;|&><`$\n]/.test(cmd)) return Promise.resolve({ ok: false, error: '白名单拒绝：禁止管道/重定向/串联符' });
+  const bin = cmd.split(/\s+/)[0].replace(/\.exe$/i, '');
+  if (!EXEC_BIN.has(bin)) return Promise.resolve({ ok: false, error: '白名单拒绝：' + bin + '（允许 ' + [...EXEC_BIN].join('/') + '）' });
+  return new Promise((res) => {
+    exec(cmd, { cwd: harnessRoot, timeout: 15000, maxBuffer: 1048576, windowsHide: true, encoding: 'buffer' }, (err, stdout, stderr) => {
+      const out = decodeConsole(stdout), errOut = decodeConsole(stderr);
+      res({
+        ok: !err || err.code === 0, code: err ? (err.code || 1) : 0,
+        stdout: trunc(out, 8000), stderr: trunc(errOut, 4000),
+        error: err && err.code !== 0 ? trunc(errOut || String(err.message), 300) : undefined
+      });
+    });
+  });
+});
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1480,
+    height: 940,
+    minWidth: 1080,
+    minHeight: 680,
+    backgroundColor: '#0a0d16',
+    title: '聚言 PolyChat · 免费 Web 端 AI 聚合对话台',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      webviewTag: true,
+      backgroundThrottling: false,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  });
+
+  win.webContents.setUserAgent(CLEAN_UA);
+  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+
+  // Every embedded <webview> guest: clean UA, popup login windows share the same session.
+  win.webContents.on('did-attach-webview', (event, guest) => {
+    guest.setUserAgent(CLEAN_UA);
+    guest.setBackgroundThrottling(false);
+    guest.setWindowOpenHandler(({ url }) => {
+      const child = new BrowserWindow({
+        width: 980,
+        height: 820,
+        parent: win,
+        title: '登录 / 验证',
+        autoHideMenuBar: true,
+        backgroundColor: '#0a0d16',
+        webPreferences: {
+          session: guest.session,
+          backgroundThrottling: false,
+          contextIsolation: true,
+          nodeIntegration: false
+        }
+      });
+      child.webContents.setUserAgent(CLEAN_UA);
+      child.loadURL(url);
+      // When the login popup finishes and closes itself, nothing else needed —
+      // cookies live in the shared persist session.
+      return { action: 'deny' };
+    });
+    guest.on('render-process-gone', () => {
+      try { win.webContents.send('guest-crashed', guest.getWebContentsId()); } catch (_) {}
+    });
+  });
+
+  win.on('closed', () => { win = null; });
+}
+
+// Permissions inside provider sessions (clipboard paste of images, media, notifications).
+app.whenReady().then(() => {
+  const allow = new Set(['clipboard-read', 'clipboard-sanitized-write', 'clipboard-write', 'media', 'notifications', 'fullscreen']);
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+    callback(allow.has(permission));
+  });
+
+  ipcMain.handle('export-chat', async (event, { defaultName, content }) => {
+    const r = await dialog.showSaveDialog(win, {
+      title: '导出聚合对话',
+      defaultPath: defaultName || 'polychat-对话.md',
+      filters: [{ name: 'Markdown', extensions: ['md'] }, { name: '纯文本', extensions: ['txt'] }]
+    });
+    if (r.canceled || !r.filePath) return { ok: false };
+    fs.writeFileSync(r.filePath, content, 'utf8');
+    return { ok: true, path: r.filePath };
+  });
+
+  // 回复高保真 PNG：离屏 Chromium 用同一套 styles.css 渲染分享卡，capturePage 出图 → 原生剪贴板
+  const PNG_CSS = `
+    html,body{margin:0;padding:0;background:#0a0d16;height:auto;}
+    .png-body{display:block;height:auto;flex:none;padding:32px 28px;background:
+      radial-gradient(900px 420px at 12% -6%, rgba(109,139,255,.16), transparent 60%),
+      radial-gradient(760px 380px at 92% 4%, rgba(94,234,212,.10), transparent 62%),
+      radial-gradient(600px 300px at 70% 108%, rgba(232,121,249,.08), transparent 60%),
+      #0a0d16;}
+    .png-card{flex:none;max-width:760px;margin:0 auto;border:1px solid #232b40;border-radius:16px;background:#10141f;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45);}
+    .png-card::before{content:"";display:block;height:3px;background:linear-gradient(120deg,#5eead4,#6d8bff 55%,#e879f9);}
+    .png-head{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid #1b2234;background:color-mix(in srgb, var(--hue) 7%, #10141f);}
+    .png-head .pavatar{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;font-size:11px;font-weight:800;color:#0a0d16;}
+    .png-head .png-name{font-weight:800;font-size:15px;color:#e9edf7;letter-spacing:.3px;}
+    .png-head .png-meta{margin-left:auto;font-family:var(--mono);font-size:11px;color:#97a0b8;}
+    .png-card .rcard-body{max-height:none;overflow:visible;padding:18px 22px;font-size:14px;}
+    .png-card .rcard-body.rich pre{overflow:visible;}
+    .png-card .rcard-body.rich pre code{white-space:pre-wrap;overflow-wrap:anywhere;}
+    .png-card .tablewrap{overflow:visible;}
+    .png-card .cb-head button{display:none;}
+    .png-foot{display:flex;align-items:center;gap:10px;padding:12px 20px;border-top:1px solid #1b2234;background:#0d1120;}
+    .png-foot .png-logo{font-weight:800;font-size:12.5px;background:linear-gradient(120deg,#5eead4,#6d8bff 55%,#e879f9);-webkit-background-clip:text;background-clip:text;color:transparent;}
+    .png-foot .png-tag{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:#5c6580;}
+  `;
+  let pngBusy = false;
+  ipcMain.handle('render-html-png', async (event, payload) => {
+    if (pngBusy) return { ok: false, error: '上一张图片仍在渲染' };
+    pngBusy = true;
+    const { html = '', hue = '#6d8bff', name = 'AI', short = 'AI', ts = '', status = 'done' } = payload || {};
+    const width = 820;
+    let w = null;
+    try {
+      const css = fs.readFileSync(path.join(__dirname, 'src', 'styles.css'), 'utf8');
+      const escs = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const doc = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>' + css + PNG_CSS + '</style></head>' +
+        '<body class="png-body"><div class="png-card" style="--hue:' + escs(hue) + '">' +
+        '<div class="png-head"><span class="pavatar" style="background:' + escs(hue) + '">' + escs(short) + '</span>' +
+        '<span class="png-name">' + escs(name) + '</span>' +
+        '<span class="png-meta">' + (status === 'done' ? '✓ 完成' : escs(status)) + (ts ? ' · ' + escs(ts) : '') + '</span></div>' +
+        '<div class="rcard-body rich">' + html + '</div>' +
+        '<div class="png-foot"><span class="png-logo">聚言 PolyChat</span>' +
+        '<span class="png-tag">免费 Web 端聚合 · 零 API · ' + escs(new Date().toLocaleString('zh-CN')) + '</span></div>' +
+        '</div>' +
+        // 离屏窗口内图片加载失败（防盗链/离线）→ 占位 chip，PNG 不露破图图标
+        '<script>document.addEventListener("error",function(e){var t=e.target;if(t&&t.tagName==="IMG"&&t.parentNode){var s=document.createElement("span");s.className="img-fallback";s.innerHTML=\'<span class="img-fallback-ico"></span>\'+(t.alt||"图片");t.parentNode.replaceChild(s,t);}},true);window.addEventListener("load",function(){Array.prototype.forEach.call(document.images,function(i){if(i.complete&&i.naturalWidth===0&&i.parentNode){var s=document.createElement("span");s.className="img-fallback";s.innerHTML=\'<span class="img-fallback-ico"></span>\'+(i.alt||"图片");i.parentNode.replaceChild(s,i);}});});</script>' +
+        '</body></html>';
+      w = new BrowserWindow({
+        show: false, width: width * 2, height: 1800, backgroundColor: '#0a0d16',
+        webPreferences: { offscreen: true, deviceScaleFactor: 2, backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false }
+      });
+      await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(doc));
+      // zoom=2 → 离屏 1x 捕获等效 2x 像素密度；zoom 下 scrollHeight 失真，用卡片 rect（已含 zoom 的视觉像素）+ 外边距定窗
+      const m = await w.webContents.executeJavaScript('(async()=>{document.body.style.zoom="2";try{await document.fonts.ready;}catch(_){} await Promise.all(Array.from(document.images).map(i=>i.decode().catch(()=>{}))); await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))); const r=document.querySelector(".png-card").getBoundingClientRect();return {w:Math.ceil(r.width)+56,h:Math.ceil(r.height)+64};})()');
+      const h = Math.min(Math.max(m.h, 200), 16000);
+      w.setSize(Math.min(Math.max(m.w, 400), 4000), h);
+      await new Promise((r) => setTimeout(r, 220));
+      let img = await w.webContents.capturePage();
+      if (img.isEmpty()) { await new Promise((r) => setTimeout(r, 350)); img = await w.webContents.capturePage(); }
+      const size = img.getSize();
+      if (img.isEmpty() || !size.width || !size.height) throw new Error('离屏渲染未产出画面');
+      require('electron').clipboard.writeImage(img);
+      return { ok: true, dataUrl: img.toDataURL(), width: size.width, height: size.height };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    } finally {
+      pngBusy = false;
+      if (w) { try { w.destroy(); } catch (_) {} }
+    }
+  });
+  ipcMain.handle('save-png', async (event, { defaultName, dataUrl }) => {
+    const r = await dialog.showSaveDialog(win, {
+      title: '保存回复图片',
+      defaultPath: defaultName || 'polychat-回复.png',
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }]
+    });
+    if (r.canceled || !r.filePath) return { ok: false };
+    fs.writeFileSync(r.filePath, Buffer.from(String(dataUrl || '').split(',')[1] || '', 'base64'));
+    return { ok: true, path: r.filePath };
+  });
+  ipcMain.handle('clipboard-image-size', () => require('electron').clipboard.readImage().getSize());
+
+  ipcMain.handle('open-external', (event, url) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) require('electron').shell.openExternal(url);
+    return true;
+  });
+
+  // 主进程剪贴板兜底：窗口未聚焦时渲染进程 navigator.clipboard 会拒绝
+  ipcMain.handle('clipboard-write', (event, text) => {
+    require('electron').clipboard.writeText(String(text == null ? '' : text));
+    return true;
+  });
+
+  ipcMain.handle('open-devtools-guest', (event, id) => {
+    const { webContents } = require('electron');
+    const wc = webContents.fromId(id);
+    if (wc) wc.openDevTools({ mode: 'detach' });
+    return true;
+  });
+
+  /* ---- 持久化档案 IPC ---- */
+  ipcMain.on('profile-load-sync', (event) => { event.returnValue = vaultRead(profileFile()); });
+  ipcMain.handle('profile-save', (event, payload) => {
+    try {
+      const stamped = { ...payload, account: currentStamp() };
+      vaultWrite(profileFile(), stamped);
+      return { ok: true, path: profileFile(), savedAt: payload && payload.savedAt };
+    }
+    catch (e) { return { ok: false, error: e.message }; }
+  });
+  ipcMain.handle('profile-path', () => ({ path: profileFile(), encrypted: (() => { try { return safeStorage.isEncryptionAvailable(); } catch (_) { return false; } })() }));
+  ipcMain.handle('profile-export', async (event, payload) => {
+    const r = await dialog.showSaveDialog(win, {
+      title: '导出聚言档案（配置 + 历史 + 偏好）',
+      defaultPath: 'polychat-档案-' + new Date().toISOString().slice(0, 10) + '.json',
+      filters: [{ name: '聚言档案', extensions: ['json'] }]
+    });
+    if (r.canceled || !r.filePath) return { ok: false };
+    fs.writeFileSync(r.filePath, JSON.stringify({ ...payload, account: currentStamp() }, null, 2), 'utf8');
+    return { ok: true, path: r.filePath };
+  });
+  ipcMain.handle('profile-import', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '导入聚言档案',
+      filters: [{ name: '聚言档案', extensions: ['json'] }],
+      properties: ['openFile']
+    });
+    if (r.canceled || !r.filePaths[0]) return { ok: false };
+    try {
+      const data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+      if (!data || typeof data !== 'object' || !data.data) return { ok: false, error: '档案格式不正确' };
+      vaultWrite(profileFile(), { ...data, account: currentStamp() });
+      return { ok: true, data };
+    } catch (e) { return { ok: false, error: e.message }; }
+  });
+  ipcMain.handle('restart-app', () => { app.relaunch(); app.exit(0); });
+
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

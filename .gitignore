@@ -1,0 +1,28 @@
+# 依赖与构建产物
+node_modules/
+dist/
+out/
+
+# 运行时沙箱与日志
+.pc-run/
+*.log
+
+# 测试临时脚本、快照备份与截图产物（含用户 localStorage 快照，勿入库）
+test/.tmp-*
+test/.tmp-*/
+test/.pre-*.json
+test/shots/
+test/cdp-probe-live.mjs
+test/debug-state.mjs
+test/test-image.png
+test/test-note.txt
+
+# 项目根临时勘察文件
+_scan.out.txt
+_scan.py
+harness.txt
+
+# 系统杂项
+Thumbs.db
+Desktop.ini
+.DS_Store
