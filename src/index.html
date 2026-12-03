@@ -123,6 +123,7 @@
     <section class="stage">
       <!-- 聚合视图 -->
       <div class="view aggregate-view active" id="aggregateView">
+        <div class="agg-body">
         <div class="thread" id="thread">
           <div class="hero" id="hero">
             <div class="hero-glyph">
@@ -143,6 +144,17 @@
             <button class="btn primary" id="heroDemoBtn">用演示站点试一轮 →</button>
           </div>
         </div>
+        <aside class="mon-rail" id="monRail" hidden aria-label="执行监控列表">
+          <div class="mon-bar">
+            <span class="mon-title">执行监控</span>
+            <span class="mon-count mono" id="monCount">0</span>
+            <span class="flex-sp"></span>
+            <button class="mon-close" id="monClose" title="收起监控列表" aria-label="收起监控列表">×</button>
+          </div>
+          <div class="mon-list" id="monList"></div>
+          <div class="mon-idle" id="monIdle" hidden>暂无执行任务 · 发送问题或启动循环后，这里会渐进展示每一步</div>
+        </aside>
+        </div>
 
         <!-- 底部活动状态栏：正在执行什么（代码执行 / Agent 循环 / 压缩 / 聚合发送） -->
         <div class="statusbar" id="statusBar" data-idle="1">
@@ -151,6 +163,7 @@
           <span class="sb-idle" id="sbIdle">空闲 · 无正在执行的任务</span>
           <span class="flex-sp"></span>
           <button class="sb-clear" id="sbClear" hidden title="清除已结束的状态条目">清除</button>
+          <button class="sb-mon" id="monToggle" title="展开/收起右侧执行监控列表" aria-label="执行监控列表">监控列表</button>
         </div>
 
         <!-- 输入区 -->

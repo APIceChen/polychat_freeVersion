@@ -180,6 +180,7 @@
     const htmls = [h].concat(rows);
     if (running) htmls.push('<div class="ag-thinking"><i></i><i></i><i></i><span>大脑推理 / 工具执行 / 观察回灌中…</span></div>');
     patchChildren(box, htmls);
+    renderMonRail();
   }
   // 首命中精度：免费站点流式存在「假稳定」（网络抖动、思考/代码块切换停顿 >2.4s），
   // 完成门可能提前收下半截 JSON → 被误判协议违约。判违约前对真实站点再做一次「沉降复抓」：

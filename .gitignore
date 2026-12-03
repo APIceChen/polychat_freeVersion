@@ -11,6 +11,7 @@ out/
 test/.tmp-*
 test/.tmp-*/
 test/.pre-*.json
+test/.run-reg*.sh
 test/.vault-backup/
 test/shots/
 test/test-image.png

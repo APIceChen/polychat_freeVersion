@@ -30,6 +30,7 @@
       $(cl).hidden = idle || !hasDone;
       $(bar).dataset.idle = idle ? '1' : '0';
     });
+    renderMonRail();
   }
   function activityJump(key) {
     const a = activity.get(key);
@@ -48,6 +49,93 @@
     [...activity.entries()].forEach(([k, a]) => { if (a.state === 'ok' || a.state === 'bad' || a.state === 'end') activity.delete(k); });
     renderActivity();
   }));
+
+  /* ---------------- 右侧执行监控列表：可展开的渐进式步骤 ----------------
+     与底部 chip 同源（activity Map），但把每个任务的步骤渐进展开在右侧 dock；
+     chip 保留（换行不横拖），列表可 pin/收起，行内跳转按钮定位对应轮次。 */
+  let monPinned = false;
+  const monOpen = new Set(), monClosed = new Set();
+  function monIsOpen(a) {
+    if (monClosed.has(a.key)) return false;
+    if (monOpen.has(a.key)) return true;
+    return a.key.startsWith('hx:') || a.key === 'agent';
+  }
+  function monToggleRow(key) {
+    const a = activity.get(key); if (!a) return;
+    if (monIsOpen(a)) { monClosed.add(key); monOpen.delete(key); }
+    else { monOpen.add(key); monClosed.delete(key); }
+    renderMonRail();
+  }
+  function monCompactSteps(steps, running) {
+    if (!steps.length) return '<div class="mon-empty">等待大脑首个决策…</div>';
+    return steps.map((s, i) => {
+      const live = running && i === steps.length - 1 ? ' live' : '';
+      if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume') {
+        return '<div class="mon-step k-div k-' + s.k + live + '"><span class="mon-idx mono">' + (i + 1) + '</span><span class="mon-tag">' +
+          (s.k === 'phase' ? '阶段 ' + (s.phase || '') : s.k === 'resume' ? '手动续跑' : '协议修复') + '</span><span class="mon-txt">' + esc(truncStr(s.text || '', 70)) + '</span></div>';
+      }
+      const tool = s.tool ? AG_TOOLS[s.tool] : null;
+      let c = '<div class="mon-step k-' + (s.k || 'tool') + live + (s.perm === 'pending' ? ' pending' : '') + '">';
+      c += '<span class="mon-idx mono">' + (i + 1) + '</span><span class="mon-tool mono">' + esc(s.tool || s.k || 'step') + '</span>';
+      if (tool) c += '<span class="mon-kind">' + tool.label + '</span>';
+      if (s.perm) c += '<span class="mon-perm ' + s.perm + '">' + ({ auto: '自动', pending: '待批准', approved: '已批准', denied: '已拒绝' }[s.perm] || '') + '</span>';
+      if (s.obs) c += '<span class="mon-ob ' + (s.obs.ok ? 'ok' : 'bad') + '">' + (s.obs.ok ? '✓' : '✗') + ' ' + s.obs.ms + 'ms</span>';
+      c += '</div>';
+      if (s.thought) c += '<div class="mon-thought">' + esc(truncStr(s.thought, 80)) + '</div>';
+      return c;
+    }).join('');
+  }
+  function monStepsHtml(a) {
+    const running = a.state === 'run' || a.state === 'wait';
+    if (a.key === 'agent' && agRun && agRun.steps) return monCompactSteps(agRun.steps, running);
+    const round = a.target && a.target.rid ? history.find((r) => r.id === a.target.rid) : null;
+    if (a.key.startsWith('hx:') && round) return monCompactSteps((round.hx && round.hx[a.target.pid]) || [], running);
+    if (round && round.replies && (a.key === 'send' || a.key.startsWith('run:'))) {
+      return Object.entries(round.replies).map(([pid, r]) => {
+        const p = PROVIDERS.find((x) => x.id === pid);
+        const st = r.status === 'done' ? 'ok' : r.status === 'error' ? 'bad' : '';
+        return '<div class="mon-step k-' + (r.status === 'done' ? 'final' : r.status === 'error' ? 'error' : 'tool') + (r.status === 'streaming' ? ' live' : '') + '">' +
+          '<span class="mon-tool mono">' + esc(p ? p.name : pid) + '</span><span class="mon-ob ' + st + '">' +
+          ({ streaming: '生成中', done: '完成', error: '失败', pending: '排队' }[r.status] || esc(r.status || '')) + '</span></div>';
+      }).join('');
+    }
+    return '<div class="mon-empty">' + esc(a.detail || '暂无步骤明细') + '</div>';
+  }
+  function renderMonRail() {
+    const rail = $('#monRail'); if (!rail) return;
+    const items = [...activity.values()];
+    const show = monPinned || items.length > 0;
+    rail.hidden = !show;
+    const tg = $('#monToggle'); if (tg) tg.classList.toggle('on', show);
+    $('#monCount').textContent = String(items.length);
+    $('#monIdle').hidden = items.length > 0;
+    const html = items.map((a) => {
+      const open = monIsOpen(a);
+      return '<div class="mon-row ' + a.state + (open ? ' open' : '') + '" data-mon="' + esc(a.key) + '">' +
+        '<div class="mon-head">' +
+        '<button class="mon-toggle" data-montoggle="' + esc(a.key) + '" title="' + (open ? '收起步骤' : '展开步骤') + '" aria-label="' + (open ? '收起步骤' : '展开步骤') + '"><span class="mon-chev">▸</span></button>' +
+        isvg(a.icon || ICONS.spin, 12) +
+        '<b class="mon-label">' + esc(a.label || '') + '</b>' +
+        '<span class="mon-detail" title="' + esc(a.detail || '') + '">' + esc(a.detail || '') + '</span>' +
+        '<i class="mon-st">' + (SB_STATE_TEXT[a.state] || '') + '</i>' +
+        '<button class="mon-jump" data-monjump="' + esc(a.key) + '" title="跳转到对应轮次" aria-label="跳转到对应轮次">⤴</button>' +
+        '</div>' +
+        (open ? '<div class="mon-body">' + monStepsHtml(a) + '</div>' : '') +
+        '</div>';
+    }).join('');
+    const list = $('#monList');
+    if (list.__sig !== html) { list.__sig = html; list.innerHTML = html; }
+  }
+  $('#monList').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-montoggle]');
+    if (t) { monToggleRow(t.dataset.montoggle); return; }
+    const j = e.target.closest('[data-monjump]');
+    if (j) { activityJump(j.dataset.monjump); return; }
+    const head = e.target.closest('.mon-head');
+    if (head) { const row = head.closest('[data-mon]'); if (row) monToggleRow(row.dataset.mon); }
+  });
+  $('#monToggle').addEventListener('click', () => { monPinned = !monPinned; renderMonRail(); });
+  $('#monClose').addEventListener('click', () => { monPinned = false; renderMonRail(); });
 
   const AG_TOOLS = {
     'sys.info':   { kind: 'read',  label: '系统信息', run: () => window.polychat.harness.sysInfo() },
