@@ -10,9 +10,13 @@
       convRe: '\\/chat\\/(?:s\\/)?([0-9a-f]{8}-[0-9a-f-]{27,})', convPath: '/a/chat/s/',
       loginHosts: ['login', 'signin', 'sign_in', 'auth'],
       composer: ['textarea#chat-input', 'textarea[placeholder]', 'textarea'],
-      // 空闲信号待实测：会话页输入框并非 textarea#chat-input（仅首页是），掉登录期间无法采样生成期 DOM；
-      // 机制已就绪（cfg.idle → guestPoll.idleSig → 完成门 idleVeto），核实选择器后再启用，避免完成门死锁
+      // 空闲信号已 live 实测（2026-12-03 重新登录后 4 次只读演练，见 test-external/probe-idle*.mjs）：不可用，故不启用 cfg.idle。
+      // 实测：会话页输入框是 textarea._27c9245（无 #chat-input，靠 placeholder/textarea 兜底命中）；发送/停止共用同一个
+      // .ds-button--primary.ds-button--circle 按钮，类名两态相同，仅 svg 图标切换（发送 d^=M8.3125 / 停止 d^=M34,18 / 瞬态 d^=M2 4.88）。
+      // 停止图标转瞬即逝，文本平台期(>=2.4s)即翻回发送图标 → 基于图标的 idleSig 恰在危险的「中途平台期」读作空闲，挡不住早收（零增益），
+      // 且选择器失配会令 idleVeto 恒真→完成门死锁。首命中精度改由 hxSettle 沉降复抓兜底（演练 repairs=0，含 12 步多工具长轮）。
       send: ['div[role="button"]:has(svg)', '.ds-button--primary'],
+      // 旧 stop 选择器已失配（生成全程 [class*=stop] 不命中）；真实停止信号是上述 primary 圆钮图标切换，但瞬态不可靠，留作他版兜底
       stop: ['div[role="button"] .ds-icon-stop', '[class*="stop"]'],
       response: ['.ds-markdown'],
       enterToSend: true
