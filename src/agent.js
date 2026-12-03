@@ -1,0 +1,510 @@
+/* 聚言 PolyChat — 状态栏 + Agent 工作台：循环/时间线/桥接/接线 *
+ * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
+'use strict';
+  /* ---------------- Agent 工作台：Harness 循环（感知 + 工具 + 过程控制） ----------------
+   * 免费 Web 端 LLM 只当「大脑」：每轮输出一个 JSON 决策（tool 或 final）。
+   * 本机 Harness 负责感知（环境快照）、沙箱工具执行、批准闸门与观察回灌。 */
+  /* ---------------- 底部活动状态栏：正在执行什么 ----------------
+     代码执行 / Agent 循环 / 大脑压缩 / 聚合发送 的实时状态 chip，可点击跳转到对应位置。 */
+  const activity = new Map();
+  function setActivity(key, obj) {
+    activity.set(key, Object.assign({ key, ts: Date.now() }, obj));
+    if (activity.size > 5) activity.delete(activity.keys().next().value);
+    renderActivity();
+  }
+  function dropActivity(key) { activity.delete(key); renderActivity(); }
+  const SB_STATE_TEXT = { run: '执行中', wait: '待批准', ok: '完成', bad: '失败', end: '已结束' };
+  function renderActivity() {
+    const items = [...activity.values()];
+    const html = items.map((a) =>
+      '<button class="sb-chip ' + a.state + '" data-act="' + esc(a.key) + '" title="' + esc((a.label || '') + ' · ' + (a.detail || '')) + '">' +
+      isvg(a.icon || ICONS.spin, 12) + '<b>' + esc(a.label || '') + '</b><span>' + esc(a.detail || '') + '</span>' +
+      '<i class="sb-st">' + (SB_STATE_TEXT[a.state] || '') + '</i></button>').join('');
+    const idle = !items.length;
+    const hasDone = items.some((a) => a.state === 'ok' || a.state === 'bad' || a.state === 'end');
+    [['#sbChips', '#sbIdle', '#sbClear', '#statusBar'], ['#sbChipsAg', '#sbIdleAg', '#sbClearAg', '#statusBarAg']].forEach(([c, i, cl, bar]) => {
+      const ce = $(c); if (!ce) return;
+      // 签名缓存：chip 内容没变不重建，避免旋转/脉冲动画被反复重置
+      if (ce.__sig !== html) { ce.__sig = html; ce.innerHTML = html; }
+      $(i).hidden = !idle;
+      $(cl).hidden = idle || !hasDone;
+      $(bar).dataset.idle = idle ? '1' : '0';
+    });
+  }
+  function activityJump(key) {
+    const a = activity.get(key);
+    if (!a || !a.target) return;
+    switchTab(a.target.tab || 'aggregate');
+    if (a.target.rid) {
+      const el = $('.round[data-rid="' + a.target.rid + '"]');
+      if (el) { el.scrollIntoView({ block: 'center', behavior: 'instant' }); el.classList.add('sb-flash'); setTimeout(() => el.classList.remove('sb-flash'), 1200); }
+    }
+  }
+  ['#sbChips', '#sbChipsAg'].forEach((sel) => $(sel).addEventListener('click', (e) => {
+    const c = e.target.closest('[data-act]');
+    if (c) activityJump(c.dataset.act);
+  }));
+  ['#sbClear', '#sbClearAg'].forEach((sel) => $(sel).addEventListener('click', () => {
+    [...activity.entries()].forEach(([k, a]) => { if (a.state === 'ok' || a.state === 'bad' || a.state === 'end') activity.delete(k); });
+    renderActivity();
+  }));
+
+  const AG_TOOLS = {
+    'sys.info':   { kind: 'read',  label: '系统信息', run: () => window.polychat.harness.sysInfo() },
+    'fs.list':    { kind: 'read',  label: '列目录',   run: (a) => window.polychat.harness.list(a) },
+    'fs.read':    { kind: 'read',  label: '读文件',   run: (a) => window.polychat.harness.read(a) },
+    'fs.write':   { kind: 'write', label: '写文件',   run: (a) => window.polychat.harness.write(a) },
+    'shell.exec': { kind: 'exec',  label: '执行命令', run: (a) => window.polychat.harness.exec(a) }
+  };
+  const AG_STATUS_TEXT = { idle: '空闲', running: '循环中', done: '已完成', stopped: '已停止', capped: '达到步数上限', failed: '失败' };
+  let agentRuns = store.get('agentRuns', []);
+  let agRun = null, agStopFlag = false, agPermResolve = null, agStepsMax = 6, agTick = null;
+  const agEmptyNode = $('#agEmpty');
+  const truncStr = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) + '\n…[截断，共 ' + s.length + ' 字]' : s; };
+
+  function agSlimRun(r) {
+    return { ...r, steps: r.steps.map((s) => ({ ...s,
+      args: s.args ? { ...s.args, content: s.args.content !== undefined ? truncStr(s.args.content, 4000) : undefined } : undefined,
+      obs: s.obs ? { ...s.obs, preview: truncStr(s.obs.preview, 4000) } : undefined,
+      text: s.text !== undefined ? truncStr(s.text, 6000) : undefined })) };
+  }
+  function agPersist() { store.set('agentRuns', agentRuns.slice(0, 20).map(agSlimRun)); paintAgHist(); }
+  function paintAgHist() {
+    $('#agHistCount').textContent = agentRuns.length;
+    $('#agHistList').innerHTML = agentRuns.length ? agentRuns.map((r) =>
+      '<div class="hist-run' + (agRun && agRun.id === r.id ? ' active' : '') + '" data-run="' + r.id + '">' +
+      '<b>' + esc(r.goal.length > 24 ? r.goal.slice(0, 24) + '…' : r.goal) + '</b>' +
+      '<span class="mono">' + fmtTime(r.ts) + ' · ' + r.steps.length + ' 步 · ' + (AG_STATUS_TEXT[r.status] || r.status) + '</span>' +
+      '<button class="hist-del" data-delrun="' + r.id + '" title="删除该运行记录">×</button></div>').join('')
+      : '<p class="rec-empty">暂无运行记录。完成一次循环后会自动存档。</p>';
+  }
+  function agStatus() {
+    const st = agRun ? agRun.status : 'idle';
+    $('#agDot').className = 'ag-dot ' + st;
+    $('#agStateText').textContent = AG_STATUS_TEXT[st] || st;
+    $('#agMeta').textContent = agRun
+      ? ((PROVIDERS.find((p) => p.id === agRun.brain) || {}).name || agRun.brain) + ' · 步骤 ' + agRun.steps.length + '/' + agStepsMax + ' · ' + Math.max(0, Math.round((Date.now() - agRun.ts) / 1000)) + 's'
+      : '—';
+    $('#agStop').disabled = st !== 'running';
+    $('#agRun').disabled = st === 'running';
+    $('#agRunBtn').disabled = st === 'running';
+    // 底部状态栏同步：让「正在执行什么」在聚合区也可见
+    if (agRun) {
+      const last = agRun.steps[agRun.steps.length - 1];
+      const pend = last && last.perm === 'pending';
+      const bname = (PROVIDERS.find((p) => p.id === agRun.brain) || {}).name || agRun.brain;
+      setActivity('agent', {
+        icon: ICONS.agent, label: 'Agent 循环',
+        detail: bname + ' · 步骤 ' + agRun.steps.length + '/' + agStepsMax + (last && last.tool ? ' · ' + last.tool : ''),
+        state: st === 'running' ? (pend ? 'wait' : 'run') : st === 'done' ? 'ok' : st === 'failed' ? 'bad' : 'wait',
+        target: { tab: 'agent' }
+      });
+    } else dropActivity('agent');
+  }
+  function renderAgTimeline() {
+    const tl = $('#agTimeline');
+    if (!agRun) { tl.innerHTML = ''; tl.appendChild(agEmptyNode); return; }
+    const stPill = { running: 'info', done: 'ok', stopped: 'warn', capped: 'warn', failed: 'idle' }[agRun.status] || 'idle';
+    let h = '<div class="ag-goal-card"><span class="ag-goal-l">目标</span><b>' + esc(agRun.goal) + '</b>' +
+      '<span class="flex-sp"></span><span class="pill ' + stPill + '">' + (AG_STATUS_TEXT[agRun.status] || agRun.status) + '</span></div>';
+    const rows = agRun.steps.map((s, i) => {
+      const hue = s.k === 'final' ? 'final' : s.k === 'error' ? 'err' : 'tool';
+      const tool = s.tool ? AG_TOOLS[s.tool] : null;
+      let c = '<div class="ag-step ' + hue + (s.perm === 'pending' ? ' pending' : '') + '" style="--i:' + i + '">';
+      c += '<div class="ag-step-head"><span class="ag-idx mono">' + (i + 1) + '</span>' +
+        '<span class="ag-tool mono">' + esc(s.tool || (s.k === 'final' ? 'final' : 'protocol')) + '</span>' +
+        (tool ? '<span class="ag-kind">' + tool.label + '</span>' : '') +
+        '<span class="flex-sp"></span>' +
+        (s.obs ? '<span class="ag-ms mono">' + s.obs.ms + 'ms</span>' : '') +
+        (s.perm === 'pending' ? '<span class="pill warn">待批准</span>'
+          : s.perm === 'approved' ? '<span class="pill ok">已批准</span>'
+          : s.perm === 'denied' ? '<span class="pill idle">已拒绝</span>'
+          : s.perm === 'auto' ? '<span class="pill info">自动</span>' : '') +
+        '</div>';
+      if (s.thought) c += '<div class="ag-thought">' + esc(s.thought) + '</div>';
+      if (s.args && Object.keys(s.args).length) c += '<pre class="ag-args mono">' + esc(truncStr(JSON.stringify(s.args, null, 2), 1200)) + '</pre>';
+      if (s.perm === 'pending') c += '<div class="ag-perm"><span>该操作将' + (tool && tool.kind === 'exec' ? '在本机执行命令' : tool && tool.kind === 'write' ? '修改本机文件' : '读取本机文件') + '，是否批准？</span>' +
+        '<button class="btn primary small" data-perm="yes">批准</button><button class="btn ghost small danger" data-perm="no">拒绝</button></div>';
+      if (s.obs) c += '<div class="ag-obs ' + (s.obs.ok ? 'ok' : 'bad') + '"><b>' + (s.obs.ok ? '观察' : '观察 · 失败') + '</b>' +
+        '<pre class="mono">' + esc(truncStr(s.obs.preview, 2400)) + '</pre>' +
+        (s.obs.undoId ? '<button class="btn ghost small" data-undo="' + s.obs.undoId + '"' + (s.obs.undone ? ' disabled' : '') + '>' + (s.obs.undone ? '已撤销' : '撤销写入') + '</button>' : '') +
+        '</div>';
+      if (s.k === 'final') c += '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>';
+      if (s.k === 'error') c += '<div class="ag-final err">' + esc(s.text || '') + '</div>';
+      return c + '</div>';
+    });
+    const htmls = [h].concat(rows);
+    if (agRun.status === 'running') htmls.push('<div class="ag-thinking"><i></i><i></i><i></i><span>大脑推理 / 工具执行中…</span></div>');
+    patchChildren(tl, htmls);
+    tl.scrollTop = tl.scrollHeight;
+  }
+
+  /* 决策解析：优先取最后一个 ```json 围栏；否则在全文中找首个配平的大括号对象 */
+  /* 真实大模型常把 Windows 路径原样写进 JSON（D:\北京… 的 "\北" 是非法转义），
+     或留下尾逗号 / 不套代码块。先做「字符串感知」修复再解析，避免协议重试浪费步数。 */
+  function sanitizeJsonEscapes(t, greedy) {
+    let out = '', inStr = false, esc = false;
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i];
+      if (inStr) {
+        if (esc) { out += ch; esc = false; continue; }
+        if (ch === '\\') {
+          const nx = t[i + 1];
+          if (nx === 'u' && /^[0-9a-fA-F]{4}$/.test(t.slice(i + 2, i + 6))) { out += ch; esc = true; }
+          else if (nx && '"\\/bfnrt'.indexOf(nx) >= 0) {
+            // 贪婪模式：\" 后紧跟结构符( } ] , : )或结尾 → 视为「字面反斜杠+闭引号」（模型漏转义的路径末尾）
+            if (greedy && nx === '"') {
+              let j = i + 2; while (j < t.length && /\s/.test(t[j])) j++;
+              const after = t[j];
+              if (after === undefined || '}],:'.indexOf(after) >= 0) { out += '\\\\'; continue; }
+            }
+            out += ch; esc = true;
+          }
+          else out += '\\\\'; // 非法转义 → 反斜杠 doubling，后续字符按普通文本处理
+          continue;
+        }
+        if (ch === '"') inStr = false;
+        out += ch; continue;
+      }
+      if (ch === '"') inStr = true;
+      out += ch;
+    }
+    return out;
+  }
+  function dropTrailingCommas(t) {
+    let out = '', inStr = false, esc = false;
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i];
+      if (inStr) { out += ch; if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') { inStr = true; out += ch; continue; }
+      if (ch === ',') { let j = i + 1; while (j < t.length && /\s/.test(t[j])) j++; if (t[j] === '}' || t[j] === ']') continue; }
+      out += ch;
+    }
+    return out;
+  }
+  function parseDecision(text) {
+    const fences = Array.from(String(text).matchAll(/```(?:json)?\s*([\s\S]*?)```/g)).map((m) => m[1]);
+    for (const c of fences.concat([String(text)])) {
+      const trimmed = c.trim();
+      for (const t of [trimmed, sanitizeJsonEscapes(trimmed, false), sanitizeJsonEscapes(trimmed, true)]) {
+        const start = t.indexOf('{');
+        if (start < 0) continue;
+        let depth = 0, end = -1, inStr = false, escp = false;
+        for (let i = start; i < t.length; i++) {
+          const ch = t[i];
+          if (inStr) { if (escp) escp = false; else if (ch === '\\') escp = true; else if (ch === '"') inStr = false; continue; }
+          if (ch === '"') inStr = true;
+          else if (ch === '{') depth++;
+          else if (ch === '}') { depth--; if (!depth) { end = i; break; } }
+        }
+        if (end < 0) continue;
+        const raw = t.slice(start, end + 1);
+        for (const candidate of [raw, dropTrailingCommas(raw)]) {
+          try {
+            const o = JSON.parse(candidate);
+            if (o && typeof o === 'object' && (o.tool || o.final !== undefined)) return o;
+          } catch (_) {}
+        }
+      }
+    }
+    return null;
+  }
+
+  /* 向「大脑」站点注入一条协议消息并等待完整回复（复用聚合链路的稳定性判定） */
+  async function agentAsk(pid, text, timeoutMs, isStopped) {
+    // isStopped 可注入：会话接力的大脑压缩不归属 Agent 循环，不受 agStopFlag 影响
+    const stopped = isStopped || (() => agStopFlag);
+    const p = PROVIDERS.find((x) => x.id === pid);
+    if (!p) throw new Error('未知推理大脑：' + pid);
+    const rt = RT[pid];
+    if (rt.busy) throw new Error(p.name + ' 正忙于聚合回复，请稍候再运行 Agent');
+    if (!rt.wv) connect(p);
+    await ensureBindingNav(pid);
+    rt.busy = true; patchCard(pid);
+    try {
+      for (let i = 0; i < 40 && !rt.ready; i++) { if (stopped()) throw new Error('STOPPED'); await sleep(500); }
+      if (!rt.ready) throw new Error('站点尚未加载完成');
+      let pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
+      // 等待上一轮流式结束（停止按钮隐藏）再注入，避免消息重叠；残留信号站点超时后照常发送
+      for (let i = 0; i < 16 && pre.stopVisible && !stopped(); i++) {
+        await sleep(500);
+        try { pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
+      }
+      const onLogin = (p.loginHosts || []).some((h) => pre.url.includes(h));
+      if (onLogin || (!pre.loggedIn && pre.loginHint)) throw new Error('未登录：请先在站点窗口完成登录');
+      if (!pre.loggedIn) throw new Error('站点加载受限（网络/地区），可尝试刷新或更换站点');
+      const sendRes = await execGuest(rt.wv,
+        '(' + guestSend.toString() + ')(' + JSON.stringify(cfgOf(p)) + ',' + JSON.stringify({ text }) + ')', 30000);
+      if (!sendRes || !sendRes.ok) throw new Error(sendRes && sendRes.error === 'NO_COMPOSER' ? '找不到输入框：请在「调校」中更新选择器' : '注入失败');
+      const before = sendRes.before || 0;
+      const t0 = Date.now();
+      const baseText = pre.text || '', baseStop = !!pre.stopVisible;
+      let lastText = '', stable = 0;
+      while (Date.now() - t0 < timeoutMs) {
+        if (stopped()) throw new Error('STOPPED');
+        await sleep(700);
+        let s;
+        try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { continue; }
+        const changed = s.count > before || (!!s.text && s.text !== baseText);
+        const stopVeto = s.stopVisible && !baseStop;
+        if (s.text && changed) { if (s.text === lastText) stable++; else { stable = 0; lastText = s.text; } }
+        const idleReady = s.composerEmpty && s.sendState !== 'disabled';
+        if (changed && lastText && !stopVeto && stable >= 3) { rt.lastText = lastText; return lastText; }
+        if (changed && lastText && stopVeto && stable >= 8 && idleReady) { rt.lastText = lastText; return lastText; }
+        if (!changed && Date.now() - t0 > 25000 && !s.composerEmpty) throw new Error('发送未生效：站点可能改版或需要人机验证');
+      }
+      if (lastText) return lastText;
+      throw new Error('等待回复超时');
+    } finally { rt.busy = false; patchCard(pid); }
+  }
+
+  /* 路线② MVP：聚合回复 → Agent 循环桥接。只种子化目标 + 预选大脑 + 标注来源，不自动运行（运行仍由用户点「运行」触发，审批门不变）。 */
+  let agOrigin = null;
+  function paintAgOrigin() {
+    let el = $('#agOrigin');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'agOrigin';
+      el.className = 'ag-origin';
+      const composer = $('.agent-composer');
+      composer.parentNode.insertBefore(el, composer);
+    }
+    if (!agOrigin) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = '<span class="ag-origin-ico">' + isvg(ICONS.agent, 13) + '</span>' +
+      '<span class="ag-origin-txt">来源：聚合回复 · <b>' + esc(agOrigin.name) + '</b> · ' + esc(String(agOrigin.ts)) + ' · 已种子化目标，点「运行」开始循环</span>';
+    const x = document.createElement('button');
+    x.className = 'ag-origin-x';
+    x.textContent = '清除来源';
+    x.title = '清除来源标注；若目标未被改动则一并清空';
+    x.addEventListener('click', () => {
+      if ($('#agGoal').value === agOrigin.seed) $('#agGoal').value = '';
+      agOrigin = null;
+      paintAgOrigin();
+    });
+    el.appendChild(x);
+  }
+  function bridgeToAgent(round, pid) {
+    const r = round.replies[pid];
+    const p = PROVIDERS.find((x) => x.id === pid);
+    if (!p || !r || r.status !== 'done') { toast('仅已完成的回复可送入 Agent 循环', 'warn'); return; }
+    const md = replyMarkdown(r);
+    if (!md.trim()) { toast('这条回复没有可导入的内容', 'warn'); return; }
+    const seed = '【聚合回复种子 · ' + p.name + '】\n' + truncStr(md, 6000) +
+      '\n\n任务：核实并落地以上回复中可在本机验证的部分。优先只读工具核对；写入/执行逐步决策（经我批准）；回复含代码时先评估再决定是否运行；完成后给终答。';
+    $('#agGoal').value = seed;
+    const sel = $('#agBrain');
+    if (Array.from(sel.options).some((o) => o.value === pid)) { sel.value = pid; store.set('agBrain', pid); }
+    agOrigin = { rid: round.id, pid, name: p.name, ts: round.ts, seed };
+    paintAgOrigin();
+    switchTab('agent');
+    $('#agGoal').focus();
+    toast('已导入 Agent 工作台 · 点「运行」开始循环', 'ok');
+  }
+  function bridgeLatestPrimary() {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const round = history[i];
+      const done = Object.keys(round.replies).filter((k) => round.replies[k].status === 'done');
+      if (!done.length) continue;
+      const pid = (round.primary && done.includes(round.primary)) ? round.primary : done[0];
+      bridgeToAgent(round, pid);
+      return;
+    }
+    toast('聚合区还没有已完成的回复可导入', 'warn');
+  }
+  async function runAgent() {
+    if (agRun && agRun.status === 'running') { toast('上一次循环仍在运行', 'warn'); return; }
+    const goal = $('#agGoal').value.trim();
+    if (!goal) { toast('先输入 Agent 目标', 'warn'); return; }
+    const brain = $('#agBrain').value;
+    if (!brain) { toast('请先选择推理大脑', 'warn'); return; }
+    agStopFlag = false;
+    agRun = { id: 'a' + Date.now(), ts: Date.now(), goal, brain, steps: [], status: 'running', origin: agOrigin ? { rid: agOrigin.rid, pid: agOrigin.pid, name: agOrigin.name, ts: agOrigin.ts } : null };
+    agentRuns.unshift(agRun);
+    agPersist(); renderAgTimeline(); agStatus();
+    clearInterval(agTick); agTick = setInterval(agStatus, 1000);
+    const timeoutMs = parseInt($('#agTimeout').value, 10) * 1000;
+    const obsCap = parseInt($('#agObsCap').value, 10);
+    try {
+      let envLine = '';
+      if ($('#agEnv').checked) envLine = await hxEnvLine();
+      let memLine = '';
+      if ($('#agMem').checked) memLine = agentMemLine();
+      let msg = hxProtocol(goal, envLine, memLine, agStepsMax);
+      for (let step = 1; step <= agStepsMax; step++) {
+        if (agStopFlag) { agRun.status = 'stopped'; break; }
+        const reply = await agentAsk(brain, msg, timeoutMs);
+        if (agStopFlag) { agRun.status = 'stopped'; break; }
+        const d = parseDecision(reply);
+        if (!d) {
+          agRun.steps.push({ k: 'error', text: '未能解析决策 JSON。原始回复：\n' + truncStr(reply, 400) });
+          renderAgTimeline();
+          msg = '[[OBSERVATION]] step=' + step + ' ok=false\n{"error":"输出不符合协议：请只输出一个 JSON 代码块（tool 或 final），路径反斜杠需转义为 \\\\ 或改用正斜杠 /"}';
+          continue;
+        }
+        if (d.final !== undefined) {
+          agRun.steps.push({ k: 'final', thought: d.thought || '', text: String(d.final) });
+          agRun.status = 'done'; renderAgTimeline(); break;
+        }
+        const tool = AG_TOOLS[d.tool];
+        const s = { k: 'tool', thought: d.thought || '', tool: d.tool, args: d.args || {}, perm: null, obs: null };
+        agRun.steps.push(s); renderAgTimeline(); agPersist();
+        if (!tool) {
+          s.k = 'error'; s.text = '未知工具：' + d.tool;
+          s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '未知工具 ' + d.tool + '，可用：' + Object.keys(AG_TOOLS).join('/') }, null, 2) };
+        } else {
+          const needConfirm = $('#agMode').value === 'confirm' || tool.kind !== 'read' || !$('#agAutoRead').checked;
+          if (needConfirm) {
+            s.perm = 'pending'; renderAgTimeline();
+            const ok = await new Promise((res) => { agPermResolve = res; });
+            agPermResolve = null;
+            s.perm = ok ? 'approved' : 'denied';
+            if (!ok) s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '用户拒绝了该操作' }, null, 2) };
+          } else s.perm = 'auto';
+          if (s.perm !== 'denied') {
+            const t0 = Date.now();
+            let r;
+            try { r = await tool.run(s.args); } catch (e) { r = { ok: false, error: e.message || String(e) }; }
+            s.obs = { ok: !!r.ok, ms: Date.now() - t0, preview: truncStr(JSON.stringify(r, null, 2), obsCap), undoId: r.undoId || null };
+          }
+        }
+        renderAgTimeline(); agPersist();
+        msg = '[[OBSERVATION]] step=' + step + ' tool=' + (d.tool || '?') + ' ok=' + !!(s.obs && s.obs.ok) + '\n' + (s.obs ? s.obs.preview : '');
+        if (step === agStepsMax && agRun.status === 'running') agRun.status = 'capped';
+      }
+      if (agRun.status === 'running') agRun.status = agStopFlag ? 'stopped' : 'capped';
+    } catch (e) {
+      if (String(e.message) === 'STOPPED') agRun.status = 'stopped';
+      else { agRun.status = 'failed'; agRun.steps.push({ k: 'error', text: e.message || String(e) }); }
+    }
+    clearInterval(agTick); agTick = null;
+    agPersist(); renderAgTimeline(); agStatus();
+    toast({ done: 'Agent 循环完成', stopped: '已停止', capped: '达到步数上限，循环结束', failed: '循环失败：' + (agRun.steps[agRun.steps.length - 1] || {}).text }[agRun.status] || agRun.status,
+      agRun.status === 'done' ? 'ok' : agRun.status === 'failed' ? 'err' : 'warn');
+  }
+
+  function buildAgentMarkdown(run) {
+    if (!run) return '';
+    const L = ['# 聚言 PolyChat · Agent 运行轨迹', '',
+      '- 目标：' + run.goal,
+      '- 推理大脑：' + ((PROVIDERS.find((p) => p.id === run.brain) || {}).name || run.brain),
+      '- 状态：' + (AG_STATUS_TEXT[run.status] || run.status),
+      '- 时间：' + new Date(run.ts).toLocaleString('zh-CN'),
+      '- 步数：' + run.steps.length, ''];
+    run.steps.forEach((s, i) => {
+      L.push('## 步骤 ' + (i + 1) + (s.tool ? ' · ' + s.tool : s.k === 'final' ? ' · 终答' : ' · 异常'), '');
+      if (s.thought) L.push('**思考：** ' + s.thought, '');
+      if (s.args && Object.keys(s.args).length) L.push('```json', JSON.stringify(s.args, null, 2), '```', '');
+      if (s.perm) L.push('> 批准：' + ({ auto: '自动（只读）', approved: '用户批准', denied: '用户拒绝', pending: '待批准' }[s.perm] || s.perm), '');
+      if (s.obs) L.push('**观察（' + (s.obs.ok ? '成功' : '失败') + '，' + s.obs.ms + 'ms）：**', '```json', s.obs.preview, '```', '');
+      if (s.text) L.push(s.k === 'final' ? '**终答：** ' + s.text : '**异常：** ' + s.text, '');
+    });
+    return L.join('\n');
+  }
+
+
+  /* ---- Agent 工作台接线 ---- */
+  (function agInit() {
+    const brainSel = $('#agBrain');
+    brainSel.innerHTML = PROVIDERS.map((p) => '<option value="' + p.id + '">' + esc(p.name) + (p.local ? '（本地模拟）' : '') + '</option>').join('');
+    brainSel.value = store.get('agBrain', 'demo');
+    if (!brainSel.value) brainSel.value = 'demo';
+    brainSel.addEventListener('change', () => { store.set('agBrain', brainSel.value); paintAgBind(); });
+
+    const opts = store.get('agOpts', {});
+    if (opts.timeout) $('#agTimeout').value = opts.timeout;
+    if (opts.mode) $('#agMode').value = opts.mode;
+    if (opts.obsCap) $('#agObsCap').value = opts.obsCap;
+    if (opts.autoRead !== undefined) $('#agAutoRead').checked = !!opts.autoRead;
+    if (opts.env !== undefined) $('#agEnv').checked = !!opts.env;
+    if (opts.mem !== undefined) $('#agMem').checked = !!opts.mem;
+    const saveOpts = () => { store.set('agOpts', { timeout: $('#agTimeout').value, mode: $('#agMode').value, obsCap: $('#agObsCap').value, autoRead: $('#agAutoRead').checked, env: $('#agEnv').checked, mem: $('#agMem').checked }); advSummary(); };
+    ['agTimeout', 'agMode', 'agObsCap', 'agAutoRead', 'agEnv', 'agMem'].forEach((id) => $('#' + id).addEventListener('change', saveOpts));
+
+    // 高级选项默认收起，摘要一行可见；展开即改、改即生效
+    function advSummary() {
+      const el = $('#agAdvSummary');
+      if (el) el.textContent = agStepsMax + ' 步 · ' + $('#agTimeout').value + 's · ' + ($('#agMode').value === 'auto' ? '自动' : '确认');
+    }
+    $('#agAdvToggle').addEventListener('click', () => {
+      const adv = $('#agAdv');
+      adv.hidden = !adv.hidden;
+      $('#agAdvToggle').setAttribute('aria-expanded', String(!adv.hidden));
+      $('#agAdvToggle').classList.toggle('open', !adv.hidden);
+    });
+
+    agStepsMax = Math.min(12, Math.max(1, store.get('agSteps', 6)));
+    $('#agStepsVal').textContent = agStepsMax;
+    const bump = (d) => { agStepsMax = Math.min(12, Math.max(1, agStepsMax + d)); $('#agStepsVal').textContent = agStepsMax; store.set('agSteps', agStepsMax); agStatus(); advSummary(); };
+    $('#agStepsDown').addEventListener('click', () => bump(-1));
+    $('#agStepsUp').addEventListener('click', () => bump(1));
+    advSummary();
+
+    paintHarnessRoot();
+    $('#agPickRoot').addEventListener('click', changeHarnessRoot);
+    $('#hxRootBtn').addEventListener('click', changeHarnessRoot);
+
+    $('#agRun').addEventListener('click', runAgent);
+    $('#agRunBtn').addEventListener('click', runAgent);
+    $('#agGoal').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runAgent(); } });
+    $('#agStop').addEventListener('click', () => {
+      agStopFlag = true;
+      if (agPermResolve) { const r = agPermResolve; agPermResolve = null; r(false); }
+      toast('已请求停止，当前步骤结束后退出循环', 'warn');
+    });
+    $('#agImport').addEventListener('click', bridgeLatestPrimary);
+    // 目标被手动改动后来源标注失效（种子已不是当前目标），自动清除以免误导溯源
+    $('#agGoal').addEventListener('input', () => {
+      if (agOrigin && $('#agGoal').value !== agOrigin.seed) { agOrigin = null; paintAgOrigin(); }
+    });
+    $('#agExport').addEventListener('click', async () => {
+      const run = agRun || agentRuns[0];
+      if (!run) { toast('暂无运行轨迹可导出', 'warn'); return; }
+      const res = await window.polychat.exportChat('polychat-agent-' + new Date(run.ts).toISOString().slice(0, 10) + '.md', buildAgentMarkdown(run));
+      if (res.ok) toast('已导出到 ' + res.path, 'ok');
+    });
+    $('#agDemoGoal').addEventListener('click', () => {
+      $('#agGoal').value = '巡检工作区目录结构，读取 polychat/package.json 并总结项目技术栈';
+      runAgent();
+    });
+    // 快速目标 chip：只种子化目标，不立即运行，给用户改动余地
+    $('#agEmpty').addEventListener('click', (e) => {
+      const q = e.target.closest('[data-qgoal]');
+      if (!q) return;
+      $('#agGoal').value = q.dataset.qgoal;
+      agOrigin = null; paintAgOrigin();
+      $('#agGoal').focus();
+    });
+    $('#agHistList').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-delrun]');
+      if (del) {
+        const id = del.dataset.delrun;
+        agentRuns = agentRuns.filter((r) => r.id !== id);
+        if (agRun && agRun.id === id) { agRun = null; renderAgTimeline(); }
+        agPersist(); agStatus(); toast('已删除运行记录', 'ok');
+        return;
+      }
+      const row = e.target.closest('[data-run]');
+      if (row) {
+        if (agRun && agRun.status === 'running') { toast('循环运行中，结束后再查看历史', 'warn'); return; }
+        agRun = agentRuns.find((r) => r.id === row.dataset.run) || null;
+        renderAgTimeline(); agStatus(); paintAgHist();
+      }
+    });
+    $('#agTimeline').addEventListener('click', async (e) => {
+      const pb = e.target.closest('[data-perm]');
+      if (pb && agPermResolve) { const r = agPermResolve; agPermResolve = null; r(pb.dataset.perm === 'yes'); return; }
+      const un = e.target.closest('[data-undo]');
+      if (un && !un.disabled) {
+        const r = await window.polychat.harness.undo(un.dataset.undo);
+        if (r.ok) {
+          const st = agRun && agRun.steps.find((s) => s.obs && s.obs.undoId === un.dataset.undo);
+          if (st) st.obs.undone = true;
+          agPersist(); renderAgTimeline();
+          toast('已撤销写入：' + r.path, 'ok');
+        } else toast(r.error || '撤销失败', 'err');
+      }
+    });
+    paintAgHist(); agStatus();
+  })();
+
