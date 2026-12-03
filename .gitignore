@@ -13,15 +13,12 @@ test/.tmp-*/
 test/.pre-*.json
 test/.vault-backup/
 test/shots/
-test/cdp-probe-live.mjs
-test/debug-state.mjs
 test/test-image.png
 test/test-note.txt
 
-# 项目根临时勘察文件
-_scan.out.txt
-_scan.py
-harness.txt
+# 外部验证脚本的运行产物（脚本本身入库，产物不入库）
+test-external/shots/
+test-external/.tmp-*
 
 # 系统杂项
 Thumbs.db
