@@ -1,0 +1,260 @@
+// 套件 18：多会话历史 / 记忆库与接力二级界面 / 底部执行状态栏。
+// 安全约束：发送与 Agent 大脑仅用本地演示站点；不触碰真实站点会话、不动 vault；
+//           起始快照全部 pc.* localStorage，结束写回并 reload 校验用户真实数据完好。
+import fs from 'node:fs';
+import path from 'node:path';
+const SHOTS = path.resolve('test/shots');
+fs.mkdirSync(SHOTS, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ws = null, mid = 0; const pending = new Map(); const errs = [];
+const send = (method, params = {}) => new Promise((res, rej) => { const id = ++mid; pending.set(id, (m) => m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result)); ws.send(JSON.stringify({ id, method, params })); });
+const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expr.slice(0, 70) + ' => ' + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
+async function connectCDP() {
+  let page = null;
+  for (let i = 0; i < 25 && !page; i++) {
+    try { const t = await (await fetch('http://127.0.0.1:9222/json')).json(); page = t.find((x) => x.type === 'page' && x.url.includes('index.html')); } catch (_) {}
+    if (!page) await sleep(700);
+  }
+  if (!page) throw new Error('找不到 PolyChat 页面 target');
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  ws.onclose = () => { const ps = [...pending.values()]; pending.clear(); ps.forEach((fn) => fn({ error: { message: 'WS_CLOSED' } })); };
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } if (m.method === 'Runtime.exceptionThrown') errs.push(JSON.stringify(m.params.exceptionDetails).slice(0, 300)); };
+  await send('Runtime.enable'); await send('Page.enable');
+}
+const shot = async (n) => { for (let i = 0; i < 4; i++) { for (const opt of [{ format: 'png' }, { format: 'png', captureBeyondViewport: true }]) { try { const r = await send('Page.captureScreenshot', opt); fs.writeFileSync(path.join(SHOTS, n + '.png'), Buffer.from(r.data, 'base64')); return; } catch (_) {} } await sleep(800); } console.log('SHOT MISS ' + n); };
+let pass = 0, fail = 0;
+const check = (n, ok, x) => { ok ? pass++ : fail++; console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n + (x ? ' | ' + x : '')); };
+const waitFor = async (expr, ms = 15000, step = 400) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { let v = false; try { v = await ev(expr); } catch (_) {} if (v) return true; await sleep(step); } return false; };
+const realClick = async (sel) => {
+  const r = await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(!el)return null;const b=el.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2,w:b.width,h:b.height}})()`);
+  if (!r || r.w < 2 || r.h < 2) return false;
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+  return true;
+};
+const fxClick = async (sel) => { await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(el)el.scrollIntoView({block:'center',behavior:'instant'});return !!el})()`); await sleep(200); return realClick(sel); };
+const clickTab = async (t) => { await ev(`(()=>{const e=document.querySelector('.tab[data-tab="${t}"]');if(e)e.click();return true})()`); await sleep(600); };
+const undoToast = async () => { const ok = await realClick('#toastZone .toast:last-child button'); await sleep(500); return ok; };
+const reload = async () => { await Promise.race([ev(`location.reload();true`).catch(() => {}), sleep(4000)]); await sleep(4500); try { ws.close(); } catch (_) {} await connectCDP(); await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions === 'function'`, 25000); await sleep(1200); };
+await connectCDP();
+
+// 0. 清理早期冒烟遗留的空记忆（本测试自产垃圾），再全量快照 pc.*，结束原样写回
+await ev(`(()=>{const ms=JSON.parse(localStorage.getItem('pc.memory')||'[]');const clean=ms.filter(m=>(m.title||'').trim()||(m.body||'').trim());if(clean.length!==ms.length)localStorage.setItem('pc.memory',JSON.stringify(clean));return true})()`);
+await reload();
+// 清掉历史残留运行脚本（.pc-run 仅存本功能自产脚本），保证撤销/空目录语义确定
+const clean0 = await ev(`window.polychat.harness.exec({cmd:"node -e \\"require('fs').rmSync('.pc-run',{recursive:true,force:true})\\""})`);
+check('沙箱内清理残留运行脚本', clean0.ok === true, clean0.error);
+const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('pc.'))o[k]=localStorage.getItem(k);}return o})()`);
+fs.writeFileSync(path.resolve('test/.pre-18-backup.json'), JSON.stringify(S));
+const joined0 = S['pc.joined'], focused0 = S['pc.focused'];
+const hist0 = (() => { const ss = JSON.parse(S['pc.sessions'] || '[]'); const act = JSON.parse(S['pc.activeSession'] || 'null'); const a = ss.find((s) => s.id === act) || ss[0]; return a ? (a.rounds || []).length : JSON.parse(S['pc.history'] || '[]').length; })(); // 以当前会话 rounds 为准（pc.history 只是镜像，可能滞后）
+console.log('snapshot: rounds=' + hist0 + ' joined=' + joined0 + ' keys=' + Object.keys(S).length);
+await reload();
+
+// ---------- A. 聚合多会话 ----------
+const a0 = await ev(`(()=>{const D=window.PolyChatDebug;const ss=D.getSessions();const act=D.getActiveSession();const cur=ss.find(s=>s.id===act);return JSON.stringify({n:ss.length,act,curRounds:(cur.rounds||[]).length,hist:D.getHistory().length,bar:!!document.querySelector('#sessionBar'),chips:document.querySelectorAll('#sessChips .sess-chip').length,name:document.querySelector('#sessCurName').textContent,count:document.querySelector('#sessCurCount').textContent})})()`);
+const A0 = JSON.parse(a0);
+check('启动迁移出至少一条会话且与历史同源', A0.n >= 1 && A0.curRounds === A0.hist && A0.hist === hist0, a0);
+check('会话条渲染当前会话名与轮数', A0.bar && A0.chips >= 1 && /轮/.test(A0.count), A0.name + ' / ' + A0.count);
+const sid1 = A0.act;
+check('真实点击新建会话', await realClick('#sessNewBtn'));
+await sleep(700);
+const a1 = await ev(`(()=>{const D=window.PolyChatDebug;const ss=D.getSessions();const act=D.getActiveSession();return JSON.stringify({n:ss.length,act,isNew:act!==${JSON.stringify(sid1)},rounds:D.getHistory().length,ui:document.querySelectorAll('#thread .round').length,hero:!!document.querySelector('#thread .hero'),name:document.querySelector('#sessCurName').textContent,chips:document.querySelectorAll('#sessChips .sess-chip').length})})()`);
+const A1 = JSON.parse(a1);
+check('新会话独立空白且成为当前', A1.n === A0.n + 1 && A1.isNew && A1.rounds === 0 && A1.ui === 0 && A1.hero, a1);
+const sid2 = A1.act;
+check('会话 chip 真实点击切回旧会话', await realClick(`#sessChips .sess-chip[data-sess="${sid1}"]`));
+await sleep(900);
+const a2 = await ev(`(()=>{const D=window.PolyChatDebug;return JSON.stringify({act:D.getActiveSession(),rounds:D.getHistory().length,ui:document.querySelectorAll('#thread .round').length,name:document.querySelector('#sessCurName').textContent})})()`);
+const A2 = JSON.parse(a2);
+check('切回后历史与卡片完整恢复', A2.act === sid1 && A2.rounds === hist0 && A2.ui === hist0, a2);
+check('真实点击打开会话历史二级页', await realClick('#sessHistBtn'));
+await sleep(600);
+const a3 = await ev(`(()=>{const rows=[...document.querySelectorAll('#sessList .sess-row')];const cur=rows.find(r=>r.dataset.srow===${JSON.stringify(sid1)});return JSON.stringify({open:!document.querySelector('#sessionScrim').hidden,n:rows.length,curPill:!!cur.querySelector('.pill.ok'),curNoSwitch:!cur.querySelector('[data-sact="switch"]'),otherSwitch:!!rows.find(r=>r.dataset.srow===${JSON.stringify(sid2)}).querySelector('[data-sact="switch"]')})})()`);
+const A3 = JSON.parse(a3);
+check('会话列表含当前标记与切换按钮', A3.open && A3.n === A1.n && A3.curPill && A3.curNoSwitch && A3.otherSwitch, a3);
+await shot('76-sessions-mgr');
+check('真实点击重命名出现行内输入', await realClick(`#sessList .sess-row[data-srow="${sid1}"] [data-sact="rename"]`));
+await sleep(300);
+check('行内重命名输入框存在', await ev(`!!document.querySelector('#sessList .sess-rename')`));
+await ev(`(()=>{const i=document.querySelector('#sessList .sess-rename');i.value='主线 · 适配验证';i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return true})()`);
+await sleep(500);
+const a4 = await ev(`(()=>{const D=window.PolyChatDebug;const s=D.getSessions().find(x=>x.id===${JSON.stringify(sid1)});const stored=JSON.parse(localStorage.getItem('pc.sessions')||'[]').find(x=>x.id===${JSON.stringify(sid1)});return JSON.stringify({name:s.name,stored:stored&&stored.name,bar:document.querySelector('#sessCurName').textContent,row:(document.querySelector('#sessList .sess-row[data-srow="${sid1}"] .sess-row-main b')||{}).textContent})})()`);
+const A4 = JSON.parse(a4);
+check('重命名同步到会话条/列表/持久化', A4.name === '主线 · 适配验证' && A4.stored === A4.name && A4.bar === A4.name && A4.row === A4.name, a4);
+await ev(`(()=>{const i=document.querySelector('#sessSearch');i.value='zzz不存在';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+await sleep(300);
+check('会话搜索过滤与空态', await ev(`document.querySelectorAll('#sessList .sess-row').length===0 && !!document.querySelector('#sessList .sess-none')`));
+await ev(`(()=>{const i=document.querySelector('#sessSearch');i.value='';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+await sleep(300);
+check('真实点击删除其它会话', await realClick(`#sessList .sess-row[data-srow="${sid2}"] [data-sact="del"]`));
+await sleep(500);
+check('删除后会话数减少', await ev(`window.PolyChatDebug.getSessions().length`) === A1.n - 1);
+check('删除可撤销', await undoToast());
+check('撤销恢复被删会话', await ev(`window.PolyChatDebug.getSessions().some(s=>s.id===${JSON.stringify(sid2)})`));
+await realClick(`#sessList .sess-row[data-srow="${sid2}"] [data-sact="del"]`); await sleep(400);
+check('再次删除永久生效', await ev(`!window.PolyChatDebug.getSessions().some(s=>s.id===${JSON.stringify(sid2)})`));
+check('二级页新建会话按钮可用', await realClick('#sessNewBtn2'));
+await sleep(700);
+const sid3 = await ev(`window.PolyChatDebug.getActiveSession()`);
+check('新建第三条会话用于隔离验证', sid3 !== sid1 && await ev(`window.PolyChatDebug.getHistory().length`) === 0);
+await ev(`document.querySelector('#sessClose').click();true`); await sleep(400);
+await ev(`window.PolyChatDebug.sendPrompt('多会话隔离验证：只回一句话', [], ['demo']);true`);
+check('演示轮写入当前会话', await waitFor(`window.PolyChatDebug.getHistory().length===1 && window.PolyChatDebug.getHistory()[0].replies.demo && window.PolyChatDebug.getHistory()[0].replies.demo.status==='done'`, 40000));
+const a5 = await ev(`(()=>{const ss=window.PolyChatDebug.getSessions();const old=ss.find(s=>s.id===${JSON.stringify(sid1)});return JSON.stringify({oldRounds:(old.rounds||[]).length,cur:window.PolyChatDebug.getHistory().length})})()`);
+const A5 = JSON.parse(a5);
+check('会话间历史互不污染', A5.oldRounds === hist0 && A5.cur === 1, a5);
+check('聚合发送进入状态栏', await ev(`(()=>{const c=[...document.querySelectorAll('#sbChips .sb-chip')].find(x=>x.textContent.includes('聚合发送'));return !!c})()`));
+await shot('77-statusbar-send');
+check('真实点击清空只作用于当前会话', await realClick('#clearBtn'));
+await sleep(400);
+await ev(`(()=>{const c=document.querySelector('#clearSitesChk');c.checked=false;return true})()`);
+check('确认清空当前会话', await realClick('#clearConfirm'));
+await sleep(700);
+const a6 = await ev(`(()=>{const ss=window.PolyChatDebug.getSessions();return JSON.stringify({cur:window.PolyChatDebug.getHistory().length,old:(ss.find(s=>s.id===${JSON.stringify(sid1)}).rounds||[]).length,ui:document.querySelectorAll('#thread .round').length})})()`);
+const A6 = JSON.parse(a6);
+check('清空后其它会话仍保留', A6.cur === 0 && A6.old === hist0 && A6.ui === 0, a6);
+check('清空可撤销恢复当前会话', await undoToast());
+check('撤销后当前会话轮数恢复', await ev(`window.PolyChatDebug.getHistory().length`) === 1);
+await reload();
+const a7 = await ev(`(()=>{const D=window.PolyChatDebug;const ss=D.getSessions();const cur=ss.find(s=>s.id===D.getActiveSession());return JSON.stringify({n:ss.length,act:D.getActiveSession(),name:cur.name,curRounds:(cur.rounds||[]).length,old:(ss.find(s=>s.id===${JSON.stringify(sid1)}).rounds||[]).length,ui:document.querySelectorAll('#thread .round').length})})()`);
+const A7 = JSON.parse(a7);
+check('重载后会话结构/命名/轮数持久化', A7.n === A0.n + 1 && A7.act === sid3 && A7.curRounds === 1 && A7.old === hist0 && A7.ui === 1, a7);
+
+// ---------- B. 记忆库二级页 ----------
+check('顶栏记忆库入口打开二级页', await realClick('#memoryBtn'));
+await sleep(600);
+check('记忆库模态可见且计数正确', await ev(`(()=>{const m=document.querySelector('#memoryScrim');return !m.hidden && document.querySelector('#memCount').textContent===String(window.PolyChatDebug.getMemories().length)})()`));
+const memPersist0 = await ev(`JSON.parse(localStorage.getItem('pc.memory')||'[]').length`);
+check('真实点击新建记忆', await realClick('#memNew'));
+await sleep(400);
+check('新建为未保存草稿且不落盘', await ev(`(()=>{const it=document.querySelector('#memList .mem-item.on');return !!it && /未保存/.test(it.textContent) && JSON.parse(localStorage.getItem('pc.memory')||'[]').length===${memPersist0}})()`));
+await ev(`(()=>{document.querySelector('#memTitle').value='沙箱边界约定';document.querySelector('#memBody').value='Harness 工作区根目录为 创意开发；写入与执行必须经我批准。';document.querySelector('#memTags').value='架构, 约定';const s=document.querySelector('#memSession');s.value=${JSON.stringify(sid1)};return true})()`);
+check('真实点击保存记忆', await realClick('#memSave'));
+await sleep(500);
+const b1 = await ev(`(()=>{const ms=window.PolyChatDebug.getMemories();const m=ms[ms.length-1];const stored=JSON.parse(localStorage.getItem('pc.memory')||'[]');const it=document.querySelector('#memList .mem-item.on');return JSON.stringify({n:ms.length,stored:stored.length,title:m.title,sid:m.sid,tags:m.tags,draft:!!m.draft,listTitle:(it.querySelector('b')||{}).textContent,meta:it.querySelector('.mem-item-meta').textContent})})()`);
+const B1 = JSON.parse(b1);
+check('保存后落盘且列表/关联会话正确', B1.n === memPersist0 + 1 && B1.stored === B1.n && B1.title === '沙箱边界约定' && B1.sid === sid1 && B1.tags.length === 2 && !B1.draft && B1.listTitle === B1.title && /主线 · 适配验证/.test(B1.meta), b1);
+await ev(`(()=>{const i=document.querySelector('#memSearch');i.value='约定';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+await sleep(300);
+check('记忆搜索命中标签', await ev(`document.querySelectorAll('#memList .mem-item').length>=1`));
+await ev(`(()=>{const i=document.querySelector('#memSearch');i.value='zzz不存在';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+await sleep(300);
+check('记忆搜索空态', await ev(`document.querySelectorAll('#memList .mem-item').length===0 && !!document.querySelector('#memList .sess-none')`));
+await ev(`(()=>{const i=document.querySelector('#memSearch');i.value='';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+await sleep(300);
+await realClick('#memNew'); await sleep(300);
+await ev(`(()=>{document.querySelector('#memTitle').value='全局偏好';document.querySelector('#memBody').value='回复用中文，先给结论。';document.querySelector('#memSession').value='';return true})()`);
+await realClick('#memSave'); await sleep(400);
+const b2 = await ev(`(()=>{const line=window.PolyChatDebug.agentMemLine();return JSON.stringify({hasGlobal:/全局偏好/.test(line),scopedOut:!/沙箱边界约定/.test(line),head:line.slice(0,12)})})()`);
+const B2 = JSON.parse(b2);
+check('关联记忆只带当前会话与全局条目', B2.hasGlobal && B2.scopedOut && /记忆库/.test(B2.head), b2);
+await realClick('#memoryClose'); await sleep(400);
+await realClick(`#sessChips .sess-chip[data-sess="${sid1}"]`); await sleep(800);
+check('切到关联会话后记忆行包含该会话条目', await ev(`(()=>{const l=window.PolyChatDebug.agentMemLine();return /沙箱边界约定/.test(l)&&/全局偏好/.test(l)})()`));
+await realClick(`#sessChips .sess-chip[data-sess="${sid3}"]`); await sleep(800);
+await realClick('#memoryBtn'); await sleep(500);
+await realClick('#memNew'); await sleep(300);
+await ev(`(()=>{document.querySelector('#memBody').value='草稿正文不应进入循环';return true})()`);
+check('未保存草稿不进入关联记忆', await ev(`!window.PolyChatDebug.agentMemLine().includes('草稿正文')`));
+await realClick('#memoryClose'); await sleep(400);
+await ev(`(()=>{const g=document.querySelector('#agGoal');g.value='';return true})()`);
+await realClick('#memoryBtn'); await sleep(500);
+const firstMem = await ev(`(window.PolyChatDebug.getMemories().find(m=>m.title==='沙箱边界约定')||{}).id`);
+await realClick(`#memList .mem-item[data-mem="${firstMem}"]`); await sleep(300);
+check('真实点击注入 Agent 目标', await realClick('#memInject'));
+await sleep(800);
+const b3 = await ev(`(()=>{const g=document.querySelector('#agGoal').value;return JSON.stringify({modalHidden:document.querySelector('#memoryScrim').hidden,tab:(document.querySelector('.tab.active')||{}).dataset.tab,has:g.includes('【记忆 · 沙箱边界约定】')&&g.includes('Harness 工作区根目录')})})()`);
+const B3 = JSON.parse(b3);
+check('注入后切到工作台且目标含记忆正文', B3.modalHidden && B3.tab === 'agent' && B3.has, b3);
+await shot('78-memory-inject');
+check('记忆库入口在工作台 rail 也可打开', await realClick('#agMemory'));
+await sleep(500);
+const memBase = await ev(`window.PolyChatDebug.getMemories().length`);
+check('删除记忆条目', await realClick('#memDelete'));
+await sleep(400);
+check('删除后记忆数减少', await ev(`window.PolyChatDebug.getMemories().length`) === memBase - 1);
+check('撤销恢复记忆', await undoToast());
+check('恢复后记忆数回到原值', await ev(`window.PolyChatDebug.getMemories().length`) === memBase);
+await realClick('#memNew'); await sleep(300);
+check('关闭记忆库清理空草稿', await realClick('#memoryClose'));
+await sleep(300);
+check('草稿未落盘且列表干净', await ev(`window.PolyChatDebug.getMemories().length===${memBase} && JSON.parse(localStorage.getItem('pc.memory')||'[]').length===${memBase}`));
+await realClick('#memoryBtn'); await sleep(400);
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await sleep(400);
+check('Esc 关闭记忆库', await ev(`document.querySelector('#memoryScrim').hidden`));
+
+// ---------- C. 会话接力：二级选择会话 ----------
+await clickTab('agent');
+check('工作台打开会话接力二级页', await realClick('#agRelay'));
+await sleep(700);
+const c1 = await ev(`(()=>{const f=document.querySelector('#relaySessionFld');const s=document.querySelector('#relaySession');return JSON.stringify({shown:f&&!f.hidden,opts:s.options.length,val:s.value,st:window.PolyChatDebug.getRelayState().session})})()`);
+const C1 = JSON.parse(c1);
+check('接力来源会话下拉列出全部会话', C1.shown && C1.opts === A0.n + 1 && C1.val === sid3 && C1.st === sid3, c1);
+await ev(`(()=>{const s=document.querySelector('#relaySession');s.value=${JSON.stringify(sid1)};s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+await sleep(500);
+const c2 = await ev(`(()=>{const st=window.PolyChatDebug.getRelayState();const ss=window.PolyChatDebug.getSessions();const sel=ss.find(s=>s.id===st.session);return JSON.stringify({session:st.session,rounds:(sel.rounds||[]).length,srcLabel:(document.querySelector('#relayStats')||document.querySelector('.relay-stats')||{}).textContent})})()`);
+const C2 = JSON.parse(c2);
+check('切换关联会话后来源轮数随之变化', C2.session === sid1 && C2.rounds === hist0, c2);
+await shot('79-relay-session-select');
+await ev(`(()=>{const b=document.querySelector('#relaySourceSeg button[data-src="site"]');if(b)b.click();return true})()`);
+check('抓取来源时隐藏会话选择', await waitFor(`document.querySelector('#relaySessionFld').hidden`, 20000));
+await ev(`(()=>{const b=document.querySelector('#relaySourceSeg button[data-src="history"]');if(b)b.click();return true})()`);
+await sleep(400);
+check('回到聚合记录恢复会话选择', await ev(`!document.querySelector('#relaySessionFld').hidden`));
+await ev(`document.querySelector('#relayClose').click();true`); await sleep(400);
+
+// ---------- D. 底部执行状态栏 ----------
+await clickTab('aggregate');
+const d0 = await ev(`(()=>{const a=document.querySelector('#statusBar'),b=document.querySelector('#statusBarAg');return JSON.stringify({idleA:a.dataset.idle,idleB:b.dataset.idle,idleTxt:!document.querySelector('#sbIdle').hidden,clearHidden:document.querySelector('#sbClear').hidden})})()`);
+const D0 = JSON.parse(d0);
+check('空闲态状态栏显示空闲文案', D0.idleA === '1' && D0.idleB === '1' && D0.idleTxt && D0.clearHidden, d0);
+const fixtureHtml = '<pre><code class="language-js">console.log(6 * 7)</code></pre>';
+await ev(`(()=>{const old=document.getElementById('pc18Fixture');if(old)old.remove();const d=document.createElement('div');d.id='pc18Fixture';d.style.cssText='position:fixed;left:24px;top:90px;width:520px;max-height:60vh;overflow:auto;z-index:9999;background:#10141f;border:1px solid #232b40;border-radius:12px;padding:14px';const b=document.createElement('div');b.className='rcard-body';d.appendChild(b);document.body.appendChild(d);window.PolyChatDebug.renderReplyBody(b,{html:${JSON.stringify(fixtureHtml)},text:'fixture',status:'done'});return true})()`);
+await sleep(300);
+check('代码运行审批前不产生执行 chip', await ev(`![...document.querySelectorAll('#sbChips .sb-chip')].some(x=>x.textContent.includes('代码执行'))`));
+check('打开运行审批条', await fxClick('#pc18Fixture .cb-run') && await waitFor(`!!document.querySelector('#pc18Fixture .cb-ask .cb-go')`, 6000));
+check('批准执行', await fxClick('#pc18Fixture .cb-ask .cb-go'));
+check('执行中状态栏出现 run chip', await waitFor(`(()=>{const c=[...document.querySelectorAll('#sbChips .sb-chip')].find(x=>x.textContent.includes('代码执行'));return !!c&&c.classList.contains('run')})()`, 8000));
+check('执行完成转 ok chip', await waitFor(`(()=>{const c=[...document.querySelectorAll('#sbChips .sb-chip')].find(x=>x.textContent.includes('代码执行'));return !!c&&c.classList.contains('ok')&&/完成/.test(c.textContent)})()`, 25000));
+check('结果面板与状态栏一致（42）', await ev(`(()=>{const p=document.querySelector('#pc18Fixture .cb-res.ok');return !!p&&/42/.test(p.textContent)})()`));
+await shot('80-statusbar-run-ok');
+check('两处状态栏 chip 镜像一致', await ev(`document.querySelectorAll('#sbChips .sb-chip').length===document.querySelectorAll('#sbChipsAg .sb-chip').length`));
+check('点击 chip 跳转聚合视图', await realClick('#sbChips .sb-chip'));
+await sleep(500);
+check('跳转后聚合视图激活', await ev(`(document.querySelector('.tab.active')||{}).dataset.tab==='aggregate'`));
+check('撤销写入清理脚本', await fxClick('#pc18Fixture .cb-res-acts button'));
+await waitFor(`(()=>{const b=[...document.querySelectorAll('#pc18Fixture .cb-res-acts button')].find(x=>x.textContent==='已撤销');return !!b})()`, 8000);
+await fxClick('#pc18Fixture .cb-res-acts button:last-child'); await sleep(300);
+await ev(`(()=>{const d=document.getElementById('pc18Fixture');if(d)d.remove();return true})()`);
+// Agent 循环：待批准 → 执行中 → 完成
+await clickTab('agent');
+await ev(`(()=>{document.querySelector('#agGoal').value='巡检工作区目录并总结（statusbar-demo）';const b=document.querySelector('#agBrain');b.value='demo';b.dispatchEvent(new Event('change',{bubbles:true}));const m=document.querySelector('#agMode');m.value='confirm';m.dispatchEvent(new Event('change',{bubbles:true}));const t=document.querySelector('#agMem');t.checked=true;t.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+check('真实点击运行启动 Agent 循环', await realClick('#agRun'));
+check('待批准时状态栏 wait chip', await waitFor(`(()=>{const c=[...document.querySelectorAll('#sbChipsAg .sb-chip')].find(x=>x.textContent.includes('Agent'));return !!c&&c.classList.contains('wait')&&/待批准/.test(c.textContent)})()`, 30000));
+await shot('81-statusbar-agent-wait');
+check('批准第一步', await waitFor(`!!document.querySelector('#agTimeline .ag-step.pending .ag-perm')`, 20000) && await realClick('#agTimeline .ag-step.pending .ag-perm [data-perm="yes"]'));
+check('批准第二步', await waitFor(`!!document.querySelector('#agTimeline .ag-step.pending .ag-perm')`, 30000) && await realClick('#agTimeline .ag-step.pending .ag-perm [data-perm="yes"]'));
+check('循环完成转 ok chip', await waitFor(`(()=>{const c=[...document.querySelectorAll('#sbChipsAg .sb-chip')].find(x=>x.textContent.includes('Agent'));return !!c&&c.classList.contains('ok')})()`, 40000));
+check('注入关联记忆开关持久化', await ev(`JSON.parse(localStorage.getItem('pc.agOpts')||'{}').mem===true`));
+check('清除已完成 chip 回到空闲', await realClick('#sbClearAg'));
+await sleep(400);
+check('清除后空闲态恢复', await ev(`document.querySelector('#statusBarAg').dataset.idle==='1' && !document.querySelector('#sbIdleAg').hidden`));
+
+// ---------- E. 恢复用户真实数据 ----------
+check('无控制台异常', errs.length === 0, errs.slice(0, 2).join(' ; '));
+await ev(`(s=>{const keep=new Set(Object.keys(s));for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k.startsWith('pc.')&&!keep.has(k))localStorage.removeItem(k);}Object.entries(s).forEach(([k,v])=>localStorage.setItem(k,v));location.reload();return true})(${JSON.stringify(S)})`);
+await sleep(6000);
+try { ws.close(); } catch (_) {}
+await connectCDP(); await sleep(2500);
+const fin = await ev(`(()=>{const D=window.PolyChatDebug;return JSON.stringify({rounds:D.getHistory().length,ui:document.querySelectorAll('#thread .round').length,sessions:D.getSessions().length,mem:D.getMemories().length,joined:localStorage.getItem('pc.joined'),focused:localStorage.getItem('pc.focused'),runs:D.getAgentRuns().length})})()`);
+const F = JSON.parse(fin);
+check('恢复后历史/会话/记忆/加入站点完好', F.rounds === hist0 && F.ui === hist0 && F.sessions === A0.n && F.mem === memPersist0 && F.joined === joined0 && F.focused === focused0, fin);
+const pcRun = await ev(`window.polychat.harness.list({path:'.pc-run'})`);
+check('沙箱无残留运行脚本', pcRun.ok && (pcRun.entries || []).length === 0, JSON.stringify(pcRun).slice(0, 120));
+console.log('==== ' + pass + ' passed, ' + fail + ' failed ====');
+ws.close();
+process.exit(fail ? 1 : 0);
