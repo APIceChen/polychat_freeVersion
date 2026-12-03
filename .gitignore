@@ -11,6 +11,7 @@ out/
 test/.tmp-*
 test/.tmp-*/
 test/.pre-*.json
+test/.vault-backup/
 test/shots/
 test/cdp-probe-live.mjs
 test/debug-state.mjs
