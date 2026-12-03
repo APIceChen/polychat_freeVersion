@@ -9,6 +9,10 @@
       send: split(o.send, p.send),
       stop: split(o.stop, p.stop),
       response: split(o.response, p.response),
+      // 空闲信号（生成期间输入框被移除的站点，如 DeepSeek）：完成门硬否决依据
+      idle: split(o.idle, p.idle),
+      // 本地演示站标识：guestPoll 据此把流式光标计入生成中（防高负载假稳定）
+      local: !!p.local,
       enterToSend: p.enterToSend
     };
   };

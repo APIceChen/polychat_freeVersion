@@ -181,6 +181,23 @@
     if (running) htmls.push('<div class="ag-thinking"><i></i><i></i><i></i><span>大脑推理 / 工具执行 / 观察回灌中…</span></div>');
     patchChildren(box, htmls);
   }
+  // 首命中精度：免费站点流式存在「假稳定」（网络抖动、思考/代码块切换停顿 >2.4s），
+  // 完成门可能提前收下半截 JSON → 被误判协议违约。判违约前对真实站点再做一次「沉降复抓」：
+  // 文本仍在变化就继续采纳新文本，真正稳定且仍不可解析才发修复提醒。演示站点（内部回归）跳过，节奏不变。
+  async function hxSettle(p, cur) {
+    const rt = RT[p.id];
+    const u = (rt && rt.url) || '';
+    if (!rt || !rt.wv || /demo-site\.html/.test(u) || u.startsWith('file:')) return cur;
+    let text = cur, same = 0;
+    for (let i = 0; i < 6 && same < 2; i++) {
+      await sleep(900);
+      let s;
+      try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
+      if (!s || !s.text) continue;
+      if (s.text === text) same++; else { same = 0; text = s.text; }
+    }
+    return text;
+  }
   async function hxDrive(round, pid, resume) {
     const key = round.id + ':' + pid;
     if (!round.hx || hxActive.has(key)) return;
@@ -230,8 +247,17 @@
         if (!await ask(hxContinueMsg(goal, steps, phase, '用户手动续跑（' + resumeWhy + '）。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + (HX_MAX - step) + ' 步）。'), '手动续跑 · 压缩续跑')) return;
       }
       while (!hxStopped.has(round.id)) {
-        const d = parseDecision(r.text);
+        let d = parseDecision(r.text);
         // 违约 = 解析不出 JSON，或 JSON 里既没有 tool 也没有 final（免费大脑常见的半成品输出）
+        if (!d || (d.final === undefined && !d.tool)) {
+          // 沉降复抓：排除流式被提前收尾的「假稳定」，半截 JSON 不算违约
+          const settled = await hxSettle(p, r.text);
+          if (settled !== r.text) {
+            r.text = settled; r.html = mdToHtml(settled);
+            updateReplyCard(round, pid);
+            d = parseDecision(r.text);
+          }
+        }
         if (!d || (d.final === undefined && !d.tool)) {
           // 协议违约：先提醒重输出（免费 Web 大脑常见），提醒用尽才降级为普通回复
           if (repairs < HX_REPAIR) {

@@ -225,8 +225,8 @@
       for (let i = 0; i < 40 && !rt.ready; i++) { if (stopped()) throw new Error('STOPPED'); await sleep(500); }
       if (!rt.ready) throw new Error('站点尚未加载完成');
       let pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
-      // 等待上一轮流式结束（停止按钮隐藏）再注入，避免消息重叠；残留信号站点超时后照常发送
-      for (let i = 0; i < 16 && pre.stopVisible && !stopped(); i++) {
+      // 等待上一轮流式结束（停止按钮隐藏 / 空闲信号回归）再注入，避免消息重叠；残留信号站点超时后照常发送
+      for (let i = 0; i < 16 && (pre.stopVisible || pre.idleSig === false || pre.streamCursor) && !stopped(); i++) {
         await sleep(500);
         try { pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
       }
@@ -247,10 +247,12 @@
         try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { continue; }
         const changed = s.count > before || (!!s.text && s.text !== baseText);
         const stopVeto = s.stopVisible && !baseStop;
+        const idleVeto = s.idleSig === false;
+        const cursorVeto = !!s.streamCursor;
         if (s.text && changed) { if (s.text === lastText) stable++; else { stable = 0; lastText = s.text; } }
         const idleReady = s.composerEmpty && s.sendState !== 'disabled';
-        if (changed && lastText && !stopVeto && stable >= 3) { rt.lastText = lastText; return lastText; }
-        if (changed && lastText && stopVeto && stable >= 8 && idleReady) { rt.lastText = lastText; return lastText; }
+        if (changed && lastText && !stopVeto && !idleVeto && !cursorVeto && stable >= 3) { rt.lastText = lastText; return lastText; }
+        if (changed && lastText && stopVeto && !idleVeto && !cursorVeto && stable >= 8 && idleReady) { rt.lastText = lastText; return lastText; }
         if (!changed && Date.now() - t0 > 25000 && !s.composerEmpty) throw new Error('发送未生效：站点可能改版或需要人机验证');
       }
       if (lastText) return lastText;

@@ -10,6 +10,8 @@
       convRe: '\\/chat\\/(?:s\\/)?([0-9a-f]{8}-[0-9a-f-]{27,})', convPath: '/a/chat/s/',
       loginHosts: ['login', 'signin', 'sign_in', 'auth'],
       composer: ['textarea#chat-input', 'textarea[placeholder]', 'textarea'],
+      // 空闲信号待实测：会话页输入框并非 textarea#chat-input（仅首页是），掉登录期间无法采样生成期 DOM；
+      // 机制已就绪（cfg.idle → guestPoll.idleSig → 完成门 idleVeto），核实选择器后再启用，避免完成门死锁
       send: ['div[role="button"]:has(svg)', '.ds-button--primary'],
       stop: ['div[role="button"] .ds-icon-stop', '[class*="stop"]'],
       response: ['.ds-markdown'],
@@ -229,6 +231,9 @@
       } catch (_) {}
     }
     const placeholder = isPlaceText(text0);
+    // 本地演示站流式光标仅在生成期间存在、完成即移除：计入 generating，防高负载节流时完成门「假稳定」提前收下半截 JSON。
+    // 仅对 cfg.local 启用（真实站点光标生命周期不一，避免常挂光标导致完成门死锁；真实站点由 hxSettle 沉降复抓兜底）。
+    const streamCursor = !!cfg.local && /[▀-▟█▌▍▎▏]\s*$/.test(rawText);
     const text = (thinkOnly || placeholder) ? '' : text0;
     let html = (thinkOnly || placeholder) ? '' : (last ? (last.innerHTML || '') : '');
     if (html.length > 200000) html = html.slice(0, 200000);
@@ -244,8 +249,10 @@
       text,
       html,
       stopVisible,
+      idleSig: cfg.idle ? !!q(cfg.idle) : null,
+      streamCursor,
       sendState,
-      generating: stopVisible || thinkOnly || thinkingActive || placeholder,
+      generating: stopVisible || thinkOnly || thinkingActive || placeholder || streamCursor,
       loggedIn: !!composer,
       loginHint,
       composerEmpty,

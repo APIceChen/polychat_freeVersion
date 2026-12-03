@@ -44,20 +44,24 @@
         // 停止按钮只有在「发送后才出现」时才作为生成中信号；
         // 选择器误匹配到常驻元素（发送前就可见）时忽略它，避免永远等待
         const stopVeto = s.stopVisible && !baseStop;
+        // 站点声明了空闲信号（如 DeepSeek 输入框回归）时，信号缺失＝仍在生成，否决「文本稳定」完成判定
+        const idleVeto = s.idleSig === false;
+        // 本地演示站流式光标仍在＝仍在生成，否决「文本稳定」（防高负载节流假稳定收下半截 JSON）
+        const cursorVeto = !!s.streamCursor;
         if (s.text && changed) {
           if (s.text === lastText) stable++; else { stable = 0; lastText = s.text; lastHtml = s.html || ''; }
           r.text = s.text; r.html = s.html || ''; r.status = 'streaming';
           if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
         }
         const idleReady = s.composerEmpty && s.sendState !== 'disabled';
-        // 完成：有新内容 + 文本连续 3 次稳定 + 无有效停止信号
-        if (changed && lastText && !stopVeto && stable >= 3) {
+        // 完成：有新内容 + 文本连续 3 次稳定 + 无有效停止信号 + 空闲信号未否决
+        if (changed && lastText && !stopVeto && !idleVeto && !cursorVeto && stable >= 3) {
           rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml);
           finish('done', lastText);
           return;
         }
         // 兜底：停止按钮残留可见，但文本已长时间稳定且输入区空闲 → 视为完成
-        if (changed && lastText && stopVeto && stable >= 8 && idleReady) {
+        if (changed && lastText && stopVeto && !idleVeto && !cursorVeto && stable >= 8 && idleReady) {
           rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml);
           finish('done', lastText);
           return;
