@@ -90,6 +90,40 @@ check('演示站点判定为非真实站点（enforcement 跳过）', A.liveDemo
 
 // ---------- B. demo 端到端：账目落地 + 步序不受 enforcement 影响 ----------
 check('真实点击发送永不收尾演练（上下文账目）', await sendUi('永不收尾演练（上下文账目）'));
+
+// ---------- B2. 监控 rail 溢出适配与防抖（长循环运行中实测） ----------
+const hxRowSel = `#monRail .mon-row[data-mon^="hx:"]`;
+const railN = `(()=>{const r=document.querySelector('${hxRowSel}');return r?r.querySelectorAll('.mon-step').length:0})()`;
+const bIdle = chainIdleFor('永不收尾演练（上下文账目）');
+check('监控 rail 运行中自动展开', await waitFor(`(()=>{const r=document.querySelector('${hxRowSel}');return !!r&&r.classList.contains('open')&&!!r.querySelector('.mon-body')})()`, 20000));
+check('长循环步骤撑开滚动区（≥10 行）', await waitFor(`${railN}>=10`, 90000, 500));
+const G = JSON.parse(await ev(`(()=>{const rail=document.querySelector('#monRail');const row=document.querySelector('${hxRowSel}');const b=row.querySelector('.mon-body');
+const items=[...b.querySelectorAll('.mon-step,.mon-thought,.mon-empty')];
+let overlap=0;for(let i=1;i<items.length;i++){if(items[i].getBoundingClientRect().top<items[i-1].getBoundingClientRect().bottom-0.5)overlap++;}
+const thoughts=[...b.querySelectorAll('.mon-thought')];
+const squashed=thoughts.filter(t=>t.getBoundingClientRect().height<10||t.scrollHeight>t.clientHeight+1).length;
+return JSON.stringify({railOver:rail.scrollWidth>rail.clientWidth+1,rowOver:row.scrollWidth>row.clientWidth+1,
+bodyCapped:b.clientHeight<=301,bodyScrolls:b.scrollHeight>b.clientHeight+1,overlap,squashed,thoughts:thoughts.length})})()`));
+check('rail/行无横向溢出', !G.railOver && !G.rowOver, JSON.stringify(G));
+check('步骤体高度受限但内容滚动（不再压缩子行）', G.bodyCapped && G.bodyScrolls, JSON.stringify({ cap: G.bodyCapped, scroll: G.bodyScrolls }));
+check('思考行保持自然行高（无半行裁切）', G.thoughts > 0 && G.squashed === 0, JSON.stringify({ thoughts: G.thoughts, squashed: G.squashed }));
+check('相邻步骤/思考行无垂直叠压', G.overlap === 0, String(G.overlap));
+await shot('115-mon-rail-overflow');
+// 节点保留：行/头部图标/首步节点跨步骤追加保持同一（动画不重放 = 不抖）
+await ev(`(()=>{const r=document.querySelector('${hxRowSel}');window.__monRow=r;window.__monSvg=r.querySelector('.mon-head svg');window.__monStep0=r.querySelector('.mon-step');return true})()`);
+const nA = await ev(railN);
+await waitFor(`${railN}>${nA}||${bIdle}`, 30000, 400);
+check('步骤追加后行/图标/首步节点保持同一（增量渲染）', await ev(`(()=>{const r=document.querySelector('${hxRowSel}');return r===window.__monRow&&r.querySelector('.mon-head svg')===window.__monSvg&&r.querySelector('.mon-step')===window.__monStep0})()`));
+// 滚动跟随：贴底 → 新步骤后仍贴底；上滚阅读 → 原位恢复不跳顶
+await ev(`(()=>{const b=document.querySelector('${hxRowSel} .mon-body');b.scrollTop=b.scrollHeight;return true})()`);
+const nB = await ev(railN);
+await waitFor(`${railN}>${nB}||${bIdle}`, 30000, 400);
+check('贴底时新步骤自动跟随到底', await ev(`(()=>{const b=document.querySelector('${hxRowSel} .mon-body');return b.scrollHeight-b.clientHeight-b.scrollTop<4})()`));
+await ev(`(()=>{const b=document.querySelector('${hxRowSel} .mon-body');b.scrollTop=0;return true})()`);
+const nC = await ev(railN);
+await waitFor(`${railN}>${nC}||${bIdle}`, 30000, 400);
+check('上滚阅读时新步骤不打断（原位恢复）', await ev(`(()=>{const b=document.querySelector('${hxRowSel} .mon-body');return b.scrollTop<4})()`));
+
 const bDone = await waitFor(chainIdleFor('永不收尾演练（上下文账目）'), 240000, 1000);
 check('长循环收敛到 12 步 cap（demo 步序确定）', bDone);
 const B = JSON.parse(await ev(`(()=>{const r=${lastRound};const s=r.hx.demo;const D=window.PolyChatDebug;

@@ -66,8 +66,8 @@
     else { monOpen.add(key); monClosed.delete(key); }
     renderMonRail();
   }
-  function monCompactSteps(steps, running) {
-    if (!steps.length) return '<div class="mon-empty">等待大脑首个决策…</div>';
+  function monStepHtmls(steps, running) {
+    if (!steps.length) return ['<div class="mon-empty">等待大脑首个决策…</div>'];
     return steps.map((s, i) => {
       const live = running && i === steps.length - 1 ? ' live' : '';
       if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume' || s.k === 'ctx') {
@@ -83,13 +83,13 @@
       c += '</div>';
       if (s.thought) c += '<div class="mon-thought">' + esc(truncStr(s.thought, 80)) + '</div>';
       return c;
-    }).join('');
+    });
   }
   function monStepsHtml(a) {
     const running = a.state === 'run' || a.state === 'wait';
-    if (a.key === 'agent' && agRun && agRun.steps) return monCompactSteps(agRun.steps, running);
+    if (a.key === 'agent' && agRun && agRun.steps) return monStepHtmls(agRun.steps, running);
     const round = a.target && a.target.rid ? history.find((r) => r.id === a.target.rid) : null;
-    if (a.key.startsWith('hx:') && round) return monCompactSteps((round.hx && round.hx[a.target.pid]) || [], running);
+    if (a.key.startsWith('hx:') && round) return monStepHtmls((round.hx && round.hx[a.target.pid]) || [], running);
     if (round && round.replies && (a.key === 'send' || a.key.startsWith('run:'))) {
       return Object.entries(round.replies).map(([pid, r]) => {
         const p = PROVIDERS.find((x) => x.id === pid);
@@ -97,9 +97,9 @@
         return '<div class="mon-step k-' + (r.status === 'done' ? 'final' : r.status === 'error' ? 'error' : 'tool') + (r.status === 'streaming' ? ' live' : '') + '">' +
           '<span class="mon-tool mono">' + esc(p ? p.name : pid) + '</span><span class="mon-ob ' + st + '">' +
           ({ streaming: '生成中', done: '完成', error: '失败', pending: '排队' }[r.status] || esc(r.status || '')) + '</span></div>';
-      }).join('');
+      });
     }
-    return '<div class="mon-empty">' + esc(a.detail || '暂无步骤明细') + '</div>';
+    return ['<div class="mon-empty">' + esc(a.detail || '暂无步骤明细') + '</div>'];
   }
   function renderMonRail() {
     const rail = $('#monRail'); if (!rail) return;
@@ -109,22 +109,62 @@
     const tg = $('#monToggle'); if (tg) tg.classList.toggle('on', show);
     $('#monCount').textContent = String(items.length);
     $('#monIdle').hidden = items.length > 0;
-    const html = items.map((a) => {
-      const open = monIsOpen(a);
-      return '<div class="mon-row ' + a.state + (open ? ' open' : '') + '" data-mon="' + esc(a.key) + '">' +
-        '<div class="mon-head">' +
-        '<button class="mon-toggle" data-montoggle="' + esc(a.key) + '" title="' + (open ? '收起步骤' : '展开步骤') + '" aria-label="' + (open ? '收起步骤' : '展开步骤') + '"><span class="mon-chev">▸</span></button>' +
-        isvg(a.icon || ICONS.spin, 12) +
-        '<b class="mon-label">' + esc(a.label || '') + '</b>' +
-        '<span class="mon-detail" title="' + esc(a.detail || '') + '">' + esc(a.detail || '') + '</span>' +
-        '<i class="mon-st">' + (SB_STATE_TEXT[a.state] || '') + '</i>' +
-        '<button class="mon-jump" data-monjump="' + esc(a.key) + '" title="跳转到对应轮次" aria-label="跳转到对应轮次">⤴</button>' +
-        '</div>' +
-        (open ? '<div class="mon-body">' + monStepsHtml(a) + '</div>' : '') +
-        '</div>';
-    }).join('');
     const list = $('#monList');
-    if (list.__sig !== html) { list.__sig = html; list.innerHTML = html; }
+    // 先记录各展开行步骤体的滚动位置：贴底的跟随新步骤滚到底，上滚阅读的原位恢复（重建后不再跳回顶部）
+    const scrolls = new Map();
+    list.querySelectorAll('[data-mon]').forEach((row) => {
+      const b = row.querySelector('.mon-body');
+      if (b) scrolls.set(row.dataset.mon, { top: b.scrollTop, bottom: b.scrollHeight - b.clientHeight - b.scrollTop < 4 });
+    });
+    // 行级增量渲染：行/头节点跨刷新保留（旋转/脉冲动画不重置），仅变化的文本与步骤体按签名重写。
+    // 此前整列表 innerHTML 重建 = 每次刷新所有行节点重造、动画重放、滚动复位 = 抖动根源。
+    const slots = Array.from(list.children);
+    while (slots.length < items.length) { const d = document.createElement('div'); d.className = 'hx-slot'; list.appendChild(d); slots.push(d); }
+    while (slots.length > items.length) list.removeChild(slots.pop());
+    items.forEach((a, i) => {
+      const slot = slots[i];
+      let row = slot.firstElementChild;
+      if (!row || row.dataset.mon !== a.key) {
+        slot.innerHTML = '<div class="mon-row" data-mon="' + esc(a.key) + '">' +
+          '<div class="mon-head">' +
+          '<button class="mon-toggle" data-montoggle="' + esc(a.key) + '"><span class="mon-chev">▸</span></button>' +
+          isvg(a.icon || ICONS.spin, 12) +
+          '<b class="mon-label"></b><span class="mon-detail"></span><i class="mon-st"></i>' +
+          '<button class="mon-jump" data-monjump="' + esc(a.key) + '" title="跳转到对应轮次" aria-label="跳转到对应轮次">⤴</button>' +
+          '</div></div>';
+        row = slot.firstElementChild;
+        row.__icon = a.icon || '';
+      }
+      const open = monIsOpen(a);
+      const cls = 'mon-row ' + a.state + (open ? ' open' : '');
+      if (row.className !== cls) row.className = cls;
+      const head = row.firstElementChild;
+      if (row.__icon !== (a.icon || '')) {
+        row.__icon = a.icon || '';
+        const svg = head.querySelector('svg');
+        if (svg) svg.outerHTML = isvg(a.icon || ICONS.spin, 12);
+      }
+      const tgl = head.querySelector('.mon-toggle');
+      const tTitle = open ? '收起步骤' : '展开步骤';
+      if (tgl.title !== tTitle) { tgl.title = tTitle; tgl.setAttribute('aria-label', tTitle); }
+      const lbl = head.querySelector('.mon-label');
+      if (lbl.textContent !== (a.label || '')) lbl.textContent = a.label || '';
+      const det = head.querySelector('.mon-detail');
+      if (det.textContent !== (a.detail || '')) { det.textContent = a.detail || ''; det.title = a.detail || ''; }
+      const st = head.querySelector('.mon-st');
+      const stTxt = SB_STATE_TEXT[a.state] || '';
+      if (st.textContent !== stTxt) st.textContent = stTxt;
+      let body = row.querySelector('.mon-body');
+      if (open) {
+        if (!body) { body = document.createElement('div'); body.className = 'mon-body'; row.appendChild(body); }
+        patchChildren(body, monStepsHtml(a));
+      } else if (body) body.remove();
+    });
+    list.querySelectorAll('[data-mon]').forEach((row) => {
+      const b = row.querySelector('.mon-body'); if (!b) return;
+      const s = scrolls.get(row.dataset.mon);
+      if (s) b.scrollTop = s.bottom ? b.scrollHeight : s.top;
+    });
   }
   $('#monList').addEventListener('click', (e) => {
     const t = e.target.closest('[data-montoggle]');

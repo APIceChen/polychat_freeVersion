@@ -1269,7 +1269,7 @@ body {
 .mon-list::-webkit-scrollbar-track { background: rgba(10, 13, 22, .6); }
 .mon-list::-webkit-scrollbar-thumb { background: linear-gradient(180deg, #3556d4, #0e7f74); border-radius: 4px; }
 .mon-idle { flex: none; padding: 14px 12px; font-size: 11px; color: var(--faint); line-height: 1.6; }
-.mon-row { border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow: hidden; }
+.mon-row { flex: none; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow: hidden; }
 .mon-row.run { border-color: rgba(109, 139, 255, .45); }
 .mon-row.wait { border-color: rgba(245, 184, 61, .5); }
 .mon-row.ok { border-color: rgba(52, 211, 153, .4); }
@@ -1296,9 +1296,12 @@ body {
 .mon-jump { flex: none; background: none; border: none; color: var(--faint); cursor: pointer; font-size: 11px; padding: 1px 4px; border-radius: 5px; }
 .mon-jump:hover { color: var(--teal); background: rgba(94, 234, 212, .1); }
 .mon-body { border-top: 1px solid var(--line-soft); padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; max-height: 300px; overflow-y: auto; }
-.mon-step { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--dim); }
+/* 高度受限的列向 flex 里，overflow:hidden 的子项自动最小尺寸为 0，会被压扁成半行（思考行裁切/叠行根源）；
+   显式 flex:none 让每行保持自然高度，超出部分交给 overflow-y 滚动。 */
+.mon-step, .mon-thought, .mon-empty { flex: none; }
+.mon-step { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--dim); min-width: 0; }
 .mon-idx { flex: none; color: var(--faint); font-size: 9.5px; min-width: 14px; }
-.mon-tool { flex: none; color: var(--text); font-size: 10px; }
+.mon-tool { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 10px; }
 .mon-kind { flex: none; color: var(--faint); font-size: 9.5px; }
 .mon-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
 .mon-perm { flex: none; font-size: 9px; border-radius: 999px; padding: 0 5px; }
