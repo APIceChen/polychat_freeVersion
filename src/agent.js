@@ -344,6 +344,8 @@
     const stopped = isStopped || (() => agStopFlag);
     const p = PROVIDERS.find((x) => x.id === pid);
     if (!p) throw new Error('未知推理大脑：' + pid);
+    const rst = restrictOf(pid);
+    if (rst) throw new Error(restrictMsg(rst));
     const rt = RT[pid];
     if (rt.busy) throw new Error(p.name + ' 正忙于聚合回复，请稍候再运行 Agent');
     if (!rt.wv) connect(p);
@@ -448,6 +450,10 @@
     if (!goal) { toast('先输入 Agent 目标', 'warn'); return; }
     const brain = $('#agBrain').value;
     if (!brain) { toast('请先选择推理大脑', 'warn'); return; }
+    // 封禁缓解（#31）：Agent 循环同受每站每日自动轮上限与节奏闸约束（演示大脑跳过）
+    const brainLive = hxLiveSite(PROVIDERS.find((x) => x.id === brain));
+    if (!paceGuard(brain, brainLive)) { toast('该站点今日自动发送已达上限（' + PACE_DAILY_CAP + ' 轮），明日恢复；可换演示大脑或人工发送', 'warn'); return; }
+    if (brainLive) paceCountRound(brain);
     agStopFlag = false;
     agRun = { id: 'a' + Date.now(), ts: Date.now(), goal, brain, steps: [], status: 'running', origin: agOrigin ? { rid: agOrigin.rid, pid: agOrigin.pid, name: agOrigin.name, ts: agOrigin.ts } : null };
     agentRuns.unshift(agRun);
@@ -463,6 +469,7 @@
       let msg = hxProtocol(goal, envLine, memLine, agStepsMax);
       for (let step = 1; step <= agStepsMax; step++) {
         if (agStopFlag) { agRun.status = 'stopped'; break; }
+        if (brainLive) await paceWait(brain);
         const reply = await agentAsk(brain, msg, timeoutMs);
         if (agStopFlag) { agRun.status = 'stopped'; break; }
         const d = parseDecision(reply);

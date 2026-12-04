@@ -1,6 +1,61 @@
 /* 聚言 PolyChat — 回复生命周期：runProvider/sendPrompt/retry/抓取/持久化/stale 修复/导出 *
  * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
 'use strict';
+  /* ---------------- 封禁缓解（#31）：每站自动发送节奏闸 + 禁言横幅检测 ----------------
+     调研见 docs/platform-terms.md：八家免费网页端均禁止/限制自动化访问，目标=降风控命中+知情，非"合规"。
+     节奏闸只约束自动发送（Harness/Agent 循环步骤）：间隔 6–12s 随机抖动 + 每站每日 30 轮上限；
+     人工触发的聚合发送不受节奏闸限制（本身即人工节奏）。演示站点跳过（回归步序确定）。
+     禁言检测：每 5s 扫各已连接站点的横幅类容器；命中→持久化受限态（含解析出的解禁时间）→
+     runProvider/agentAsk 硬拦截 + 循环内自动停止；横幅连续 2 次消失→解除。 */
+  const PACE_MIN = 6000, PACE_JIT = 6000, PACE_DAILY_CAP = 30;
+  const paceLast = {};                 // pid -> 上次自动发送时刻（会话内记忆，不持久化）
+  let restrict = store.get('restrict', {});   // pid -> {until, hit, text, ts, clean}
+  function paceDayKey() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  function paceState() {
+    let s = store.get('paceDaily', null);
+    const day = paceDayKey();
+    if (!s || s.day !== day) s = { day, counts: {} };
+    return s;
+  }
+  function paceDailyLeft(pid) { return PACE_DAILY_CAP - (paceState().counts[pid] || 0); }
+  function paceCountRound(pid) { const s = paceState(); s.counts[pid] = (s.counts[pid] || 0) + 1; store.set('paceDaily', s); }
+  function paceDelayFor(pid, nowMs, lastTs) {
+    const last = lastTs !== undefined ? lastTs : (paceLast[pid] || 0);
+    return Math.max(0, last + PACE_MIN + Math.floor(Math.random() * PACE_JIT) - nowMs);
+  }
+  async function paceWait(pid) { const w = paceDelayFor(pid, Date.now()); if (w > 0) await sleep(w); paceLast[pid] = Date.now(); }
+  function paceGuard(pid, live) { return !live || paceDailyLeft(pid) > 0; }
+  function restrictRefresh() { restrict = store.get('restrict', {}); }
+  function restrictOf(pid) {
+    const r = restrict[pid];
+    if (!r) return null;
+    if (r.until && Date.now() > r.until) { delete restrict[pid]; store.set('restrict', restrict); return null; }
+    return r;
+  }
+  function restrictMsg(r) { return '站点受限（' + (r.hit || '限制横幅') + (r.until ? '，至 ' + new Date(r.until).toLocaleString('zh-CN') : '') + '）：已暂停发送，解禁后自动恢复'; }
+  async function scanRestrictPid(pid) {
+    const p = PROVIDERS.find((x) => x.id === pid);
+    const rt = RT[pid];
+    if (!p || !rt || !rt.wv || !rt.ready) return;
+    let res;
+    try { res = await execGuest(rt.wv, '(' + guestRestrict.toString() + ')()', 5000); } catch (_) { return; }
+    if (!res) return;
+    const cur = restrict[pid];
+    if (res.hit) {
+      if (!cur || cur.until !== res.until || cur.text !== res.text) {
+        restrict[pid] = { until: res.until || 0, hit: res.hit, text: res.text, ts: Date.now(), clean: 0 };
+        store.set('restrict', restrict);
+        toast(p.name + ' 检测到限制横幅（' + res.hit + '）' + (res.until ? '，至 ' + new Date(res.until).toLocaleString('zh-CN') : '') + '：已暂停该站发送', 'err');
+        if (agRun && agRun.status === 'running' && agRun.brain === pid) agStopFlag = true;
+      } else cur.clean = 0;
+    } else if (cur) {
+      cur.clean = (cur.clean || 0) + 1;
+      if (cur.clean >= 2) { delete restrict[pid]; store.set('restrict', restrict); toast(p.name + ' 限制横幅已消失，恢复发送', 'ok'); }
+      else store.set('restrict', restrict);
+    }
+  }
+  setInterval(() => { [...joined].forEach((pid) => { scanRestrictPid(pid); }); }, 5000);
+
   async function runProvider(p, round, payload, timeoutMs) {
     const rt = RT[p.id];
     const r = round.replies[p.id];
@@ -14,6 +69,9 @@
       if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
       persistHistory();
     };
+    // 禁言/限制硬拦截（#31）：受限站点一律不发（人工/自动/重试同闸），卡片如实报错
+    const rst = restrictOf(p.id);
+    if (rst) { finish('failed', '', restrictMsg(rst)); return; }
     try {
       if (!rt.wv) connect(p);
       // 等待 dom-ready（最多 20s）

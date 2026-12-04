@@ -1,7 +1,7 @@
 /* 聚言 PolyChat — 渲染进程核心：DOM/转义/存储/加密档案写穿/全局状态 *
  * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
 'use strict';
-  const { PROVIDERS, guestSend, guestPoll, guestScrape, guestInlineImages, guestConvInfo, guestHistory } = window.PolyAdapters;
+  const { PROVIDERS, guestSend, guestPoll, guestRestrict, guestScrape, guestInlineImages, guestConvInfo, guestHistory } = window.PolyAdapters;
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

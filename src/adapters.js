@@ -115,6 +115,23 @@
   // 注意：guest 函数经 toString 序列化注入，闭包外常量不会随行，判定helper必须写在函数体内。
 
   // 发送一条消息：粘贴附件 -> 填入文本 -> 点击发送/回车。返回发送前的回复条数。
+  /* 禁言/限制横幅探测（#31）：只扫横幅类容器（alert/banner/notice/toast/tip/warn），
+     不扫聊天正文——避免回复内容里出现"封禁"等词造成误报。命中短语需为横幅口径。 */
+  function guestRestrict() {
+    const RE = /已被禁言|禁言至|账号已被封禁|账号被封禁|违反用户使用规范|账号已被限制|功能已被限制|unusual activity|account (?:has been )?(?:suspended|banned|restricted)|rate limit/i;
+    const els = document.querySelectorAll('[role="alert"],[class*="banner"],[class*="alert"],[class*="notice"],[class*="toast"],[class*="tip"],[class*="warn"]');
+    for (const e of els) {
+      const t = (e.innerText || '').trim();
+      if (!t || t.length > 400) continue;
+      const m = RE.exec(t);
+      if (!m) continue;
+      const um = /禁言至\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2})[:：](\d{2})/.exec(t);
+      let until = 0;
+      if (um) until = new Date(+um[1], +um[2] - 1, +um[3], +um[4], +um[5]).getTime();
+      return { hit: m[0], until: until, text: t.slice(0, 200) };
+    }
+    return { hit: null, until: 0, text: '' };
+  }
   async function guestSend(cfg, payload) {
     const q = (sels) => {
       for (const s of sels) { try { const el = document.querySelector(s); if (el) return el; } catch (_) {} }
@@ -382,5 +399,5 @@
     return out.slice(0, 30);
   }
 
-  window.PolyAdapters = { PROVIDERS, guestSend, guestPoll, guestScrape, guestInlineImages, guestConvInfo, guestHistory };
+  window.PolyAdapters = { PROVIDERS, guestSend, guestPoll, guestRestrict, guestScrape, guestInlineImages, guestConvInfo, guestHistory };
 })();

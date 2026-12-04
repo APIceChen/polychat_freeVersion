@@ -262,6 +262,10 @@
       if (last0.k === 'cap') steps.push({ k: 'resume', phase: Math.floor(steps.filter((s) => s.tool).length / HX_MAX) + 1, text: '手动续跑：保留已执行步骤，追加 ' + HX_MAX + ' 步预算（阶段 ' + (Math.floor(steps.filter((s) => s.tool).length / HX_MAX) + 1) + '），压缩上下文继续拆解。' });
       persistHistory();
     }
+    // 封禁缓解（#31）：每站每日自动轮上限 + 节奏闸（演示站点跳过，回归步序确定）
+    const liveP = hxLiveSite(p);
+    if (!paceGuard(pid, liveP)) { toast(p.name + ' 今日自动发送已达上限（' + PACE_DAILY_CAP + ' 轮），明日恢复；人工发送不受限', 'warn'); return; }
+    if (liveP && !resume && !steps.length) paceCountRound(pid);
     hxActive.add(key);
     hxStopped.delete(round.id);
     const act = (state, detail) => setActivity('hx:' + key, { icon: ICONS.agent, label: 'Harness 循环', detail: p.name + ' · ' + detail, state, target: { tab: 'aggregate', rid: round.id, pid } });
@@ -281,6 +285,9 @@
       r.status = 'streaming';
       hxQuiet.add(key);
       updateReplyCard(round, pid);
+      const rst = restrictOf(pid);
+      if (rst) { hxQuiet.delete(key); r.status = 'failed'; r.error = restrictMsg(rst); steps.push({ k: 'stop', text: '站点受限（检测到禁言/封禁横幅），循环自动停止；解禁前不再自动发送。' }); return false; }
+      if (liveP) await paceWait(pid);
       await runProvider(p, round, { text }, timeoutMs);
       hxQuiet.delete(key);
       if (r.status !== 'done') { steps.push({ k: 'error', text: label + '失败：' + (r.error || '未知错误') }); return false; }
@@ -298,6 +305,7 @@
         if (!await ask(rmsg, '手动续跑 · 压缩续跑')) return;
       }
       while (!hxStopped.has(round.id)) {
+        if (restrictOf(pid)) { steps.push({ k: 'stop', text: '站点受限（检测到禁言/封禁横幅），循环自动停止；解禁前不再自动发送。' }); break; }
         let d = parseDecision(r.text);
         // 违约 = 解析不出 JSON，或 JSON 里既没有 tool 也没有 final（免费大脑常见的半成品输出）
         if (!d || (d.final === undefined && !d.tool)) {

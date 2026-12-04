@@ -248,6 +248,20 @@
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   });
+  // #31 禁言检测演练夹具：hash 含 bantest 时注入禁言横幅（仿 DeepSeek ds-alert），hash 离开即移除，无需刷新
+  function banFixture() {
+    const on = location.hash.includes('bantest');
+    let el = document.querySelector('#banBanner');
+    if (on && !el) {
+      el = document.createElement('div');
+      el.id = 'banBanner';
+      el.className = 'ds-alert ds-alert--warning';
+      el.textContent = '由于违反用户使用规范，你的账号已被禁言至 2099 年 1 月 1 日 00:00，如有疑问请 联系我们。';
+      document.body.prepend(el);
+    } else if (!on && el) el.remove();
+  }
+  window.addEventListener('hashchange', banFixture);
+  banFixture();
 </script>
 </body>
 </html>
