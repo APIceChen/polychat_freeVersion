@@ -310,9 +310,20 @@
     }
     return out;
   }
+  /* 站点代码块壳污染（#34 实盘取证）：千问/豆包的 innerText 会把「编辑」按钮文案、行号槽（纯数字行）、
+     围栏语言标记（json）一并抓进来，甚至把决策拆成「散文 + 代码块」两截，导致配平括号里混入噪声而解析失败。
+     只在常规解析全部失败后作为回退候选：正常路径不受影响，避免误删合法多行字符串里的数字行。 */
+  function cleanDecisionNoise(t) {
+    return String(t)
+      .replace(/```[a-zA-Z]*/g, '\n')
+      .split('\n')
+      .filter((l) => !/^\s*(?:编辑|复制|拷贝|下载|展开|收起|Copy|Download|json|JSON|\d{1,4})\s*$/.test(l))
+      .join('\n');
+  }
   function parseDecision(text) {
-    const fences = Array.from(String(text).matchAll(/```(?:json)?\s*([\s\S]*?)```/g)).map((m) => m[1]);
-    for (const c of fences.concat([String(text)])) {
+    const src = String(text);
+    const fences = Array.from(src.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)).map((m) => m[1]);
+    for (const c of fences.concat([src, cleanDecisionNoise(src)])) {
       const trimmed = c.trim();
       for (const t of [trimmed, sanitizeJsonEscapes(trimmed, false), sanitizeJsonEscapes(trimmed, true)]) {
         const start = t.indexOf('{');

@@ -10,6 +10,9 @@
   const HX_PHASES = 3;             // 阶段数（分解对话续跑）
   const HX_TOTAL = HX_MAX * HX_PHASES;
   const HX_REPAIR = 2;             // 协议违约提醒次数上限
+  /* 批准语义违约（#34 豆包实盘）：把「请批准以下写入路径…」写进 final → 循环在闸门触发前就收尾，下载永不执行。
+     命中即按协议违约走修复阶梯，要一个 tool 决策；提醒用尽仍如此则照原样收尾（有界，不会死循环）。 */
+  const HX_APPROVAL_ASK = /请批准|批准以下|批准写入|批准该|待批准|等待批准|请用户批准/;
   /* 上下文预算主控制：官方模型窗口（128K–1M）是 API/模型级口径，免费 Web 端每轮实际生效多少无公开保证，
    * 不能据此设计。这里取保守的「每轮累计喂入字符预算」当主控制器：循环内累加协议/观察/摘要/大脑回复，
    * 观察上限随剩余预算动态收缩，接近耗尽即压缩摘要强制收尾——执行次数由模型能吞多少反推，而非固定常数。
@@ -93,6 +96,9 @@
       'fs.write{"path":"…","content":"…"} 写文件（需用户在回复卡内批准）\n' +
       'shell.exec{"cmd":"node --version"} 执行命令（白名单 node/npm/npx/git/python/pip/dir/ls/pwd；只读查询自动执行，其余需批准；cmd 内禁止 ; | & > < 反引号 $ 和换行）\n' +
       '【路径规则】一律相对工作区根目录、用正斜杠 /（如 polychat/src/app.js）；越出工作区会被沙箱拒绝。要看其它盘/目录：请用户点输入栏「工作区」切换，或改用只读命令 dir D:\\。\n' +
+      '【站点能力边界】你只是推理大脑：禁止使用聊天站点自带的技能/工具（AI 生图、生视频、搜索执行、代码运行、插件、画布等），也不要让站点替本机执行动作；本机动作一律输出 JSON 决策交 Harness 沙箱。任务超出上表能力（例如「生成图片」本身）时，用 final 如实说明边界并给可行替代，不要臆造已执行。\n' +
+      '【批准语义】写入与非只读执行的批准闸门，由 Harness 在收到 tool 决策后自动弹给用户；你只需输出 tool 决策。禁止在 final 或散文里请求批准、罗列待批准路径——那不会触发闸门，只会让任务停摆。\n' +
+      '【回复图片下载】站点回复中的图片 URL 会以【回复图片】行随观察提供。要存到工作区：先 fs.write 写一个 node 下载脚本（fetch 或 https.get + fs.writeFileSync，URL 用提供的地址、路径相对工作区），再 shell.exec{"cmd":"node 相对路径.js"} 执行；两步都会弹批准闸门。\n' +
       '【输出契约·必须严格遵守】\n' +
       '1) 每次回复只输出一个 JSON 代码块，块外不要有任何文字、标题、解释或第二个代码块。\n' +
       '2) 继续行动用 {"thought":"一句话理由","tool":"工具名","args":{…}}；结束任务用 {"thought":"一句话理由","final":"给用户的终答纯文本"}。\n' +
@@ -115,11 +121,35 @@
     });
     return truncStr(lines.join('\n'), cap == null ? 1800 : cap) || '（尚无已执行步骤）';
   }
-  function hxRepairMsg(badText) {
+  /* 站点回复里的图片 URL（http/https，去重，最多 3 个）：供下载链路使用。
+     data: 内联图（guestInlineImages 已把 blob: 转成 data:）没有可下载地址，跳过。 */
+  function hxImgsOf(html) {
+    const out = [];
+    for (const m of String(html || '').matchAll(/<img[^>]+src=["']([^"']+)["']/gi)) {
+      const u = m[1];
+      if (/^https?:\/\//i.test(u) && out.indexOf(u) < 0) out.push(u);
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
+  function hxImgLine(imgs) {
+    return imgs && imgs.length ? '【回复图片】' + imgs.join(' ') + '\n' : '';
+  }
+  function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
       '请立刻重新输出：且仅输出一个 ```json 代码块，内容为 {"thought":"…","tool":"…","args":{…}} 或 {"thought":"…","final":"…"}。\n' +
       '块外不要任何文字；字符串内反斜杠写成 \\\\、双引号写成 \\"、换行写成 \\n；路径用正斜杠 /。\n' +
+      '勿用站点自带技能替本机执行；本机动作只输出 tool 决策。\n' +
+      hxImgLine(imgs) +
       '你上一条回复开头（供定位问题）：' + truncStr(String(badText || '').replace(/\s+/g, ' '), 200);
+  }
+  /* 批准语义修复：终答里请求批准 = 闸门不会触发。要一个 tool 决策（下载脚本两步），或如实说明能力边界。 */
+  function hxApprovalRepairMsg(finalText, imgs) {
+    return '[[PROTOCOL-REPAIR]] 你把「请求用户批准」写进了 final，这是违约：批准闸门只会在你输出 tool 决策后自动弹出，散文请求不触发任何执行，任务会就此停摆。\n' +
+      hxImgLine(imgs) +
+      '若任务还需动作（如把回复图片下载到工作区）：输出 tool 决策——先 fs.write 写一个 node 下载脚本（fetch/https.get + fs.writeFileSync），再 shell.exec{"cmd":"node 相对路径.js"} 执行；写入与执行都会弹批准闸门。\n' +
+      '若确实没有可行工具：用 final 如实说明能力边界与替代方案，不要再请求批准。\n' +
+      '只输出一个 ```json 代码块、块外无文字。你上一条终答开头：' + truncStr(String(finalText || '').replace(/\s+/g, ' '), 160);
   }
   function hxContinueMsg(goal, steps, phase, lead, digestCap) {
     return '[[CONTINUE]] ' + (lead || '阶段 ' + (phase - 1) + ' 的 ' + HX_MAX + ' 步已用尽，任务还没给 final。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + HX_MAX + ' 步）。') + '\n' +
@@ -278,6 +308,9 @@
     let phase = Math.min(phaseCap, Math.floor(used / HX_MAX) + 1);
     let step = used % HX_MAX;
     let repairs = steps.filter((s) => s.k === 'repair').length;
+    let roundImgs = [];  // 本轮站点回复里出现过的 http(s) 图片 URL（累计去重，最多 3 个）：生图往往在违约那条回复里，后续观察/修复仍需带上
+    // 首轮协议回复由 sendPrompt 直接 runProvider 产出（不经 ask），故入口处也要抓一次，否则站点自带生图的 URL 永远进不了下载链路
+    const grabImgs = () => { for (const u of hxImgsOf(r.html)) if (roundImgs.indexOf(u) < 0 && roundImgs.length < 3) roundImgs.push(u); };
     const ask = async (text, label) => {
       act('run', label);
       // 不清空正文：保留上一条思考/终答，卡片高度不再「空 → 协议全文 → 一行思考」来回跳；
@@ -291,9 +324,12 @@
       await runProvider(p, round, { text }, timeoutMs);
       hxQuiet.delete(key);
       if (r.status !== 'done') { steps.push({ k: 'error', text: label + '失败：' + (r.error || '未知错误') }); return false; }
+      // 在正文被思考/终答覆盖前累计图片 URL：站点自带生图的结果只能靠这条链路落到工作区
+      grabImgs();
       return true;
     };
     try {
+      grabImgs();   // 首轮协议回复由 sendPrompt 产出、不经 ask：入口先抓一次图片 URL
       if (resume) {
         // 断点处正文已是思考一句话而非决策 JSON：先发压缩续跑消息拿新决策，再进循环
         renderHxSteps(round, pid);
@@ -322,7 +358,7 @@
           if (repairs < HX_REPAIR) {
             repairs++;
             const bad = r.text;
-            const pmsg = hxRepairMsg(bad);
+            const pmsg = hxRepairMsg(bad, roundImgs);
             steps.push({ k: 'repair', phase, fed: pmsg.length, in: String(bad || '').length, text: '回复未遵循协议（无有效决策 JSON），已发约束提醒 ' + repairs + '/' + HX_REPAIR + '，等待重新决策。' });
             renderHxSteps(round, pid); persistHistory();
             if (!await ask(pmsg, '协议修复 ' + repairs + '/' + HX_REPAIR + ' · 提醒大脑重输出')) break;
@@ -332,9 +368,19 @@
           break;
         }
         if (d.final !== undefined) {
-          steps.push({ k: 'final', thought: d.thought || '', text: String(d.final) });
-          r.text = String(d.final);
-          r.html = mdToHtml(String(d.final));
+          const ftxt = String(d.final);
+          // 批准语义违约：终答里「请批准…」会让循环在闸门触发前收尾（下载永不执行）→ 走修复阶梯要 tool 决策
+          if (HX_APPROVAL_ASK.test(ftxt) && repairs < HX_REPAIR) {
+            repairs++;
+            const pmsg = hxApprovalRepairMsg(ftxt, roundImgs);
+            steps.push({ k: 'repair', phase, fed: pmsg.length, in: ftxt.length, text: '终答中请求批准（批准闸门只由 tool 决策触发，散文请求不会执行任何操作），已发语义提醒 ' + repairs + '/' + HX_REPAIR + '，等待工具决策。' });
+            renderHxSteps(round, pid); persistHistory();
+            if (!await ask(pmsg, '批准语义修复 ' + repairs + '/' + HX_REPAIR + ' · 要工具决策')) break;
+            continue;
+          }
+          steps.push({ k: 'final', thought: d.thought || '', text: ftxt });
+          r.text = ftxt;
+          r.html = mdToHtml(ftxt);
           updateReplyCard(round, pid);
           break;
         }
@@ -399,7 +445,8 @@
         }
         // 观察回灌：真实站点按剩余预算动态截断（演示站点保持原样，回归步序确定）；s.obs.preview 仍存全量供展示/持久化
         const pv = live ? truncStr(s.obs ? s.obs.preview : '', hxObsCap(HX_CTX_BUDGET - hxCtxOf(round, pid))) : (s.obs ? s.obs.preview : '');
-        const obsMsg = '[[OBSERVATION]] step=' + used + ' tool=' + (d.tool || '?') + ' ok=' + !!(s.obs && s.obs.ok) + '\n' + pv;
+        const obsMsg = '[[OBSERVATION]] step=' + used + ' tool=' + (d.tool || '?') + ' ok=' + !!(s.obs && s.obs.ok) + '\n' + pv +
+          (roundImgs.length ? '\n【回复图片】' + roundImgs.join(' ') : '');
         s.fed = obsMsg.length;
         if (!await ask(obsMsg, '步骤 ' + used + ' · 观察回灌')) break;
       }

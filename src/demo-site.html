@@ -95,8 +95,31 @@
     const wantStubborn = /顽固|stubborn-demo/.test(goal);
     const wantDecompose = /拆解|decompose-demo/.test(goal);
     const wantLoop = /永不收尾|loop-demo/.test(goal);
+    const wantGutter = /裂壳|gutter-demo/.test(goal);
+    const wantApproval = /批准散文|approval-demo/.test(goal);
     // 永不收尾演练：每轮都给只读决策，用来验证阶段续跑与总步数封顶
     if (wantLoop) return j({ thought: '继续巡检工作区（永不收尾演练，第 ' + agentTurn + ' 轮 / 阶段 ' + agentPhase + '）。', tool: 'fs.list', args: { path: '.' } });
+    // 代码块壳污染演练（#34 千问实盘）：json 前缀 + 「编辑」按钮文案 + 行号槽混进决策 JSON，验证聚合台噪声清洗回退
+    if (wantGutter) {
+      if (!obs) {
+        const raw = 'json{"thought":"裂壳演练：列一下工作区顶层。","tool":"fs.list","args":{"path":"."}\n编辑\n1\n}';
+        return { text: raw, html: '<pre><code>' + raw.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</code></pre>' };
+      }
+      const gok = /"ok":\s*true/.test(obs);
+      return j({ thought: gok ? '壳污染已被聚合台清洗并成功执行。' : '执行失败，如实汇报。', final: gok ? '裂壳演练完成：站点代码块壳（json 前缀 + 编辑按钮文案 + 行号槽）混入决策 JSON，聚合台噪声清洗后解析成功并执行 fs.list，未浪费协议重试步。' : '裂壳演练失败：' + obs.slice(0, 120) });
+    }
+    // 批准语义演练（#34 豆包实盘）：站点自带生图后把「请求批准」写进 final → 聚合台应判违约、要工具决策，批准闸门才会触发
+    if (wantApproval) {
+      const img = 'https://example.com/demo-generated.png';
+      if (agentRepairs === 0) {
+        const s = JSON.stringify({ thought: '图片已生成，下载到工作区需要用户批准。', final: '图片已生成，可先在上方预览。若要继续下载到本地工作区目录，请批准以下写入路径：polychat/test/demo-generated.png。' }, null, 2);
+        return { text: s, html: '<p>图片已生成（演示站点自带生图）</p><img src="' + img + '"><pre><code class="language-json">' + s.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</code></pre>' };
+      }
+      if (!obs) return j({ thought: '收到语义提醒：批准闸门只由 tool 决策触发，改为先写下载脚本。', tool: 'fs.write', args: { path: 'polychat/test/demo-download.js', content: '// 演示下载脚本（#34 批准语义演练；演练只写入不执行，不联网）\nconst url = ' + JSON.stringify(img) + ';\nrequire("https").get(url, (res) => {\n  const chunks = [];\n  res.on("data", (c) => chunks.push(c));\n  res.on("end", () => require("fs").writeFileSync("polychat/test/demo-generated.png", Buffer.concat(chunks)));\n});\n' } });
+      const aok = /"ok":\s*true/.test(obs);
+      const fedImg = obs.includes('【回复图片】' + img);
+      return j({ thought: aok ? '脚本已写入（经用户批准），下载链路打通。' : '写入被拒绝或失败，如实汇报。', final: (aok ? '批准语义演练完成：终答里的「请求批准」被判违约 → 语义提醒 → fs.write 下载脚本决策 → 用户批准 → 脚本已写入工作区。' : '批准语义演练：写入被拒绝或失败，循环如实收尾。') + '观察含回复图片URL：' + (fedImg ? '是' : '否') + '（演练不真实联网下载）。' });
+    }
     // 输出不稳定演练：首次给 prose（违约），收到 [[PROTOCOL-REPAIR]] 后改为合法 JSON 决策
     if (wantUnstable) {
       if (agentRepairs === 0) {

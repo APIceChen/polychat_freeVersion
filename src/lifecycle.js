@@ -107,7 +107,10 @@
         // 本地演示站流式光标仍在＝仍在生成，否决「文本稳定」（防高负载节流假稳定收下半截 JSON）
         const cursorVeto = !!s.streamCursor;
         if (s.text && changed) {
-          if (s.text === lastText) stable++; else { stable = 0; lastText = s.text; lastHtml = s.html || ''; }
+          if (s.text === lastText) stable++; else { stable = 0; lastText = s.text; }
+          // html 每轮刷新（不再只在文本变化时取）：图片/代码块壳常在文本稳定后才落地，
+          // 收尾取的是 lastHtml，过期会让 Harness 拿不到最终 img src（#34 下载链路）
+          if (s.html) lastHtml = s.html;
           r.text = s.text; r.html = s.html || ''; r.status = 'streaming';
           if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
         }
