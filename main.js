@@ -662,6 +662,32 @@ function lastUserText(messages) {
   if (Array.isArray(m.content)) return m.content.filter((p) => p && p.type === 'text').map((p) => p.text || '').join('\n');
   return '';
 }
+/* SSE 伪流式（P1）：网页池本质是非流式（回复落地才完整），拿到全量后按 24 码点/片分块下发，
+   总时长封顶 2.5s，兼容 ai-sdk 等强制 stream:true 的客户端；错误在流开始前仍走标准 JSON 状态码。 */
+function oaStream(res, out, headers, includeUsage) {
+  res.writeHead(200, Object.assign({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' }, headers || {}));
+  const base = { id: out.id, object: 'chat.completion.chunk', created: out.created, model: out.model };
+  const send = (o) => { try { res.write('data: ' + JSON.stringify(o) + '\n\n'); } catch (_) {} };
+  send(Object.assign({}, base, { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] }));
+  const cps = Array.from(out.choices[0].message.content || '');
+  const CH = 24;
+  const n = Math.max(1, Math.ceil(cps.length / CH));
+  const delay = n > 1 ? Math.max(5, Math.floor(Math.min(2500, cps.length * 8) / n)) : 0;
+  let i = 0;
+  const tick = () => {
+    if (res.writableEnded) return;
+    if (i >= cps.length) {
+      send(Object.assign({}, base, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
+      if (includeUsage && out.usage) send(Object.assign({}, base, { choices: [], usage: out.usage }));
+      try { res.write('data: [DONE]\n\n'); res.end(); } catch (_) {}
+      return;
+    }
+    send(Object.assign({}, base, { choices: [{ index: 0, delta: { content: cps.slice(i, i + CH).join('') }, finish_reason: null }] }));
+    i += CH;
+    setTimeout(tick, delay);
+  };
+  tick();
+}
 async function mcpSupplyHttp(res, u, body) {
   const cfg = mcpCfg || {};
   if (!cfg.supply) { oaError(res, 503, 'OpenAI 供给端点未启用：请在 PolyChat「账号与同步 → 生态接入」开启', 'service_unavailable'); return; }
@@ -672,14 +698,15 @@ async function mcpSupplyHttp(res, u, body) {
   if (u !== '/v1/chat/completions') { oaError(res, 404, '未知路径：' + u, 'invalid_request_error'); return; }
   const model = String(body.model || 'polychat-web');
   if (model !== 'polychat-web') { oaError(res, 400, 'P0 仅支持模型 polychat-web（收到：' + model + '；按站模型 id 列 P1）', 'invalid_request_error'); return; }
-  if (body.stream === true) { oaError(res, 400, 'P0 不支持流式（stream:true）：请用非流式调用，SSE 伪流式列 P1', 'invalid_request_error'); return; }
+  const wantStream = body.stream === true;
+  const wantUsage = !!(body.stream_options && body.stream_options.include_usage);
   if (!Array.isArray(body.messages)) { oaError(res, 400, '缺少 messages 数组', 'invalid_request_error'); return; }
   const prompt = String(lastUserText(body.messages) || '').trim();
   if (!prompt) { oaError(res, 400, 'messages 中没有 user 文本内容', 'invalid_request_error'); return; }
   if (prompt.length > 4000) { oaError(res, 400, 'prompt 过长（' + prompt.length + ' > 4000 字）', 'invalid_request_error'); return; }
   const key = crypto.createHash('sha256').update(model + ' ' + prompt).digest('hex');
   const hit = oaCacheGet(key);
-  if (hit) { mcpJson(res, 200, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }); return; }
+  if (hit) { if (wantStream) oaStream(res, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }, wantUsage); else mcpJson(res, 200, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }); return; }
   mcpStats.calls++; mcpStats.lastAt = Date.now();
   mcpStats.perTool['supply'] = (mcpStats.perTool['supply'] || 0) + 1;
   let pl;
@@ -701,7 +728,8 @@ async function mcpSupplyHttp(res, u, body) {
     };
     if (oaCache.size > 200) oaCache.delete(oaCache.keys().next().value);
     oaCache.set(key, { ts: Date.now(), body: out, site: pl.data.site });
-    mcpJson(res, 200, out, { 'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': pl.data.site || '' });
+    if (wantStream) oaStream(res, out, { 'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': pl.data.site || '' }, wantUsage);
+    else mcpJson(res, 200, out, { 'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': pl.data.site || '' });
     return;
   }
   mcpStats.errors++;

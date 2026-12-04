@@ -1,6 +1,6 @@
 // 套件 30（todo-002 / FR-2 + FR-2a）：网页供给 OpenAI 兼容端点端到端 —— demo-only
 //   ① UI 供给开关 + /v1 端点/curl 示例上屏 ② /v1/models 与 chat.completion 结构、OpenAI error 形
-//   ③ stream 400 / 未知 model 400 / 缺 user 400 ④ 缓存 24h：HIT 不计数 ⑤ pc.supplyCap 配额 429+Retry-After
+//   ③ stream:true SSE 伪流式（事件序列+[DONE]+usage）/ 未知 model 400 / 缺 user 400 ④ 缓存 24h：HIT 不计数 ⑤ pc.supplyCap 配额 429+Retry-After
 //   ⑥ 禁言夹具 429+Retry-After ⑦ pc.queueCapMs 夹具 504（在飞 MCP 轮占 sending）⑧ MCP 关而供给开 → /mcp 503
 //   ⑨ 令牌轮换即时生效 ⑩ FR-2a：banCalls 来源桶 + banForensics 落盘 docs/ban-forensics/*.md + pc.banLog。
 // 安全约束：joined 临时 ['demo']；pc.* 全量快照/回写；夹具文件即删；结束恢复 MCP/供给原始开关态。
@@ -74,7 +74,16 @@ await shot('125-supply-ui-panel');
 const m1 = await http(PORT, 'GET', '/v1/models', TOKEN);
 check('GET /v1/models → list/polychat-web', m1.status === 200 && m1.json.object === 'list' && m1.json.data[0].id === 'polychat-web', JSON.stringify(m1.json && m1.json.data));
 const st400 = await comp([{ role: 'user', content: '流式测试' }], { stream: true });
-check('stream:true → 400 invalid_request_error（P0 非流式明示）', st400.status === 400 && st400.json.error.type === 'invalid_request_error' && /流式/.test(st400.json.error.message), st400.json.error.message);
+check('stream:true → SSE 伪流式 200（P1 已实现，OpenCode/Hermes 实盘验证后转正）', st400.status === 200, String(st400.status));
+const sse = await (async () => {
+  const r = await fetch('http://127.0.0.1:' + PORT + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'polychat-web', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: 'SSE夹具 ' + Date.now() + '：用一个词回答——天空的颜色' }] }) });
+  const rd = r.body.getReader(); const td = new TextDecoder(); let raw = '';
+  for (;;) { const d = await rd.read(); if (d.done) break; raw += td.decode(d.value, { stream: true }); }
+  return { status: r.status, ct: r.headers.get('content-type'), cache: r.headers.get('x-polychat-cache'), raw };
+})();
+const evs = sse.raw.split('\n\n').filter((x) => x.startsWith('data: '));
+const deltas = evs.map((x) => { try { const j = JSON.parse(x.slice(6)); return (j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content) || ''; } catch (_) { return ''; } }).join('');
+check('SSE 事件序列：role delta→内容分片→finish stop→usage→[DONE]，重组非空', evs.length >= 4 && evs[evs.length - 1] === 'data: [DONE]' && deltas.length > 0 && evs.some((x) => x.includes('"usage"')) && evs.some((x) => /"finish_reason":"stop"/.test(x)) && /text\/event-stream/.test(sse.ct || ''), 'ev=' + evs.length + ' len=' + deltas.length);
 const mo400 = await comp([{ role: 'user', content: 'x' }], { model: 'gpt-9' });
 check('未知 model → 400 明示仅 polychat-web', mo400.status === 400 && /polychat-web/.test(mo400.json.error.message));
 const nu400 = await comp([{ role: 'assistant', content: '没有 user' }]);

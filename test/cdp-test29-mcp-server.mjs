@@ -153,9 +153,15 @@ TOKEN = st2.token;
 await setCb(false);
 await sleep(800);
 const st3 = await mcpStatus();
-check('UI 关闭后服务停止、端口释放', !st3.running && st3.port === 0, JSON.stringify({ running: st3.running, port: st3.port }));
-let refused = false; try { await rpc(PORT, 'Bearer ' + TOKEN, { jsonrpc: '2.0', id: 7, method: 'ping' }); } catch (_) { refused = true; }
-check('关闭后台连接被拒（端口不可达）', refused);
+if (st3.supply) {
+  // 供给端点（/v1）开着：按设计服务保持监听（任一开关开即监听的决议），/mcp 路由应 503 明示
+  const offRpc = await rpc(PORT, 'Bearer ' + TOKEN, { jsonrpc: '2.0', id: 7, method: 'ping' });
+  check('UI 关闭后 /mcp → 503 明示（供给端点开着时服务保持监听不释放端口）', st3.running === true && st3.port === PORT && offRpc.status === 503 && (offRpc.json || {}).error && offRpc.json.error.code === -32000, JSON.stringify({ running: st3.running, st: offRpc.status }));
+} else {
+  check('UI 关闭后服务停止、端口释放', !st3.running && st3.port === 0, JSON.stringify({ running: st3.running, port: st3.port }));
+  let refused = false; try { await rpc(PORT, 'Bearer ' + TOKEN, { jsonrpc: '2.0', id: 7, method: 'ping' }); } catch (_) { refused = true; }
+  check('关闭后台连接被拒（端口不可达）', refused);
+}
 const statsTxt = await ev(`document.querySelector('#mcpStats').textContent`);
 check('调用计数上屏（含三工具）', /aggregate_ask×\d/.test(statsTxt) && /site_status×\d/.test(statsTxt) && /site_image_gen×\d/.test(statsTxt), statsTxt.slice(0, 90));
 
