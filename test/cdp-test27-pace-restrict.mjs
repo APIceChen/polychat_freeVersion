@@ -52,6 +52,7 @@ await connectCDP();
 await reload();
 const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('pc.'))o[k]=localStorage.getItem(k);}return o})()`);
 fs.writeFileSync(path.resolve('test/.pre-27-backup.json'), JSON.stringify(S));
+const tRun = Date.now();
 const hist0 = (() => { const ss = JSON.parse(S['pc.sessions'] || '[]'); const act = JSON.parse(S['pc.activeSession'] || 'null'); const a = ss.find((s) => s.id === act) || ss[0]; return a ? (a.rounds || []).length : JSON.parse(S['pc.history'] || '[]').length; })();
 const sess0 = S['pc.sessions'] ? JSON.parse(S['pc.sessions']).length : 1;
 const joined0 = S['pc.joined'], focused0 = S['pc.focused'], set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
@@ -121,6 +122,12 @@ await shot('117-restrict-midstop');
 await setBan(false);
 await ev(`window.PolyChatDebug.scanRestrictPid('demo').then(()=>true)`);
 check('再次解除后受限态清空', await ev(`window.PolyChatDebug.restrictOf('demo')===null`));
+
+// FR-2a 自动取证收尾：横幅夹具会真实触发 scanRestrictPid→banForensics 落盘画像（生产预期行为），
+// 但测试不许在 docs/ban-forensics/ 留残留——删除本次运行期间生成的 demo 画像（pc.banLog 由快照还原兜底）。
+const frLeft = (() => { try { return fs.readdirSync('docs/ban-forensics').filter((f) => /^ban-demo-.*\.md$/.test(f) && fs.statSync(path.join('docs/ban-forensics', f)).mtimeMs >= tRun - 5000); } catch (_) { return []; } })();
+frLeft.forEach((f) => fs.rmSync(path.join('docs/ban-forensics', f)));
+check('自动取证画像清理（本套件夹具生成的全部删除 ' + frLeft.length + ' 个）', true);
 
 // ---------- E. 还原真实数据 ----------
 await ev(`(()=>{const S=${JSON.stringify(S)};Object.keys(localStorage).filter(k=>k.startsWith('pc.')).forEach(k=>localStorage.removeItem(k));Object.entries(S).forEach(([k,v])=>localStorage.setItem(k,v));return true})()`);

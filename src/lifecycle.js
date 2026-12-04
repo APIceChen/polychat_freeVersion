@@ -18,7 +18,64 @@
     return s;
   }
   function paceDailyLeft(pid) { return PACE_DAILY_CAP - (paceState().counts[pid] || 0); }
-  function paceCountRound(pid) { const s = paceState(); s.counts[pid] = (s.counts[pid] || 0) + 1; store.set('paceDaily', s); }
+  function paceCountRound(pid, src, sig) { const s = paceState(); s.counts[pid] = (s.counts[pid] || 0) + 1; store.set('paceDaily', s); banLogCall(pid, src || 'hx', sig); }
+
+  /* ---------------- 封禁复盘取证账本（FR-2a / todo-002） ----------------
+     决议「日额度不封顶、以数据换认知」的还债机制：每次发送记一笔（24h 滚动，来源桶+请求指纹），
+     禁言横幅命中时把当时 24h 画像落盘 pc.banLog + docs/ban-forensics/，作为后续定闸的唯一依据。 */
+  function banLogCall(pid, src, sig) {
+    try {
+      const cutoff = Date.now() - 24 * 3600 * 1000;
+      let c = store.get('banCalls', []);
+      if (!Array.isArray(c)) c = [];
+      c.push({ ts: Date.now(), pid, src: src || 'auto', sig: String(sig || '').replace(/\s+/g, ' ').slice(0, 60) });
+      store.set('banCalls', c.filter((x) => x && x.ts >= cutoff).slice(-2000));
+    } catch (_) {}
+  }
+  function banProfileOf(pid) {
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    const all = (store.get('banCalls', []) || []).filter((x) => x && x.ts >= cutoff);
+    const mine = all.filter((x) => x.pid === pid).sort((a, b) => a.ts - b.ts);
+    const bySrc = {}; const bySite = {};
+    all.forEach((x) => { bySrc[x.src] = (bySrc[x.src] || 0) + 1; bySite[x.pid] = (bySite[x.pid] || 0) + 1; });
+    const gaps = [];
+    for (let i = 1; i < mine.length; i++) gaps.push(Math.round((mine[i].ts - mine[i - 1].ts) / 1000));
+    gaps.sort((a, b) => a - b);
+    return {
+      window_h: 24, total_all: all.length, total_site: mine.length,
+      by_src: bySrc, by_site: bySite,
+      gap_min_s: gaps.length ? gaps[0] : null, gap_med_s: gaps.length ? gaps[Math.floor(gaps.length / 2)] : null,
+      fingerprints: mine.slice(-10).map((x) => new Date(x.ts).toLocaleTimeString('zh-CN') + ' [' + x.src + '] ' + x.sig)
+    };
+  }
+  async function banForensics(pid, hit, until) {
+    try {
+      const profile = banProfileOf(pid);
+      const ev = { ts: Date.now(), pid, hit: hit || '未知横幅', until: until || null, profile, file: null };
+      let log = store.get('banLog', []);
+      if (!Array.isArray(log)) log = [];
+      log.push(ev);
+      const d = new Date(ev.ts);
+      const pad = (n) => String(n).padStart(2, '0');
+      const fname = 'ban-' + pid + '-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '-' + pad(d.getSeconds()) + '.md';
+      const rel = 'polychat/docs/ban-forensics/' + fname;
+      const md = '# 封禁复盘取证：' + pid + '\n\n'
+        + '- 命中：' + ev.hit + (ev.until ? '（预计解禁 ' + new Date(ev.until).toLocaleString('zh-CN') + '）' : '') + '\n'
+        + '- 记录时间：' + fmtTime(ev.ts) + '\n\n'
+        + '## 前 24h 调用画像\n\n'
+        + '- 总调用：' + profile.total_all + ' 次（本站 ' + profile.total_site + ' 次）\n'
+        + '- 来源桶：' + JSON.stringify(profile.by_src) + '\n'
+        + '- 站点分布：' + JSON.stringify(profile.by_site) + '\n'
+        + '- 本站相邻调用间隔：最短 ' + (profile.gap_min_s == null ? '—' : profile.gap_min_s + 's') + ' / 中位 ' + (profile.gap_med_s == null ? '—' : profile.gap_med_s + 's') + '\n\n'
+        + '## 请求指纹（本站最近 ' + profile.fingerprints.length + ' 条）\n\n```\n' + profile.fingerprints.join('\n') + '\n```\n\n'
+        + '> 决议（#36）：日额度不封顶、以数据换认知——本画像是后续定闸的唯一依据。\n';
+      const w = await window.polychat.harness.write({ path: rel, content: md });
+      if (w && w.ok) ev.file = rel;
+      store.set('banLog', log.slice(-50));
+      toast('封禁复盘画像已落盘：' + (ev.file || '（写入失败，仅存本地账本）'), 'warn');
+      return { ok: true, event: ev };
+    } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
+  }
   function paceDelayFor(pid, nowMs, lastTs) {
     const last = lastTs !== undefined ? lastTs : (paceLast[pid] || 0);
     return Math.max(0, last + PACE_MIN + Math.floor(Math.random() * PACE_JIT) - nowMs);
@@ -46,6 +103,7 @@
         restrict[pid] = { until: res.until || 0, hit: res.hit, text: res.text, ts: Date.now(), clean: 0 };
         store.set('restrict', restrict);
         toast(p.name + ' 检测到限制横幅（' + res.hit + '）' + (res.until ? '，至 ' + new Date(res.until).toLocaleString('zh-CN') : '') + '：已暂停该站发送', 'err');
+        banForensics(pid, res.hit, res.until).catch(() => {});   // FR-2a：命中即固化当时 24h 调用画像
         if (agRun && agRun.status === 'running' && agRun.brain === pid) agStopFlag = true;
       } else cur.clean = 0;
     } else if (cur) {
@@ -145,6 +203,7 @@
     if (!prompt && !atts.length) { toast('先输入问题或添加附件', 'warn'); return; }
     targets = targets || [...joined].filter((id) => PROVIDERS.some((p) => p.id === id));
     if (!targets.length) { toast('请先在「链接窗口」勾选至少一个「参与聚合」的站点', 'warn'); openLink(); return; }
+    targets.forEach((pid) => banLogCall(pid, 'manual', prompt));   // FR-2a 取证账本：人工发送也入桶
 
     const prevRound = history.length ? history[history.length - 1] : null;
     const hxOn = $('#hxToggle').checked;

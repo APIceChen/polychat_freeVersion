@@ -531,6 +531,18 @@
       <label class="switch" title="开启后本机任意进程持令牌即可调用聚合台；关闭立即释放端口">
         <input type="checkbox" id="mcpEnableCb"><i></i><span>启动 MCP 服务</span>
       </label>
+      <label class="switch" title="把免费网页模型池包装成 OpenAI 兼容 provider（/v1/chat/completions，非流式），供 Hermes / OpenCode / SDK 直接挂载；与 MCP 共用端口与令牌，治理链路同闸门">
+        <input type="checkbox" id="mcpSupplyCb"><i></i><span>OpenAI 兼容供给端点（/v1）</span>
+      </label>
+      <div class="oauth-redirect">
+        <span>API 端点</span>
+        <code class="mono" id="mcpV1Url">未启用</code>
+        <button class="btn ghost small" id="mcpV1Copy" title="复制 /v1 基地址">复制</button>
+      </div>
+      <details class="oauth-redirect mcp-details">
+        <summary>curl 调用示例（chat.completions）<button class="btn ghost small" id="mcpV1ExampleCopy">复制</button></summary>
+        <pre class="mono mcp-example" id="mcpV1Example"></pre>
+      </details>
       <details class="oauth-redirect mcp-details">
         <summary>客户端配置示例（mcpServers JSON）<button class="btn ghost small" id="mcpExampleCopy">复制</button></summary>
         <pre class="mono mcp-example" id="mcpExample"></pre>

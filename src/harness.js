@@ -295,7 +295,7 @@
     // 封禁缓解（#31）：每站每日自动轮上限 + 节奏闸（演示站点跳过，回归步序确定）
     const liveP = hxLiveSite(p);
     if (!paceGuard(pid, liveP)) { toast(p.name + ' 今日自动发送已达上限（' + PACE_DAILY_CAP + ' 轮），明日恢复；人工发送不受限', 'warn'); return; }
-    if (liveP && !resume && !steps.length) paceCountRound(pid);
+    if (liveP && !resume && !steps.length) paceCountRound(pid, 'hx', round.prompt);
     hxActive.add(key);
     hxStopped.delete(round.id);
     const act = (state, detail) => setActivity('hx:' + key, { icon: ICONS.agent, label: 'Harness 循环', detail: p.name + ' · ' + detail, state, target: { tab: 'aggregate', rid: round.id, pid } });

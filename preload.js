@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('polychat', {
   // MCP 生态接入（FR-1）：UI 控制面 + 主↔渲染工具执行桥
   mcpStatus: () => ipcRenderer.invoke('mcp-status'),
   mcpEnable: (on) => ipcRenderer.invoke('mcp-enable', on),
+  mcpSupply: (on) => ipcRenderer.invoke('mcp-supply', on),
   mcpRotate: () => ipcRenderer.invoke('mcp-rotate'),
   onMcpTask: (cb) => ipcRenderer.on('mcp-task', (_e, task) => cb(task)),
   mcpReply: (callId, payload) => ipcRenderer.invoke('mcp-reply', { callId, payload }),

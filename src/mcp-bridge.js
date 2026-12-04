@@ -15,11 +15,13 @@
   function mcpNewRound(prompt) {
     return { id: 'mcp' + (++roundSeq), ts: Date.now(), prompt, atts: [], ctx: '', replies: {}, mcp: true };
   }
-  /* 取发送权：sending 是聚合台全局互斥位（人工轮与 MCP 轮共用）。拿到后置回 true。 */
+  /* 取发送权：sending 是聚合台全局互斥位（人工轮与 MCP 轮共用）。拿到后置回 true。
+     排队上限可经 pc.queueCapMs 调整（默认 120s；套件 30 用它验证 504 语义）。 */
   async function mcpAcquire() {
+    const cap = Number(store.get('queueCapMs', MCP_QUEUE_MS)) || MCP_QUEUE_MS;
     const t0 = Date.now();
-    while (sending && Date.now() - t0 < MCP_QUEUE_MS) await sleep(1000);
-    if (sending) return { ok: false, error: '排队 ' + Math.round(MCP_QUEUE_MS / 1000) + 's 后聚合台仍被人工发送占用（交互优先策略），请稍后重试' };
+    while (sending && Date.now() - t0 < cap) await sleep(1000);
+    if (sending) return { ok: false, error: '排队 ' + Math.round(cap / 1000) + 's 后聚合台发送权仍被占用（交互优先策略），请稍后重试' };
     sending = true;
     return { ok: true, queued_ms: Date.now() - t0 };
   }
@@ -72,7 +74,7 @@
       const ps = sites.map((id) => PROVIDERS.find((p) => p.id === id)).filter(Boolean);
       const runOne = async (p) => {
         if (hxLiveSite(p)) await paceWait(p.id);          // live 站保留 6–12s 抖动（降风控）
-        paceCountRound(p.id);                             // 只记账不封顶（#36 决议）
+        paceCountRound(p.id, 'mcp:aggregate', question);  // 只记账不封顶（#36 决议）+ FR-2a 取证账本
         await runProvider(p, round, payload, timeoutMs);
       };
       if (mode === 'serial') for (const p of ps) await runOne(p);
@@ -117,7 +119,7 @@
       round.replies[pid] = { status: 'pending', text: '' };
       const payload = buildPayload(prompt, [], null);
       if (hxLiveSite(p)) await paceWait(pid);
-      paceCountRound(pid);
+      paceCountRound(pid, 'mcp:image', prompt);
       await runProvider(p, round, payload, timeoutMs);
       const r = round.replies[pid];
       if (r.status !== 'done') return { ok: false, error: r.error || ('站点未完成生图（状态 ' + r.status + '）') };
@@ -141,6 +143,60 @@
     } finally { sending = false; }
   }
 
+  /* ---------------- 供给端点执行体（FR-2 /v1/chat/completions，主进程 HTTP 转发至此） ----------------
+     治理语义：pc.supplyCap 日配额（默认 null＝不封顶，#36 决议「以数据换认知」）→ 429+到零点；
+     候选全禁言 → 429+最早解禁 Retry-After；排队超 pc.queueCapMs → 504；全失败 → 502 摘要。
+     择站：defaultPrimary 优先，其余 joined 串行尝试，首个 done 即返回（省额度）。 */
+  function mcpSupplyDaily() {
+    let s = store.get('supplyDaily', null);
+    const day = paceDayKey();
+    if (!s || s.day !== day) s = { day, n: 0 };
+    return s;
+  }
+  async function mcpOpenAICompletion(args) {
+    const prompt = String(args.prompt || '').trim();
+    if (!prompt) return { ok: false, status: 400, error: '缺少 prompt' };
+    const cap = store.get('supplyCap', null);
+    if (typeof cap === 'number' && cap >= 0 && mcpSupplyDaily().n >= cap) {
+      const d = new Date();
+      const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0).getTime();
+      return { ok: false, status: 429, retry_after: Math.max(1, Math.round((midnight - Date.now()) / 1000)), error: '今日供给配额已用尽（pc.supplyCap=' + cap + '/日；决议默认 null 不封顶，可在设置调整）' };
+    }
+    let cands = [...joined].filter((id) => PROVIDERS.some((p) => p.id === id));
+    if (!cands.length) return { ok: false, status: 503, error: '没有参与聚合的站点：请在 PolyChat「链接窗口」勾选至少一个站点' };
+    if (defaultPrimary && cands.includes(defaultPrimary)) cands = [defaultPrimary, ...cands.filter((x) => x !== defaultPrimary)];
+    const avail = cands.filter((pid) => !restrictOf(pid));
+    if (!avail.length) {
+      const untils = cands.map((pid) => (restrictOf(pid) || {}).until || 0).filter((t) => t > Date.now());
+      const ra = untils.length ? Math.max(1, Math.round((Math.min(...untils) - Date.now()) / 1000)) : 60;
+      return { ok: false, status: 429, retry_after: ra, error: '候选站点全部处于禁言/受限冷却中（最早约 ' + ra + 's 后解禁）' };
+    }
+    const gate = await mcpAcquire();
+    if (!gate.ok) return { ok: false, status: 504, error: gate.error };
+    try {
+      const round = mcpNewRound(prompt);
+      avail.forEach((pid) => { round.replies[pid] = { status: 'pending', text: '' }; });
+      const payload = buildPayload(prompt, [], null);
+      const timeoutMs = mcpClampTimeout(args.timeout_ms, 180000);
+      let chosen = null;
+      for (const pid of avail) {
+        const p = PROVIDERS.find((x) => x.id === pid);
+        if (!p) continue;
+        if (hxLiveSite(p)) await paceWait(pid);
+        paceCountRound(pid, 'supply', prompt);
+        await runProvider(p, round, payload, timeoutMs);
+        if (round.replies[pid].status === 'done') { chosen = pid; break; }
+      }
+      if (!chosen) {
+        const errsTxt = avail.map((pid) => pid + '：' + String(((round.replies[pid] || {}).error) || '未成功')).join('；');
+        return { ok: false, status: 502, error: '候选站点全部失败 → ' + errsTxt.slice(0, 400) };
+      }
+      const s = mcpSupplyDaily(); s.n++; store.set('supplyDaily', s);
+      const r = round.replies[chosen];
+      return { ok: true, data: { content: r.text || '', site: chosen, imgs: hxImgsOf(r.html), elapsed_ms: Date.now() - round.ts, queued_ms: gate.queued_ms } };
+    } finally { sending = false; }
+  }
+
   /* ---------------- 任务分发（主进程 mcp-task → 执行 → mcp-reply） ---------------- */
   window.polychat.onMcpTask(async (task) => {
     if (!task || !task.callId) return;
@@ -149,6 +205,7 @@
       if (task.tool === 'site_status') out = { ok: true, data: mcpSiteStatus() };
       else if (task.tool === 'aggregate_ask') out = await mcpAggregateAsk(task.args || {});
       else if (task.tool === 'site_image_gen') out = await mcpSiteImageGen(task.args || {});
+      else if (task.tool === 'openai_completion') out = await mcpOpenAICompletion(task.args || {});
       else out = { ok: false, error: '未知工具：' + task.tool };
     } catch (e) {
       out = { ok: false, error: (e && e.message) || String(e) };
@@ -170,6 +227,17 @@
     if (cb) cb.checked = !!st.enabled;
     const urlEl = $('#mcpUrl');
     if (urlEl) urlEl.textContent = st.url || '启用后自动绑定 127.0.0.1 端口';
+    const scb = $('#mcpSupplyCb');
+    if (scb) scb.checked = !!st.supply;
+    const v1El = $('#mcpV1Url');
+    if (v1El) v1El.textContent = (st.supply && st.v1_url) ? st.v1_url : '开启供给端点后使用 ' + (st.v1_url || '—');
+    const v1ex = $('#mcpV1Example');
+    if (v1ex) {
+      v1ex.textContent = 'curl ' + (st.v1_url || 'http://127.0.0.1:17322/v1') + '/chat/completions \\\n'
+        + '  -H "Authorization: Bearer ' + (st.token || '<令牌>') + '" \\\n'
+        + '  -H "Content-Type: application/json" \\\n'
+        + '  -d \'{"model":"polychat-web","messages":[{"role":"user","content":"你好"}]}\'';
+    }
     mcpTokenCache = st.token || '';
     mcpTokenShown = false;
     const tokEl = $('#mcpTokenVal');
@@ -204,6 +272,27 @@
     } finally { e.target.disabled = false; }
     refreshMcp();
   });
+  $('#mcpSupplyCb').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    try {
+      const r = await window.polychat.mcpSupply(on);
+      if (!on) toast('供给端点已关闭' + (r.running ? '（MCP 仍在运行，端口保留）' : '，端口已释放'), 'ok');
+      else if (r.ok) toast('供给端点已开启：http://127.0.0.1:' + r.port + '/v1', 'ok');
+      else { e.target.checked = false; toast('供给端点启动失败：' + r.error, 'err'); }
+    } finally { e.target.disabled = false; }
+    refreshMcp();
+  });
+  $('#mcpV1Copy').addEventListener('click', async () => {
+    const st = await window.polychat.mcpStatus();
+    if (!st.v1_url) { toast('服务未运行，暂无端点可复制', 'warn'); return; }
+    window.polychat.clipboardWrite(st.v1_url);
+    toast('已复制 /v1 基地址（补 /chat/completions 或 /models）', 'ok');
+  });
+  $('#mcpV1ExampleCopy').addEventListener('click', () => {
+    const ex = $('#mcpV1Example');
+    if (ex && ex.textContent) { window.polychat.clipboardWrite(ex.textContent); toast('已复制 curl 示例（含令牌，勿外传）', 'ok'); }
+  });
   $('#mcpUrlCopy').addEventListener('click', async () => {
     if (!mcpTokenCache) return;
     const st = await window.polychat.mcpStatus();
@@ -230,7 +319,11 @@
     if (ex && ex.textContent) { window.polychat.clipboardWrite(ex.textContent); toast('已复制 mcpServers 配置（含令牌，勿外传）', 'ok'); }
   });
 
-  // app.js 在本文件之后同步执行并整体赋值 PolyChatDebug，这里挂一个迟到补充
-  setTimeout(() => {
-    if (window.PolyChatDebug) Object.assign(window.PolyChatDebug, { mcpSiteStatus, mcpAggregateAsk, mcpSiteImageGen, refreshMcp });
-  }, 0);
+  // PolyChatDebug 由 app.js 整体赋值，且 app.js 尾部可能 await IPC 回包（宏任务）——setTimeout(0) 会抢跑。
+  // 用轮询补挂兜底：赋值出现即挂上，6s 未出现则放弃（页面多半没起来）。
+  const MCP_DEBUG = { mcpSiteStatus, mcpAggregateAsk, mcpSiteImageGen, mcpOpenAICompletion, refreshMcp, mcpSetBusy: (on) => { sending = !!on; } };
+  let mcpAugN = 0;
+  const mcpAugIv = setInterval(() => {
+    if (window.PolyChatDebug) { Object.assign(window.PolyChatDebug, MCP_DEBUG); clearInterval(mcpAugIv); }
+    else if (++mcpAugN > 60) clearInterval(mcpAugIv);
+  }, 100);

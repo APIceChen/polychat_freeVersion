@@ -580,8 +580,8 @@ function mcpEnsureCfg() {
   return mcpCfg;
 }
 
-function mcpJson(res, code, obj) {
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+function mcpJson(res, code, obj, extraHeaders) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', ...(extraHeaders || {}) });
   res.end(obj === undefined ? '' : JSON.stringify(obj));
 }
 
@@ -590,7 +590,9 @@ function mcpToolResult(ok, data, error) {
   return { content: [{ type: 'text', text }], isError: !ok };
 }
 
-/* 渲染进程应答超时 = 工具 timeout + 站点自身等待余量；聚合最坏 600s + 排队 120s */
+/* 渲染进程应答超时 = 工具 timeout + 站点自身等待余量；聚合最坏 600s + 排队 120s。
+ * resolve 的是渲染进程完整应答 payload {ok,data,error,status?,retry_after?}（业务失败不 reject，
+ * 由调用方按语义映射：MCP→isError，供给端点→HTTP 状态码）；仅传输级失败（超时/窗口没了）reject。 */
 function mcpCallRenderer(tool, args, timeoutMs) {
   return new Promise((resolve, reject) => {
     if (!win || win.isDestroyed()) { reject(new Error('应用窗口未就绪，无法执行 MCP 工具')); return; }
@@ -623,8 +625,10 @@ async function mcpRpc(body) {
     mcpStats.calls++; mcpStats.lastAt = Date.now();
     mcpStats.perTool[name] = (mcpStats.perTool[name] || 0) + 1;
     try {
-      const data = await mcpCallRenderer(name, args, tms);
-      return { id, result: mcpToolResult(true, data) };
+      const pl = await mcpCallRenderer(name, args, tms);
+      if (pl && pl.ok) return { id, result: mcpToolResult(true, pl.data) };
+      mcpStats.errors++;
+      return { id, result: mcpToolResult(false, null, (pl && pl.error) || '渲染进程返回未知错误') };
     } catch (e) {
       mcpStats.errors++;
       return { id, result: mcpToolResult(false, null, e.message) };
@@ -639,14 +643,90 @@ async function mcpRpcOne(b) {
   return { jsonrpc: '2.0', id: r.id, ...(r.result !== undefined ? { result: r.result } : { error: r.error }) };
 }
 
+/* ---- 供给端点（FR-2）：OpenAI 兼容 /v1，与 MCP 同端口同令牌 ---- */
+const oaCache = new Map();            // sha256(model+prompt) -> {ts, body, site}
+function oaCacheTtl() { return Number(mcpCfg && mcpCfg.cacheTtlMs) || 24 * 3600 * 1000; }
+function oaCacheGet(key) {
+  const e = oaCache.get(key);
+  if (!e) return null;
+  if (Date.now() - e.ts > oaCacheTtl()) { oaCache.delete(key); return null; }
+  return e;
+}
+function oaError(res, code, message, type, extraHeaders) {
+  mcpJson(res, code, { error: { message, type, param: null, code: null } }, extraHeaders || {});
+}
+function lastUserText(messages) {
+  const m = [...messages].reverse().find((x) => x && x.role === 'user');
+  if (!m) return '';
+  if (typeof m.content === 'string') return m.content;
+  if (Array.isArray(m.content)) return m.content.filter((p) => p && p.type === 'text').map((p) => p.text || '').join('\n');
+  return '';
+}
+async function mcpSupplyHttp(res, u, body) {
+  const cfg = mcpCfg || {};
+  if (!cfg.supply) { oaError(res, 503, 'OpenAI 供给端点未启用：请在 PolyChat「账号与同步 → 生态接入」开启', 'service_unavailable'); return; }
+  if (u === '/v1/models') {
+    mcpJson(res, 200, { object: 'list', data: [{ id: 'polychat-web', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'polychat-web-pool' }] });
+    return;
+  }
+  if (u !== '/v1/chat/completions') { oaError(res, 404, '未知路径：' + u, 'invalid_request_error'); return; }
+  const model = String(body.model || 'polychat-web');
+  if (model !== 'polychat-web') { oaError(res, 400, 'P0 仅支持模型 polychat-web（收到：' + model + '；按站模型 id 列 P1）', 'invalid_request_error'); return; }
+  if (body.stream === true) { oaError(res, 400, 'P0 不支持流式（stream:true）：请用非流式调用，SSE 伪流式列 P1', 'invalid_request_error'); return; }
+  if (!Array.isArray(body.messages)) { oaError(res, 400, '缺少 messages 数组', 'invalid_request_error'); return; }
+  const prompt = String(lastUserText(body.messages) || '').trim();
+  if (!prompt) { oaError(res, 400, 'messages 中没有 user 文本内容', 'invalid_request_error'); return; }
+  if (prompt.length > 4000) { oaError(res, 400, 'prompt 过长（' + prompt.length + ' > 4000 字）', 'invalid_request_error'); return; }
+  const key = crypto.createHash('sha256').update(model + ' ' + prompt).digest('hex');
+  const hit = oaCacheGet(key);
+  if (hit) { mcpJson(res, 200, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }); return; }
+  mcpStats.calls++; mcpStats.lastAt = Date.now();
+  mcpStats.perTool['supply'] = (mcpStats.perTool['supply'] || 0) + 1;
+  let pl;
+  try {
+    pl = await mcpCallRenderer('openai_completion', { prompt, timeout_ms: Number(body.timeout_ms) || undefined }, 660000);
+  } catch (e) {
+    mcpStats.errors++;
+    oaError(res, 504, '聚合台应答超时：' + e.message, 'timeout_error');
+    return;
+  }
+  if (pl && pl.ok && pl.data) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const content = String(pl.data.content || '');
+    const out = {
+      id: 'chatcmpl-polychat-' + nowSec + '-' + key.slice(0, 8),
+      object: 'chat.completion', created: nowSec, model: 'polychat-web',
+      choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: Math.ceil(prompt.length / 4), completion_tokens: Math.ceil(content.length / 4), total_tokens: Math.ceil((prompt.length + content.length) / 4) }
+    };
+    if (oaCache.size > 200) oaCache.delete(oaCache.keys().next().value);
+    oaCache.set(key, { ts: Date.now(), body: out, site: pl.data.site });
+    mcpJson(res, 200, out, { 'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': pl.data.site || '' });
+    return;
+  }
+  mcpStats.errors++;
+  const code = [400, 429, 502, 503, 504].includes(pl && pl.status) ? pl.status : 502;
+  const type = code === 429 ? 'rate_limit_error' : code === 504 ? 'timeout_error' : code === 503 ? 'service_unavailable' : 'server_error';
+  const headers = {};
+  if (code === 429) headers['Retry-After'] = String(Math.max(1, Math.ceil(Number(pl.retry_after) || 60)));
+  oaError(res, code, (pl && pl.error) || '供给失败', type, headers);
+}
+
 function mcpHttp(req, res) {
   const cfg = mcpCfg || {};
   const u = String(req.url || '').split('?')[0];
-  if (u !== '/mcp' && u !== '/') { mcpJson(res, 404, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '端点为 /mcp' } }); return; }
-  if (req.method !== 'POST') { mcpJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '仅支持 POST（Streamable HTTP，不实现 SSE 流）' } }); return; }
+  if (u !== '/mcp' && u !== '/v1/models' && u !== '/v1/chat/completions') {
+    mcpJson(res, 404, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '已知路由：/mcp（MCP JSON-RPC）、/v1/models、/v1/chat/completions（OpenAI 供给）' } });
+    return;
+  }
   if (String(req.headers.authorization || '') !== 'Bearer ' + cfg.token) {
-    res.writeHead(401, { 'WWW-Authenticate': 'Bearer error="invalid_token"' });
-    res.end('unauthorized');
+    res.writeHead(401, { 'WWW-Authenticate': 'Bearer error="invalid_token"', 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: { message: '缺少或错误的 Bearer 令牌（PolyChat「生态接入」面板可复制/轮换）', type: 'authentication_error', param: null, code: 'invalid_api_key' } }));
+    return;
+  }
+  const isV1 = u.startsWith('/v1');
+  if (isV1 ? req.method !== 'GET' && req.method !== 'POST' : req.method !== 'POST') {
+    mcpJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '方法不允许（/mcp 仅 POST；/v1/models GET、/v1/chat/completions POST；不实现 SSE）' } });
     return;
   }
   let buf = '';
@@ -659,8 +739,10 @@ function mcpHttp(req, res) {
   req.on('end', async () => {
     if (over) return;
     let body;
-    try { body = JSON.parse(buf || '{}'); }
+    try { body = buf ? JSON.parse(buf) : {}; }
     catch (_) { mcpJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON 解析失败' } }); return; }
+    if (isV1) { await mcpSupplyHttp(res, u, req.method === 'GET' ? {} : body); return; }
+    if (u === '/mcp' && !cfg.enabled) { mcpJson(res, 503, { jsonrpc: '2.0', id: body.id ?? null, error: { code: -32000, message: 'MCP 工具未启用：请在「生态接入」面板开启 MCP 服务' } }); return; }
     if (Array.isArray(body)) {
       const rs = (await Promise.all(body.map(mcpRpcOne))).filter((x) => x !== null);
       if (!rs.length) { res.writeHead(202); res.end(); return; }
@@ -708,18 +790,29 @@ function mcpStart() {
 ipcMain.handle('mcp-status', () => {
   const cfg = mcpEnsureCfg();
   return {
-    enabled: !!cfg.enabled, running: !!mcpServer, port: cfg.port || 0, token: cfg.token,
+    enabled: !!cfg.enabled, supply: !!cfg.supply, running: !!mcpServer, port: cfg.port || 0, token: cfg.token,
     url: cfg.port ? 'http://127.0.0.1:' + cfg.port + '/mcp' : '',
+    v1_url: cfg.port ? 'http://127.0.0.1:' + cfg.port + '/v1' : '',
     stats: { calls: mcpStats.calls, errors: mcpStats.errors, lastAt: mcpStats.lastAt, perTool: { ...mcpStats.perTool } }
   };
 });
+/* 两开关任一开启即持有监听；都关闭才释放端口 */
+function mcpApplySwitches() {
+  const cfg = mcpEnsureCfg();
+  try { vaultWrite(mcpFile(), cfg); } catch (_) {}
+  if (cfg.enabled || cfg.supply) return mcpStart().then((r) => r.ok ? { ok: true, running: true, port: cfg.port } : { ok: false, running: false, error: r.error });
+  mcpStop();
+  return Promise.resolve({ ok: true, running: false, port: 0 });
+}
 ipcMain.handle('mcp-enable', async (event, on) => {
   const cfg = mcpEnsureCfg();
   cfg.enabled = !!on;
-  try { vaultWrite(mcpFile(), cfg); } catch (_) {}
-  if (!cfg.enabled) { mcpStop(); return { ok: true, running: false, port: 0 }; }
-  const r = await mcpStart();
-  return r.ok ? { ok: true, running: true, port: cfg.port } : { ok: false, running: false, error: r.error };
+  return mcpApplySwitches();
+});
+ipcMain.handle('mcp-supply', async (event, on) => {
+  const cfg = mcpEnsureCfg();
+  cfg.supply = !!on;
+  return mcpApplySwitches();
 });
 ipcMain.handle('mcp-rotate', () => {
   const cfg = mcpEnsureCfg();
@@ -730,8 +823,7 @@ ipcMain.handle('mcp-rotate', () => {
 ipcMain.handle('mcp-reply', (event, msg) => {
   const p = msg && mcpPending.get(msg.callId);
   if (!p) return false;
-  const pl = msg.payload || {};
-  if (pl.ok) p.resolve(pl.data); else p.reject(new Error(String(pl.error || '渲染进程返回未知错误')));
+  p.resolve(msg.payload && typeof msg.payload === 'object' ? msg.payload : { ok: false, error: '渲染进程应答格式非法' });
   return true;
 });
 
@@ -889,9 +981,9 @@ app.whenReady().then(() => {
   ipcMain.handle('restart-app', () => { app.relaunch(); app.exit(0); });
 
   createWindow();
-  // MCP 服务上次若处于开启态，启动即恢复监听（端口候选重探）
+  // MCP/供给任一处于开启态，启动即恢复监听（端口候选重探）
   mcpEnsureCfg();
-  if (mcpCfg.enabled) mcpStart().then((r) => { if (!r.ok) console.log('[mcp] 启动失败：' + r.error); });
+  if (mcpCfg.enabled || mcpCfg.supply) mcpStart().then((r) => { if (!r.ok) console.log('[mcp] 启动失败：' + r.error); });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
