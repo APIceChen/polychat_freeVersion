@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('polychat', {
   giteaBackup: (payload) => ipcRenderer.invoke('gitea-backup', payload),
   giteaRestore: () => ipcRenderer.invoke('gitea-restore'),
   giteaSyncStatus: () => ipcRenderer.invoke('gitea-sync-status'),
+  // MCP 生态接入（FR-1）：UI 控制面 + 主↔渲染工具执行桥
+  mcpStatus: () => ipcRenderer.invoke('mcp-status'),
+  mcpEnable: (on) => ipcRenderer.invoke('mcp-enable', on),
+  mcpRotate: () => ipcRenderer.invoke('mcp-rotate'),
+  onMcpTask: (cb) => ipcRenderer.on('mcp-task', (_e, task) => cb(task)),
+  mcpReply: (callId, payload) => ipcRenderer.invoke('mcp-reply', { callId, payload }),
   // Harness 本机工具（沙箱 + 白名单在主进程强制执行）
   harness: {
     root: () => ipcRenderer.invoke('harness-root'),

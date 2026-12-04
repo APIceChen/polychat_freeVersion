@@ -201,6 +201,14 @@
     if (t.startsWith('[[POLYCHAT-RELAY]]')) return relayReply(text);
     if (text.includes('[[POLYCHAT-AGENT]]') || t.startsWith('[[OBSERVATION]]') || t.startsWith('[[PROTOCOL-REPAIR]]') || t.startsWith('[[CONTINUE]]')) return agentReply(text);
     const head = t.length > 40 ? t.slice(0, 40) + '…' : t;
+    // #001 套件夹具：带 demo生图/mcp-image 标记的普通提问 → 回复含图片外链，验证 MCP site_image_gen 抽取链路
+    if (/demo生图|mcp-image/i.test(t) && !pendingImages.length) {
+      const img = 'https://example.com/demo-generated.png';
+      return {
+        text: '【DemoMind 生图模拟】已按「' + head + '」生成 1 张图片（外链可下载，验证聚合台/MCP 抽取链路，不真实联网）。',
+        html: '<p>【DemoMind 生图模拟】已为你生成图片：</p><img src="' + img + '"><p>（演示外链，不真实联网）</p>'
+      };
+    }
     const imgLine = pendingImages.length ? '同时收到了 ' + pendingImages.length + ' 张图片附件，粘贴链路正常。' : '';
     const lines = [
       '【DemoMind 本地模拟回复】',

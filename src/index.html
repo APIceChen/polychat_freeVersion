@@ -514,6 +514,31 @@
     </div>
 
     <div class="acct-sec">
+      <div class="acct-sec-head"><b>生态接入（MCP 服务）</b><span class="pill info" id="mcpPill">—</span></div>
+      <p class="tuner-sub">把免费网页端站点池以 MCP 工具开放给本机智能体基座（Hermes / OpenCode / IDE）：aggregate_ask 多站对照问答、site_image_gen 站点生图、site_status 站点健康。仅监听 127.0.0.1，Bearer 令牌鉴权；MCP 调用与人工发送互斥（交互优先，排队上限 120s）。</p>
+      <div class="oauth-redirect">
+        <span>端点</span>
+        <code class="mono" id="mcpUrl">未启用</code>
+        <button class="btn ghost small" id="mcpUrlCopy" title="复制 MCP 端点地址">复制</button>
+      </div>
+      <div class="oauth-redirect">
+        <span>令牌</span>
+        <code class="mono" id="mcpTokenVal">••••••••••••</code>
+        <button class="btn ghost small" id="mcpTokenShow">显示</button>
+        <button class="btn ghost small" id="mcpTokenCopy">复制</button>
+        <button class="btn ghost small" id="mcpTokenRotate" title="生成新令牌，客户端配置需同步更新">轮换</button>
+      </div>
+      <label class="switch" title="开启后本机任意进程持令牌即可调用聚合台；关闭立即释放端口">
+        <input type="checkbox" id="mcpEnableCb"><i></i><span>启动 MCP 服务</span>
+      </label>
+      <details class="oauth-redirect mcp-details">
+        <summary>客户端配置示例（mcpServers JSON）<button class="btn ghost small" id="mcpExampleCopy">复制</button></summary>
+        <pre class="mono mcp-example" id="mcpExample"></pre>
+      </details>
+      <p class="acct-path mono" id="mcpStats">—</p>
+    </div>
+
+    <div class="acct-sec">
       <div class="acct-sec-head"><b>关联账号（Gitea OAuth 2.0 / PKCE）</b></div>
       <div class="oauth-state" id="oauthState"></div>
       <div class="oauth-redirect">
@@ -695,6 +720,7 @@
 <script src="harness.js"></script>
 <script src="agent.js"></script>
 <script src="account.js"></script>
+<script src="mcp-bridge.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

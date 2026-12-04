@@ -1527,3 +1527,8 @@ body {
   .bind-row-acts { max-width: 130px; }
   .ag-bindbar { margin: 0 14px; }
 }
+/* ---- 生态接入（MCP 服务）区块：账号弹窗内复用 oauth-redirect 行样式，仅补 details/example ---- */
+.mcp-details { display: block; flex-direction: column; align-items: stretch; gap: 6px; margin-top: 8px; }
+.mcp-details summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; color: var(--ink-3); font-size: 12px; list-style: none; }
+.mcp-details summary::-webkit-details-marker { display: none; }
+.mcp-example { margin: 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: #0b101d; color: var(--ink-2); font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; }
