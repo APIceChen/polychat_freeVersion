@@ -215,7 +215,13 @@ check('同 prompt：非流 MISS → 流式 HIT 且内容逐字一致', k5a.statu
 await setSupply(false);
 await sleep(800);
 const st3 = await mcpStatus();
-check('关闭供给后端口释放（MCP 亦未开时）', st3.running === false && st3.port === 0, JSON.stringify({ running: st3.running, port: st3.port }));
+if (st0.enabled) {
+  // 用户 MCP 常开：关供给后服务按设计保持监听，/mcp 仍可用
+  const still = await http(PORT, 'POST', '/mcp', TOKEN, { jsonrpc: '2.0', id: ++rid, method: 'ping' });
+  check('关闭供给后服务保持监听（MCP 常开），/mcp 仍可用', st3.running === true && still.status === 200, JSON.stringify({ running: st3.running, st: still.status }));
+} else {
+  check('关闭供给后端口释放（MCP 亦未开时）', st3.running === false && st3.port === 0, JSON.stringify({ running: st3.running, port: st3.port }));
+}
 await setSupply(!!st0.supply);
 if (st0.enabled) await ev(`(()=>{const c=document.querySelector('#mcpEnableCb');c.checked=true;c.dispatchEvent(new Event('change'));return true})()`);
 await sleep(600);

@@ -97,7 +97,7 @@ const iniNotif = await rpc(PORT, 'Bearer ' + TOKEN, { jsonrpc: '2.0', method: 'n
 check('notifications/* → 202 空响应（无 id 不回包）', iniNotif.status === 202 && iniNotif.json === null, String(iniNotif.status));
 const tl = await rpc(PORT, 'Bearer ' + TOKEN, { jsonrpc: '2.0', id: 3, method: 'tools/list' });
 const toolNames = ((tl.json || {}).result || {}).tools || [];
-check('tools/list 恰好 3 工具且含 inputSchema', toolNames.length === 3 && ['site_status', 'aggregate_ask', 'site_image_gen'].every((n) => toolNames.some((t) => t.name === n && t.inputSchema && t.description)), toolNames.map((t) => t.name).join(','));
+check('tools/list 含 5 工具且含 inputSchema（FR-6 记忆两工具随 M3 入表）', toolNames.length === 5 && ['site_status', 'aggregate_ask', 'site_image_gen', 'memory_search', 'memory_write'].every((n) => toolNames.some((t) => t.name === n && t.inputSchema && t.description)), toolNames.map((t) => t.name).join(','));
 const badM = await rpc(PORT, 'Bearer ' + TOKEN, { jsonrpc: '2.0', id: 4, method: 'foo/bar' });
 check('未知方法 → JSON-RPC -32601', badM.json && badM.json.error && badM.json.error.code === -32601);
 const badJ = await (async () => { const res = await fetch('http://127.0.0.1:' + PORT + '/mcp', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' }, body: '{not json' }); return { status: res.status, json: await res.json().catch(() => null) }; })();

@@ -187,6 +187,9 @@
             <label class="switch hx-switch" title="开启后提问附带本机环境感知与工具协议：LLM 返回查询命令 → 本机沙箱执行（只读自动、写入/执行需批准）→ 观察回灌 → 终答。回复不守协议会自动提醒重输出（2 次）；每阶段 4 步，用尽自动压缩上下文续跑，共 3 阶段 / 12 步">
               <input type="checkbox" id="hxToggle"><i></i><span>Harness 执行</span>
             </label>
+            <button class="hx-root" id="brainChip" title="当前 Harness 推理后端。点击配置：网页协议（免费站点）/ OpenAI 兼容（Ollama、Hermes 网关、自备 Key）">
+              <span>大脑</span><code class="mono" id="brainChipLabel">网页协议</code>
+            </button>
             <button class="hx-root" id="hxRootBtn" title="Harness 沙箱工作区根目录：fs.list / fs.read / 写入 / 执行命令都以此为边界。点击可切换到其它盘或目录（如 D:\），重启后保持">
               <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M1.8 4.2c0-.6.4-1 1-1h3l1.2 1.4h6.2c.6 0 1 .4 1 1v6.2c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1V4.2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
               <span>工作区</span><code class="mono" id="hxRootLabel">—</code>
@@ -551,6 +554,42 @@
     </div>
 
     <div class="acct-sec">
+      <div class="acct-sec-head"><b>Harness 大脑后端（模型后端）</b><span class="pill info" id="brainPill">网页协议</span></div>
+      <p class="tuner-sub">编排大脑可用本地/网关模型走原生 tool-calling（不再依赖网页协议）：Ollama 11434 / Hermes 网关 8642 / 任意 OpenAI 兼容端点。不可达时本轮自动回退网页协议模式（Harness 开关不变）。Key 存本机加密保险箱，不进 localStorage。</p>
+      <div class="oauth-redirect">
+        <span>模式</span>
+        <select id="brainModeSel" class="mono" style="flex:1">
+          <option value="web">网页协议（免费站点大脑，默认）</option>
+          <option value="openai">OpenAI 兼容（本地 / 网关 / 自备 Key）</option>
+        </select>
+      </div>
+      <div class="oauth-redirect">
+        <span>基地址</span>
+        <input id="brainBase" class="mono" style="flex:1;min-width:0" placeholder="http://127.0.0.1:11434/v1">
+      </div>
+      <div class="oauth-redirect">
+        <span>模型</span>
+        <input id="brainModel" class="mono" style="flex:1;min-width:0" placeholder="如 qwen2.5:7b / 网关默认模型">
+      </div>
+      <div class="oauth-redirect">
+        <span>Key</span>
+        <input id="brainKey" type="password" class="mono" style="flex:1;min-width:0" placeholder="本地模型可留空">
+        <button class="btn ghost small" id="brainKeySave">保存</button>
+        <button class="btn ghost small" id="brainKeyClear">清除</button>
+      </div>
+      <div class="oauth-redirect">
+        <span>探测</span>
+        <span class="brain-probe" id="brainProbeRes" title="点击可用项直接填入基地址">
+          <i class="brain-dot" id="brainDotOllama"></i>Ollama·11434
+          <i class="brain-dot" id="brainDotHermes"></i>Hermes·8642
+        </span>
+        <span class="flex-sp"></span>
+        <button class="btn ghost small" id="brainProbe">重新探测</button>
+      </div>
+      <p class="acct-path">未安装增强不报错：Ollama 装好后默认 11434 提供 OpenAI 兼容接口；Hermes 用 `hermes serve` 起 8642 网关。当前后端实时显示在合成栏「大脑」胶囊与回复卡步骤轨。</p>
+    </div>
+
+    <div class="acct-sec">
       <div class="acct-sec-head"><b>关联账号（Gitea OAuth 2.0 / PKCE）</b></div>
       <div class="oauth-state" id="oauthState"></div>
       <div class="oauth-redirect">
@@ -729,6 +768,7 @@
 <script src="lifecycle.js"></script>
 <script src="relay.js"></script>
 <script src="memory.js"></script>
+<script src="backend.js"></script>
 <script src="harness.js"></script>
 <script src="agent.js"></script>
 <script src="account.js"></script>

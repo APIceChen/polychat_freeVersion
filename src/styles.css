@@ -1532,3 +1532,8 @@ body {
 .mcp-details summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; color: var(--ink-3); font-size: 12px; list-style: none; }
 .mcp-details summary::-webkit-details-marker { display: none; }
 .mcp-example { margin: 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: #0b101d; color: var(--ink-2); font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; }
+/* ---- FR-4 大脑探测灯：不可用=灰显（不报错配色），可用=绿色 ---- */
+.brain-probe { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-3); cursor: pointer; user-select: none; }
+.brain-dot { width: 8px; height: 8px; border-radius: 50%; background: #3a4258; display: inline-block; margin-left: 4px; }
+.brain-dot.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.brain-dot.bad { background: #3a4258; box-shadow: none; }

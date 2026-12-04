@@ -44,6 +44,62 @@
     const u = (rt && rt.url) || '';
     return !!rt && !!rt.wv && !/demo-site\.html/.test(u) && !u.startsWith('file:');
   }
+  /* ---------------- FR-3：AI 后端（原生 tool-calling）分支 ----------------
+   * AI 模式把后端响应合成为 JSON 决策文本写回 r.text：解析/批准/步骤轨/记账全走现有路径（最小侵入）。
+   * 会话持久化在 round.hxAI[pid]（观察用原生 role:'tool' 回填），续跑/重启可恢复。 */
+  function hxAIBackendOf(round) {
+    if (!round || !round.brain || round.brain.mode !== 'openai' || typeof BRAIN_BACKENDS === 'undefined') return null;
+    return new OpenAICompatBackend({ baseURL: round.brain.baseURL, model: round.brain.model });
+  }
+  function hxAISession(round, pid) {
+    round.hxAI = round.hxAI || {};
+    const st = round.hxAI[pid] = round.hxAI[pid] || { messages: [], lastCallId: null, pending: [] };
+    return st;
+  }
+  function hxAISystem(envLine) {
+    return '你是聚言 PolyChat 的 Harness 推理大脑。本机工具由沙箱真实执行；你用原生工具调用表达决策，不要臆造执行结果。\n' +
+      '规则：①只读工具可直接调用；写入（fs_write）与白名单外的执行（shell_exec）会弹用户批准闸门，被拒绝时如实改用其他途径或收尾。\n' +
+      '②路径一律相对工作区根、用正斜杠；越界路径会被沙箱拒绝。cmd 禁止 ; | & > < 反引号 $ 和换行。\n' +
+      '③信息足够就停止调用工具，直接给出面向用户的最终答复（纯文本、中文）；不要输出协议 JSON。\n' +
+      (envLine ? envLine : '');
+  }
+  async function hxAIStep(round, pid, backend, text) {
+    const st = hxAISession(round, pid);
+    const goal = String(round.prompt || '') || '（见首轮目标）';
+    if (!st.messages.length) {
+      st.messages.push({ role: 'system', content: hxAISystem(round.hxAIEnv || '') });
+      st.messages.push({ role: 'user', content: '目标：' + goal + '\n请开始执行：先用工具核实现状，再逐步完成；信息足够就给出最终答复。' });
+    } else if (text) {
+      if (/^\[\[OBSERVATION\]\]/.test(text)) {
+        st.messages.push({ role: 'tool', tool_call_id: st.lastCallId || 'call_unknown', content: String(text).replace(/^\[\[OBSERVATION\]\][^\n]*\n?/, '').slice(0, 1600) });
+      } else {
+        st.messages.push({ role: 'user', content: String(text).slice(0, 4000) });
+      }
+    }
+    const r = round.replies[pid];
+    let resp;
+    if (st.pending && st.pending.length) {
+      const c = st.pending.shift();
+      resp = { ok: true, text: st.pendingThought || '', toolCalls: [c], ms: 0 };
+    } else {
+      resp = await backend.chat(st.messages, { tools: brainToolSchemas(), timeoutMs: 300000 });
+      if (!resp.ok) return { ok: false, error: resp.error || '大脑后端调用失败' };
+      st.messages.push({ role: 'assistant', content: resp.text || '', tool_calls: (resp.toolCalls || []).map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args || {}) } })) });
+      st.pending = (resp.toolCalls || []).slice(1);
+      st.pendingThought = resp.text || '';
+    }
+    const call = (resp.toolCalls || [])[0];
+    if (call) {
+      st.lastCallId = call.id;
+      const mapped = (typeof BRAIN_TOOL_MAP !== 'undefined' && BRAIN_TOOL_MAP[call.name]) || call.name;
+      const args = Object.assign({}, call.args || {});
+      if (args.max_bytes != null && args.maxBytes == null) { args.maxBytes = args.max_bytes; delete args.max_bytes; }
+      r.text = JSON.stringify({ thought: String(resp.text || '').replace(/\s+/g, ' ').slice(0, 200), tool: mapped, args });
+    } else {
+      r.text = JSON.stringify({ thought: '', final: String(resp.text || '').trim() || '（大脑后端返回空内容）' });
+    }
+    return { ok: true, ms: resp.ms };
+  }
   /* 累计喂入字符账目：从已存步骤可重推导（续跑/重试/重启不丢账）。
    * 基准＝首轮协议全文长度（lifecycle 发送时记入 round.hxCtx[pid]）；旧轮次无基准按协议+环境估算 1600。
    * 每步计：喂给站点的消息长（s.fed）＋大脑该条回复原文长（s.in）——站点两侧都累积进上下文。
@@ -278,6 +334,7 @@
     if (!r || r.status !== 'done') return;
     const p = PROVIDERS.find((x) => x.id === pid);
     if (!p) return;
+    const aiB = hxAIBackendOf(round);   // FR-3：AI 后端在整轮内固定（round.brain 持久化）
     const steps = round.hx[pid] = round.hx[pid] || [];
     let resumeWhy = '';
     if (resume) {
@@ -292,10 +349,12 @@
       if (last0.k === 'cap') steps.push({ k: 'resume', phase: Math.floor(steps.filter((s) => s.tool).length / HX_MAX) + 1, text: '手动续跑：保留已执行步骤，追加 ' + HX_MAX + ' 步预算（阶段 ' + (Math.floor(steps.filter((s) => s.tool).length / HX_MAX) + 1) + '），压缩上下文继续拆解。' });
       persistHistory();
     }
-    // 封禁缓解（#31）：每站每日自动轮上限 + 节奏闸（演示站点跳过，回归步序确定）
+    // 封禁缓解（#31）：仅网页路径（AI 模式下站点只是 UI host，不发协议轮）
     const liveP = hxLiveSite(p);
-    if (!paceGuard(pid, liveP)) { toast(p.name + ' 今日自动发送已达上限（' + PACE_DAILY_CAP + ' 轮），明日恢复；人工发送不受限', 'warn'); return; }
-    if (liveP && !resume && !steps.length) paceCountRound(pid, 'hx', round.prompt);
+    if (!aiB) {
+      if (!paceGuard(pid, liveP)) { toast(p.name + ' 今日自动发送已达上限（' + PACE_DAILY_CAP + ' 轮），明日恢复；人工发送不受限', 'warn'); return; }
+      if (liveP && !resume && !steps.length) paceCountRound(pid, 'hx', round.prompt);
+    }
     hxActive.add(key);
     hxStopped.delete(round.id);
     const act = (state, detail) => setActivity('hx:' + key, { icon: ICONS.agent, label: 'Harness 循环', detail: p.name + ' · ' + detail, state, target: { tab: 'aggregate', rid: round.id, pid } });
@@ -318,6 +377,14 @@
       r.status = 'streaming';
       hxQuiet.add(key);
       updateReplyCard(round, pid);
+      if (aiB) {
+        // AI 后端：文本协议/修复消息不发站点，走后端 chat；响应合成 JSON 决策写回 r.text 供既有解析复用
+        const res = await hxAIStep(round, pid, aiB, text, label);
+        hxQuiet.delete(key);
+        if (!res.ok) { r.status = 'failed'; r.error = res.error || '大脑后端不可达'; steps.push({ k: 'error', text: label + '失败：' + (res.error || '大脑后端不可达') + '（检查「账号与同步 → Harness 大脑后端」基地址/Key，或关闭 AI 模式回退网页协议）' }); renderHxSteps(round, pid); return false; }
+        r.status = 'done';
+        return true;
+      }
       const rst = restrictOf(pid);
       if (rst) { hxQuiet.delete(key); r.status = 'failed'; r.error = restrictMsg(rst); steps.push({ k: 'stop', text: '站点受限（检测到禁言/封禁横幅），循环自动停止；解禁前不再自动发送。' }); return false; }
       if (liveP) await paceWait(pid);
@@ -330,6 +397,13 @@
     };
     try {
       grabImgs();   // 首轮协议回复由 sendPrompt 产出、不经 ask：入口先抓一次图片 URL
+      let aiFail = false;
+      if (aiB && !resume && !steps.length) {
+        // AI 模式首轮：环境快照并入 system（真实模型更可靠），然后让后端给第一个决策
+        round.hxAIEnv = await hxEnvLine().catch(() => '');
+        renderHxSteps(round, pid);
+        if (!await ask('', 'AI 大脑 · 首轮决策')) aiFail = true;
+      }
       if (resume) {
         // 断点处正文已是思考一句话而非决策 JSON：先发压缩续跑消息拿新决策，再进循环
         renderHxSteps(round, pid);
@@ -340,13 +414,13 @@
         if (rs && rs.k === 'resume') rs.fed = rmsg.length;
         if (!await ask(rmsg, '手动续跑 · 压缩续跑')) return;
       }
-      while (!hxStopped.has(round.id)) {
-        if (restrictOf(pid)) { steps.push({ k: 'stop', text: '站点受限（检测到禁言/封禁横幅），循环自动停止；解禁前不再自动发送。' }); break; }
+      while (!aiFail && !hxStopped.has(round.id)) {
+        if (!aiB && restrictOf(pid)) { steps.push({ k: 'stop', text: '站点受限（检测到禁言/封禁横幅），循环自动停止；解禁前不再自动发送。' }); break; }
         let d = parseDecision(r.text);
         // 违约 = 解析不出 JSON，或 JSON 里既没有 tool 也没有 final（免费大脑常见的半成品输出）
         if (!d || (d.final === undefined && !d.tool)) {
-          // 沉降复抓：排除流式被提前收尾的「假稳定」，半截 JSON 不算违约
-          const settled = await hxSettle(p, r.text);
+          // 沉降复抓：排除流式被提前收尾的「假稳定」，半截 JSON 不算违约（仅网页路径）
+          const settled = aiB ? r.text : await hxSettle(p, r.text);
           if (settled !== r.text) {
             r.text = settled; r.html = mdToHtml(settled);
             updateReplyCard(round, pid);
@@ -434,6 +508,11 @@
           // 阶段续跑：压缩已完成步骤 + 原目标 → 分解对话继续，而不是硬截断；摘要上限随剩余上下文预算收缩
           // 末步观察不再单独回灌（并入摘要），账目记 fed=0，避免按预览全长高估
           if (s.fed == null) s.fed = 0;
+          // AI 后端：OpenAI 协议要求每条 tool_call 必须有对应 tool 回包，阶段边界也要补上（否则真实服务会 400）
+          if (aiB) {
+            const st = hxAISession(round, pid);
+            st.messages.push({ role: 'tool', tool_call_id: st.lastCallId || 'call_unknown', content: String((s.obs && s.obs.preview) || '').slice(0, 1600) });
+          }
           phase++; step = 0;
           const leftC = HX_CTX_BUDGET - hxCtxOf(round, pid);
           const dCap = live ? Math.max(300, Math.min(1800, leftC - 800)) : 1800;

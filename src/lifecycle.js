@@ -207,9 +207,17 @@
 
     const prevRound = history.length ? history[history.length - 1] : null;
     const hxOn = $('#hxToggle').checked;
+    // FR-3/FR-4：AI 大脑后端预检——不可达本轮自动回退网页协议（round.brain 如实记录实际后端）
+    let aiCfg = null;
+    if (hxOn && brainWantsAI()) {
+      const bc = brainCfg();
+      const pr = await brainProbeUrl(bc.baseURL, 2500);
+      if (pr.ok) aiCfg = bc;
+      else toast('大脑后端不可达（' + (brainNormBase(bc.baseURL) || '未配置基地址') + '），本轮回退网页协议模式（Harness 开关不变）', 'warn');
+    }
     const payload = buildPayload(prompt, atts, hxOn ? null : prevRound);
-    if (hxOn) {
-      // Harness 模式：附带环境感知 + 工具协议，让 LLM 返回可执行查询命令而非纸面建议
+    if (hxOn && !aiCfg) {
+      // Harness 模式（网页协议）：附带环境感知 + 工具协议，让 LLM 返回可执行查询命令而非纸面建议
       const envLine = await hxEnvLine().catch(() => '');
       payload.text = '提示：本机查询类需求（磁盘/目录/版本等）优先只读工具或只读命令（如 shell.exec{"cmd":"dir C:\\\\"}，输出末尾含剩余字节）；复杂目标先拆解成多步只读查询，逐步核实后再给终答。\n' +
         hxProtocol(payload.text, envLine, $('#agMem').checked ? agentMemLine() : '', HX_MAX, HX_PHASES);
@@ -221,6 +229,7 @@
       ctxSrc: payload.ctxSrc || '',
       hx: hxOn ? {} : undefined,
       hxCtx: hxOn ? {} : undefined,
+      brain: hxOn ? (aiCfg ? { mode: 'openai', baseURL: aiCfg.baseURL, model: aiCfg.model } : { mode: 'web' }) : undefined,
       atts: atts.map((a) => ({ name: a.name, kind: a.kind, size: a.size, dataUrl: a.kind === 'image' && a.dataUrl && a.dataUrl.length < 400000 ? a.dataUrl : undefined })),
       replies: {}
     };
@@ -237,18 +246,23 @@
     const timeoutMs = parseInt($('#timeoutSel').value, 10) * 1000;
     const jobs = targets.map((pid) => {
       const p = PROVIDERS.find((x) => x.id === pid);
+      // AI 模式：站点只作 UI host（targets[0]），其余站点普通回复不静默；网页协议模式全部静默等收敛
+      const quiet = !!round.hx && (!aiCfg || pid === targets[0]);
       return async () => {
         await ensureBindingNav(pid);
         // Harness 首轮也静默：协议 JSON 不糊上屏，收敛后由 hxDrive 渲染思考/终答
-        if (round.hx) hxQuiet.add(round.id + ':' + pid);
+        if (quiet) hxQuiet.add(round.id + ':' + pid);
         await runProvider(p, round, payload, timeoutMs);
-        if (round.hx) { hxQuiet.delete(round.id + ':' + pid); if (round.replies[pid].status !== 'done') updateReplyCard(round, pid); }
+        if (quiet) { hxQuiet.delete(round.id + ':' + pid); if (round.replies[pid].status !== 'done') updateReplyCard(round, pid); }
       };
     });
     if ($('#modeSel').value === 'serial') { for (const j of jobs) await j(); }
     else await Promise.all(jobs.map((j) => j()));
     // Harness 轮：回复完成后继续「命令 → 执行 → 回灌 → 终答」循环，期间保持发送锁
-    if (round.hx) await hxWait(round);
+    if (round.hx) {
+      if (aiCfg) { const host = targets[0]; if (host) await hxDrive(round, host); }
+      else await hxWait(round);
+    }
     sending = false;
     $('#sendBtn').disabled = false;
 

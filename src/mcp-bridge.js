@@ -197,6 +197,29 @@
     } finally { sending = false; }
   }
 
+  /* ---------------- FR-6 记忆工具（与「记忆库」UI 同源：memory.js 的 memories/persistMemory） ---------------- */
+  function mcpMemorySearch(args) {
+    if (typeof memories === 'undefined') return { ok: false, error: '记忆模块未加载' };
+    const q = String((args && args.query) || '').trim().toLowerCase();
+    const lim = Math.max(1, Math.min(20, Number((args && args.limit) || 10) || 10));
+    const hits = memories.filter((m) => !m.draft && (!q || ((m.title || '') + ' ' + (m.body || '') + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q)));
+    const items = hits.slice(-lim).reverse().map((m) => ({ id: m.id, title: m.title || '', body: String(m.body || '').slice(0, 800), tags: m.tags || [], sid: m.sid || '', ts: m.ts }));
+    return { ok: true, data: { query: q, total: hits.length, returned: items.length, items } };
+  }
+  function mcpMemoryWrite(args) {
+    if (typeof memories === 'undefined' || typeof persistMemory !== 'function') return { ok: false, error: '记忆模块未加载' };
+    const text = String((args && args.text) || '').trim();
+    if (!text) return { ok: false, error: '缺少 text 参数' };
+    if (text.length > 8000) return { ok: false, error: 'text 过长（' + text.length + ' > 8000 字）' };
+    const title = String((args && args.title) || '').trim() || text.replace(/\s+/g, ' ').slice(0, 30);
+    const tags = Array.isArray(args && args.tags) ? args.tags.map(String).filter(Boolean).slice(0, 10) : [];
+    const m = { id: 'm' + Date.now() + Math.random().toString(36).slice(2, 6), title, body: text, tags, sid: '', ts: Date.now() };
+    memories.push(m);
+    persistMemory();
+    try { if (document.querySelector('#memList') && !document.querySelector('#memoryScrim').hidden) paintMemoryList(); } catch (_) {}
+    return { ok: true, data: { id: m.id, title: m.title, tags: m.tags, total: memories.filter((x) => !x.draft).length } };
+  }
+
   /* ---------------- 任务分发（主进程 mcp-task → 执行 → mcp-reply） ---------------- */
   window.polychat.onMcpTask(async (task) => {
     if (!task || !task.callId) return;
@@ -206,6 +229,8 @@
       else if (task.tool === 'aggregate_ask') out = await mcpAggregateAsk(task.args || {});
       else if (task.tool === 'site_image_gen') out = await mcpSiteImageGen(task.args || {});
       else if (task.tool === 'openai_completion') out = await mcpOpenAICompletion(task.args || {});
+      else if (task.tool === 'memory_search') out = mcpMemorySearch(task.args || {});
+      else if (task.tool === 'memory_write') out = mcpMemoryWrite(task.args || {});
       else out = { ok: false, error: '未知工具：' + task.tool };
     } catch (e) {
       out = { ok: false, error: (e && e.message) || String(e) };

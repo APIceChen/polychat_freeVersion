@@ -30,6 +30,12 @@ contextBridge.exposeInMainWorld('polychat', {
   mcpRotate: () => ipcRenderer.invoke('mcp-rotate'),
   onMcpTask: (cb) => ipcRenderer.on('mcp-task', (_e, task) => cb(task)),
   mcpReply: (callId, payload) => ipcRenderer.invoke('mcp-reply', { callId, payload }),
+  // FR-3 大脑后端 Key（主进程 safeStorage 保险箱）+ 主进程代理探测/对话（绕开渲染进程私网访问限制）
+  brainKeySet: (key) => ipcRenderer.invoke('brain-key-set', key),
+  brainKeyGet: () => ipcRenderer.invoke('brain-key-get'),
+  brainKeyClear: () => ipcRenderer.invoke('brain-key-clear'),
+  brainProbe: (p) => ipcRenderer.invoke('brain-probe', p),
+  brainChat: (p) => ipcRenderer.invoke('brain-chat', p),
   // Harness 本机工具（沙箱 + 白名单在主进程强制执行）
   harness: {
     root: () => ipcRenderer.invoke('harness-root'),

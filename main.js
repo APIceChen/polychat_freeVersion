@@ -524,6 +524,7 @@ function createWindow() {
    工具的真正执行在渲染进程（只有它能触达 webview）；主进程负责协议、鉴权、
    callId→渲染进程的 pending 映射与超时。日额度只记账不封顶（#36 决议）。 */
 const mcpFile = () => path.join(app.getPath('userData'), 'mcp.vault');
+const brainFile = () => path.join(app.getPath('userData'), 'brain.vault');   // FR-3：大脑后端 Key 保险箱
 const MCP_PORTS = [17322, 17323, 17324, 17325, 17326];   // 17321 已被 OAuth 回调占用
 const MCP_PROTOCOL = '2025-06-18';
 const MCP_SERVER_INFO = { name: 'polychat', title: '聚言 PolyChat', version: '1.0.0' };
@@ -563,6 +564,35 @@ const MCP_TOOLS = [
       additionalProperties: false
     },
     timeout: 300000
+  },
+  {
+    name: 'memory_search',
+    description: '检索 PolyChat 本地记忆库（标题/正文/标签子串匹配，最多返回 20 条、正文截 800 字）。记忆仅存本机，经此工具对外提供调用。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '检索词（大小写不敏感；空串＝最近记忆）' },
+        limit: { type: 'number', description: '返回条数上限（1–20，默认 10）' }
+      },
+      required: [],
+      additionalProperties: false
+    },
+    timeout: 15000
+  },
+  {
+    name: 'memory_write',
+    description: '向 PolyChat 本地记忆库写入一条记忆（标题缺省取正文前 30 字，tags 可选）。与「记忆库」UI 同源，本地存储不上云。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '记忆正文（≤8000 字）' },
+        title: { type: 'string', description: '标题（可选）' },
+        tags: { type: 'array', items: { type: 'string' }, description: '标签列表（可选）' }
+      },
+      required: ['text'],
+      additionalProperties: false
+    },
+    timeout: 15000
   }
 ];
 let mcpCfg = null;                    // { enabled, token, port }（mcp.vault）
@@ -853,6 +883,65 @@ ipcMain.handle('mcp-reply', (event, msg) => {
   if (!p) return false;
   p.resolve(msg.payload && typeof msg.payload === 'object' ? msg.payload : { ok: false, error: '渲染进程应答格式非法' });
   return true;
+});
+/* FR-3 大脑后端 Key：只进主进程 safeStorage 保险箱，渲染进程按需取用（本地可信边界，同 MCP token） */
+ipcMain.handle('brain-key-set', (event, key) => {
+  const k = String(key || '');
+  if (!k) return { ok: false, error: 'Key 为空' };
+  try { vaultWrite(brainFile(), { key: k }); return { ok: true, len: k.length, masked: k.slice(0, 4) + '…' + k.slice(-4) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+ipcMain.handle('brain-key-get', () => {
+  try { const rec = vaultRead(brainFile()); return { ok: true, key: (rec && rec.key) || '' }; }
+  catch (_) { return { ok: true, key: '' }; }
+});
+ipcMain.handle('brain-key-clear', () => {
+  try { fs.existsSync(brainFile()) && fs.unlinkSync(brainFile()); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+});
+/* FR-3：主进程代理模型后端请求——渲染进程（file://）直连 127.0.0.1 会被 Chromium 私网访问策略拦截，
+ * 代理同时确保 Key 只在主进程使用（渲染进程只做增删改管理，不参与请求）。 */
+async function brainHttp(baseURL, p, opts) {
+  const t0 = Date.now();
+  let key = '';
+  try { const rec = vaultRead(brainFile()); key = (rec && rec.key) || ''; } catch (_) {}
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Number(opts && opts.timeoutMs) || 30000);
+  try {
+    const r = await fetch(baseURL + p, {
+      method: opts && opts.body ? 'POST' : 'GET', signal: ctrl.signal,
+      headers: Object.assign({ 'Content-Type': 'application/json' }, key ? { Authorization: 'Bearer ' + key } : {}),
+      body: opts && opts.body ? JSON.stringify(opts.body) : undefined
+    });
+    const j = await r.json().catch(() => null);
+    return { ok: r.ok, status: r.status, json: j, ms: Date.now() - t0 };
+  } catch (e) {
+    return { ok: false, error: e.name === 'AbortError' ? '超时' : (e.message || String(e)), ms: Date.now() - t0 };
+  } finally { clearTimeout(timer); }
+}
+function brainBaseOf(p) { return String((p && p.baseURL) || '').trim().replace(/\/+$/, ''); }
+ipcMain.handle('brain-probe', async (event, p) => {
+  const base = brainBaseOf(p);
+  if (!base) return { ok: false, error: '未配置地址', ms: 0 };
+  const r = await brainHttp(base, '/models', { timeoutMs: Number(p && p.ms) || 2500 });
+  if (r.error) return { ok: false, error: r.error, ms: r.ms };
+  if (!r.ok) return { ok: false, status: r.status, error: ((r.json || {}).error || {}).message || ('HTTP ' + r.status), ms: r.ms };
+  return { ok: true, status: r.status, models: (((r.json || {}).data) || []).map((m) => m && m.id).filter(Boolean), ms: r.ms };
+});
+ipcMain.handle('brain-chat', async (event, p) => {
+  const base = brainBaseOf(p);
+  if (!base) return { ok: false, error: '未配置基地址（账号与同步 → Harness 大脑后端）', ms: 0 };
+  const body = { model: String((p && p.model) || 'default'), messages: (p && p.messages) || [], stream: false };
+  if (p && Array.isArray(p.tools) && p.tools.length) { body.tools = p.tools; body.tool_choice = 'auto'; }
+  const r = await brainHttp(base, '/chat/completions', { body, timeoutMs: p && p.timeoutMs });
+  if (r.error) return { ok: false, error: r.error, ms: r.ms };
+  if (!r.ok) return { ok: false, status: r.status, error: ((r.json || {}).error || {}).message || ('HTTP ' + r.status), ms: r.ms };
+  const msg = ((((r.json || {}).choices) || [])[0] || {}).message || {};
+  const calls = (msg.tool_calls || []).map((tc, i) => {
+    let args = {};
+    try { args = JSON.parse(((tc.function || {}).arguments) || '{}'); } catch (_) {}
+    return { id: tc.id || ('call_' + Date.now() + '_' + i), name: ((tc.function || {}).name) || '', args };
+  });
+  return { ok: true, text: String(msg.content || ''), toolCalls: calls, ms: r.ms };
 });
 
 // Permissions inside provider sessions (clipboard paste of images, media, notifications).
