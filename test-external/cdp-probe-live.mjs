@@ -2,7 +2,15 @@
 // 不发送任何消息。需应用已稳定运行（重启后立刻跑会因 guest 未初始化而空读）。
 // 隐藏 webview 会被站点懒渲染节流：先切到该站点标签 + 焦点仿真，再导航回用户既有会话（只读）。
 import fs from 'node:fs';
-const src = fs.readFileSync(new URL('../src/adapters.js', import.meta.url), 'utf8');
+// 适配层插件化后为 base+sites+聚合 多文件；旧单文件时回退直读 adapters.js。
+const base = new URL('../src/adapters/base.js', import.meta.url);
+let src;
+if (fs.existsSync(base)) {
+  const order = ['adapters/base.js', 'adapters/site-deepseek.js', 'adapters/site-kimi.js', 'adapters/site-doubao.js', 'adapters/site-yuanbao.js', 'adapters/site-qianwen.js', 'adapters/site-chatgpt.js', 'adapters/site-claude.js', 'adapters/site-gemini.js', 'adapters/site-demo.js', 'adapters.js'];
+  src = order.map((f) => fs.readFileSync(new URL('../src/' + f, import.meta.url), 'utf8')).join('\n');
+} else {
+  src = fs.readFileSync(new URL('../src/adapters.js', import.meta.url), 'utf8');
+}
 const sb = {}; new Function('window', src)(sb);
 const { PROVIDERS, guestPoll } = sb.PolyAdapters;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

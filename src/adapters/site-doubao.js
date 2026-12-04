@@ -1,0 +1,26 @@
+/* 站点插件：豆包（继承 SiteAdapter，只声明本站差异） */
+'use strict';
+class DoubaoAdapter extends SiteAdapter {
+  constructor() {
+    super();
+    this.cfg = {
+      id: 'doubao', name: '豆包', short: 'DB', hue: '#ff4d6d',
+      url: 'https://www.doubao.com/chat/',
+      convRe: '\\/chat\\/([0-9]{6,})', convPath: '/chat/',
+      loginHosts: ['login', 'signin', 'passport', 'auth'],
+      // live 取证（2026-12-04 .tmp-db-post）：输入区已从 textarea.semi-input-textarea 迁移为
+      // tiptap ProseMirror contenteditable（data-testid=chat_input_input 容器），且每轮回复后重挂根节点
+      // → 基类 guestSend 填字前重查 + beforeinput 通道负责；textarea 选择器保留作旧版回退。
+      composer: ['textarea.semi-input-textarea', 'div.tiptap.ProseMirror', '[data-testid="chat_input_input"] [contenteditable="true"]', 'textarea[placeholder]', 'textarea', 'div[contenteditable="true"]'],
+      // 注意：不可用 [data-testid*="send"] 通配——会误命中用户消息气泡 DIV[data-testid=send_message]
+      // （live 取证 .tmp-db-send），导致发送点击落空气泡、guestSend 接受判定假阳性。
+      send: ['#flow-end-msg-send', 'button[data-testid="chat_input_send_button"]', '[data-testid="chat_input_send_button"]', 'button[class*="send"]'],
+      stop: ['[data-testid="chat_input_stop_button"]', '[class*="stop"]'],
+      // live 取证（2026-12-04）：receive_message 混入日期条+追问建议（193=正文141+日期10+建议40）；
+      // message_content 只含正文块。思考预览与正文为同级兄弟节点、无稳定选择器可分，预览行保留（已知局限）。
+      response: ['[data-testid="message_content"]', '[data-testid="receive_message"]', '[data-testid="receive_message_text"]', '.flow-markdown-body', '[class*="receive"] [class*="markdown"]'],
+      enterToSend: true
+    };
+  }
+}
+registerAdapter(DoubaoAdapter);

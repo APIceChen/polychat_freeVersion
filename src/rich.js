@@ -4,17 +4,15 @@
   const cfgOf = (p) => {
     const o = overrides[p.id] || {};
     const split = (v, d) => (v && v.trim() ? v.split(',').map((s) => s.trim()).filter(Boolean) : d);
-    return {
-      composer: split(o.composer, p.composer),
-      send: split(o.send, p.send),
-      stop: split(o.stop, p.stop),
-      response: split(o.response, p.response),
-      // 空闲信号（生成期间输入框被移除的站点，如 DeepSeek）：完成门硬否决依据
-      idle: split(o.idle, p.idle),
-      // 本地演示站标识：guestPoll 据此把流式光标计入生成中（防高负载假稳定）
-      local: !!p.local,
-      enterToSend: p.enterToSend
-    };
+    // 按基类 GUEST_CFG_KEYS 透传（唯一权威白名单）：新增 guest 配置键不会再被静默丢弃。
+    // 历史教训：旧硬编码白名单丢 thinking/convRe → Kimi 思考占位判定与锚点历史自动抓取在真实站点静默失效。
+    const out = {};
+    for (const k of GUEST_CFG_KEYS) {
+      if (k === 'local') out.local = !!p.local;
+      else if (k === 'enterToSend' || k === 'convRe') out[k] = p[k];
+      else out[k] = split(o[k], p[k]);
+    }
+    return out;
   };
 
   /* ---------------- 富文本：净化 / 渲染 / 导出 ---------------- */

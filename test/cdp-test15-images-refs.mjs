@@ -41,6 +41,13 @@ const realClick = async (sel) => {
 };
 await connectCDP();
 await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions === 'function'`, 20000);
+// 数据漂移适配②：chip 点击断言硬编码 yuanbao 标签；用户 joined 可能不含 yuanbao（新增站点后改过参与列表）。
+// 临时把 yuanbao 并入 joined 并硬重载保证标签存在；结束还原 joined 再重载（不改用户参与列表）。
+const joinedOrig = await ev(`localStorage.getItem('pc.joined')||'[]'`);
+await ev(`(()=>{const j=JSON.parse(localStorage.getItem('pc.joined')||'[]');if(!j.includes('yuanbao')){j.push('yuanbao');localStorage.setItem('pc.joined',JSON.stringify(j));}return true})()`);
+await send('Page.reload', { ignoreCache: true });
+await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions === 'function'`, 20000);
+await sleep(1500);
 // 数据漂移适配：当前会话可能为空，临时切到轮数最多的会话做验证（结束切回，不改用户当前会话）
 const sidOrig = await ev(`window.PolyChatDebug.getActiveSession()`);
 await ev(`(()=>{const D=window.PolyChatDebug;const best=D.getSessions().slice().sort((a,b)=>(b.rounds||[]).length-(a.rounds||[]).length)[0];if(best&&best.id!==D.getActiveSession())D.switchSession(best.id);return true})()`);
@@ -105,6 +112,11 @@ check('无控制台异常', errs.length === 0, errs.slice(0, 2).join(' ; '));
 // 切回用户原会话，不改用户当前会话
 await ev(`(()=>{const D=window.PolyChatDebug;if(${JSON.stringify(sidOrig)}&&D.getActiveSession()!==${JSON.stringify(sidOrig)})D.switchSession(${JSON.stringify(sidOrig)});return true})()`);
 await sleep(600);
+// 还原用户参与列表（临时并入的 yuanbao 移除）并重载生效
+await ev(`localStorage.setItem('pc.joined', ${JSON.stringify(joinedOrig)}); true`);
+await send('Page.reload', { ignoreCache: true });
+await waitFor(`!!window.PolyChatDebug`, 20000);
+await sleep(1200);
 console.log('==== ' + pass + ' passed, ' + fail + ' failed ====');
 ws.close();
 process.exit(fail ? 1 : 0);
