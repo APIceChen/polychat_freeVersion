@@ -676,6 +676,8 @@ async function mcpRpcOne(b) {
 /* ---- 供给端点（FR-2）：OpenAI 兼容 /v1，与 MCP 同端口同令牌 ---- */
 const oaCache = new Map();            // sha256(model+prompt) -> {ts, body, site}
 function oaCacheTtl() { return Number(mcpCfg && mcpCfg.cacheTtlMs) || 24 * 3600 * 1000; }
+/* FR-5 治理可视化：供给运行期统计（内存累计，重启清零，与 oaCache 同生命周期） */
+const oaStats = { hit: 0, miss: 0, queue_sum: 0, queue_n: 0, queue_max: 0 };
 function oaCacheGet(key) {
   const e = oaCache.get(key);
   if (!e) return null;
@@ -736,7 +738,7 @@ async function mcpSupplyHttp(res, u, body) {
   if (prompt.length > 4000) { oaError(res, 400, 'prompt 过长（' + prompt.length + ' > 4000 字）', 'invalid_request_error'); return; }
   const key = crypto.createHash('sha256').update(model + ' ' + prompt).digest('hex');
   const hit = oaCacheGet(key);
-  if (hit) { if (wantStream) oaStream(res, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }, wantUsage); else mcpJson(res, 200, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }); return; }
+  if (hit) { oaStats.hit++; if (wantStream) oaStream(res, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }, wantUsage); else mcpJson(res, 200, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }); return; }
   mcpStats.calls++; mcpStats.lastAt = Date.now();
   mcpStats.perTool['supply'] = (mcpStats.perTool['supply'] || 0) + 1;
   let pl;
@@ -750,6 +752,9 @@ async function mcpSupplyHttp(res, u, body) {
   if (pl && pl.ok && pl.data) {
     const nowSec = Math.floor(Date.now() / 1000);
     const content = String(pl.data.content || '');
+    oaStats.miss++;
+    const qms = Number(pl.data.queued_ms) || 0;
+    if (qms >= 0) { oaStats.queue_sum += qms; oaStats.queue_n++; if (qms > oaStats.queue_max) oaStats.queue_max = qms; }
     const out = {
       id: 'chatcmpl-polychat-' + nowSec + '-' + key.slice(0, 8),
       object: 'chat.completion', created: nowSec, model: 'polychat-web',
@@ -851,6 +856,7 @@ ipcMain.handle('mcp-status', () => {
     enabled: !!cfg.enabled, supply: !!cfg.supply, running: !!mcpServer, port: cfg.port || 0, token: cfg.token,
     url: cfg.port ? 'http://127.0.0.1:' + cfg.port + '/mcp' : '',
     v1_url: cfg.port ? 'http://127.0.0.1:' + cfg.port + '/v1' : '',
+    supply_stats: { hit: oaStats.hit, miss: oaStats.miss, queue_avg_ms: oaStats.queue_n ? Math.round(oaStats.queue_sum / oaStats.queue_n) : 0, queue_max_ms: oaStats.queue_max, cache_size: oaCache.size, cache_ttl_ms: oaCacheTtl() },
     stats: { calls: mcpStats.calls, errors: mcpStats.errors, lastAt: mcpStats.lastAt, perTool: { ...mcpStats.perTool } }
   };
 });

@@ -69,6 +69,7 @@ const A = JSON.parse(await ev(`(()=>{const D=window.PolyChatDebug;const now=Date
 const d1=D.paceDelayFor('x',now,now-1000),d2=D.paceDelayFor('x',now,now-20000),d3=D.paceDelayFor('x',now,0);
 const day=(()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()})();
 localStorage.setItem('pc.paceDaily',JSON.stringify({day,counts:{deepseek:30,kimi:29}}));
+localStorage.setItem('pc.paceDailyCap','30');   // #36：上限默认不封死，此处显式配置 30 验证守卫
 const gFull=D.paceGuard('deepseek',true),gLeft=D.paceGuard('kimi',true),gDemo=D.paceGuard('deepseek',false),left=D.paceDailyLeft('deepseek');
 D.paceCountRound('kimi');
 const persisted=JSON.parse(localStorage.getItem('pc.paceDaily')).counts.kimi;
@@ -79,10 +80,10 @@ D.restrictRefresh();
 const expired=D.restrictOf('demo');
 const cleaned=!JSON.parse(localStorage.getItem('pc.restrict')).demo;
 const msg=D.restrictMsg({hit:'已被禁言',until:now+86400000});
-localStorage.removeItem('pc.paceDaily');localStorage.removeItem('pc.restrict');D.restrictRefresh();
+localStorage.removeItem('pc.paceDaily');localStorage.removeItem('pc.paceDailyCap');localStorage.removeItem('pc.restrict');D.restrictRefresh();
 return JSON.stringify({d1,d2,d3,gFull,gLeft,gDemo,left,persisted,rollover,expired,cleaned,msg})})()`));
 check('节奏闸间隔 6–12s 随机抖动（刚发过→等待；久未发/从未发→0）', A.d1 >= 5000 && A.d1 <= 11000 && A.d2 === 0 && A.d3 === 0, JSON.stringify({ d1: A.d1, d2: A.d2, d3: A.d3 }));
-check('每日上限守卫：30 满→拒；29→放；非真实站点跳过', A.gFull === false && A.gLeft === true && A.gDemo === true && A.left === 0);
+check('每日上限守卫（显式配置 cap=30）：30 满→拒；29→放；非真实站点跳过', A.gFull === false && A.gLeft === true && A.gDemo === true && A.left === 0);
 check('自动轮计数持久化到 pc.paceDaily', A.persisted === 30, String(A.persisted));
 check('跨日自动重置（旧日期账目作废）', A.rollover === 30, String(A.rollover));
 check('受限态到期自动解除并清理存储', A.expired === null && A.cleaned === true);

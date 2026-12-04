@@ -17,7 +17,9 @@
     if (!s || s.day !== day) s = { day, counts: {} };
     return s;
   }
-  function paceDailyLeft(pid) { return PACE_DAILY_CAP - (paceState().counts[pid] || 0); }
+  // FR-5：30 次/日节奏闸上限放宽为可配置（pc.paceDailyCap）；默认 null＝不封死（#36「以数据换认知」决议）
+  function paceCap() { const v = store.get('paceDailyCap', null); return (typeof v === 'number' && v > 0) ? Math.floor(v) : null; }
+  function paceDailyLeft(pid) { const cap = paceCap(); if (cap == null) return 999999; return Math.max(0, cap - (paceState().counts[pid] || 0)); }
   function paceCountRound(pid, src, sig) { const s = paceState(); s.counts[pid] = (s.counts[pid] || 0) + 1; store.set('paceDaily', s); banLogCall(pid, src || 'hx', sig); }
 
   /* ---------------- 封禁复盘取证账本（FR-2a / todo-002） ----------------
@@ -81,7 +83,27 @@
     return Math.max(0, last + PACE_MIN + Math.floor(Math.random() * PACE_JIT) - nowMs);
   }
   async function paceWait(pid) { const w = paceDelayFor(pid, Date.now()); if (w > 0) await sleep(w); paceLast[pid] = Date.now(); }
-  function paceGuard(pid, live) { return !live || paceDailyLeft(pid) > 0; }
+  function paceGuard(pid, live) {
+    if (!live) return true;
+    const cap = paceCap();
+    return cap == null ? true : paceDailyLeft(pid) > 0;   // 默认不封死，仅显式配置才设上限
+  }
+  /* FR-5 站点健康（存在性护栏，非额度护栏）：连续失败 ≥3 → 供给路由临时降权 10 分钟（仅该站）；
+     成功一次清零；禁言由横幅 until 硬拦（restrictOf），本表只做路由权重与可视化。 */
+  function siteHealthAll() { return store.get('siteHealth', {}) || {}; }
+  function siteHealthOf(pid) { return siteHealthAll()[pid] || null; }
+  function siteHealthMark(pid, ok, err) {
+    const h = siteHealthAll();
+    const cur = h[pid] || { fail: 0 };
+    if (ok) h[pid] = { fail: 0, lastError: '', ts: Date.now(), downUntil: 0 };
+    else {
+      const fail = (cur.fail || 0) + 1;
+      h[pid] = { fail, lastError: String(err || '').slice(0, 120), ts: Date.now(), downUntil: fail >= 3 ? Date.now() + 10 * 60 * 1000 : 0 };
+    }
+    store.set('siteHealth', h);
+    return h[pid];
+  }
+  function siteDown(pid) { const h = siteHealthOf(pid); return !!(h && h.downUntil && h.downUntil > Date.now()); }
   function restrictRefresh() { restrict = store.get('restrict', {}); }
   function restrictOf(pid) {
     const r = restrict[pid];

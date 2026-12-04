@@ -163,7 +163,7 @@
   /* Esc 关闭最上层弹窗（记忆库关闭时清理空草稿） */
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    for (const id of ['#bindScrim', '#memoryScrim', '#sessionScrim', '#relayScrim', '#linkScrim', '#clearScrim']) {
+    for (const id of ['#bindScrim', '#memoryScrim', '#sessionScrim', '#relayScrim', '#linkScrim', '#clearScrim', '#govScrim']) {
       const s = $(id);
       if (s && !s.hidden) { s.hidden = true; if (id === '#memoryScrim') pruneMemDrafts(); return; }
     }

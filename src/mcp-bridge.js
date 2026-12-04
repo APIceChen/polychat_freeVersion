@@ -35,13 +35,16 @@
       const rst = restrictOf(p.id);
       const ready = !!rt.wv && !!rt.ready;
       if (ready) readyCount++;
+      const hh = siteHealthOf(p.id) || { fail: 0, lastError: '', downUntil: 0 };
       sites.push({
         pid: p.id, name: p.name,
         joined: joined.has(p.id),
         connected: !!rt.wv, ready,
         busy: !!rt.busy, state: rt.state || 'off',
         restricted: rst ? { until: rst.until || null, hit: rst.hit || '' } : null,
-        daily_left: paceDailyLeft(p.id)
+        daily_left: paceDailyLeft(p.id),
+        pace_used: (paceState().counts[p.id] || 0),
+        health: { fail: hh.fail || 0, last_error: hh.lastError || '', down_until: (hh.downUntil && hh.downUntil > Date.now()) ? hh.downUntil : 0 }
       });
     }
     return {
@@ -88,6 +91,7 @@
         siteImgs.forEach((u) => { if (imgs.indexOf(u) < 0) imgs.push(u); });
         replies[pid] = { status: r.status || 'failed', text: r.text || '', error: r.error || null };
         if (siteImgs.length) replies[pid].imgs = siteImgs;
+        siteHealthMark(pid, r.status === 'done', r.error || '未成功');   // FR-5：聚合同步记账（不降权，用户显式点名）
         if (r.status === 'done') doneN++;
       }
       let primary = defaultPrimary && replies[defaultPrimary] && replies[defaultPrimary].status === 'done' ? defaultPrimary : null;
@@ -165,7 +169,9 @@
     let cands = [...joined].filter((id) => PROVIDERS.some((p) => p.id === id));
     if (!cands.length) return { ok: false, status: 503, error: '没有参与聚合的站点：请在 PolyChat「链接窗口」勾选至少一个站点' };
     if (defaultPrimary && cands.includes(defaultPrimary)) cands = [defaultPrimary, ...cands.filter((x) => x !== defaultPrimary)];
-    const avail = cands.filter((pid) => !restrictOf(pid));
+    const avail0 = cands.filter((pid) => !restrictOf(pid));
+    // FR-5 单站熔断降权：连续失败 ≥3 的站点临时跳过（仅降权该站；全被降权时照常尝试，不制造假 503）
+    const avail = avail0.filter((pid) => !siteDown(pid)).length ? avail0.filter((pid) => !siteDown(pid)) : avail0;
     if (!avail.length) {
       const untils = cands.map((pid) => (restrictOf(pid) || {}).until || 0).filter((t) => t > Date.now());
       const ra = untils.length ? Math.max(1, Math.round((Math.min(...untils) - Date.now()) / 1000)) : 60;
@@ -185,7 +191,8 @@
         if (hxLiveSite(p)) await paceWait(pid);
         paceCountRound(pid, 'supply', prompt);
         await runProvider(p, round, payload, timeoutMs);
-        if (round.replies[pid].status === 'done') { chosen = pid; break; }
+        if (round.replies[pid].status === 'done') { chosen = pid; siteHealthMark(pid, true); break; }
+        siteHealthMark(pid, false, (round.replies[pid] || {}).error || '未成功');
       }
       if (!chosen) {
         const errsTxt = avail.map((pid) => pid + '：' + String(((round.replies[pid] || {}).error) || '未成功')).join('；');

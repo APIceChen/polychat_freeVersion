@@ -463,7 +463,7 @@
     if (!brain) { toast('请先选择推理大脑', 'warn'); return; }
     // 封禁缓解（#31）：Agent 循环同受每站每日自动轮上限与节奏闸约束（演示大脑跳过）
     const brainLive = hxLiveSite(PROVIDERS.find((x) => x.id === brain));
-    if (!paceGuard(brain, brainLive)) { toast('该站点今日自动发送已达上限（' + PACE_DAILY_CAP + ' 轮），明日恢复；可换演示大脑或人工发送', 'warn'); return; }
+    if (!paceGuard(brain, brainLive)) { toast('该站点今日自动发送已达上限（' + paceCap() + ' 轮，可在治理看板调整），明日恢复；可换演示大脑或人工发送', 'warn'); return; }
     if (brainLive) paceCountRound(brain, 'agent', goal);
     agStopFlag = false;
     agRun = { id: 'a' + Date.now(), ts: Date.now(), goal, brain, steps: [], status: 'running', origin: agOrigin ? { rid: agOrigin.rid, pid: agOrigin.pid, name: agOrigin.name, ts: agOrigin.ts } : null };

@@ -352,7 +352,7 @@
     // 封禁缓解（#31）：仅网页路径（AI 模式下站点只是 UI host，不发协议轮）
     const liveP = hxLiveSite(p);
     if (!aiB) {
-      if (!paceGuard(pid, liveP)) { toast(p.name + ' 今日自动发送已达上限（' + PACE_DAILY_CAP + ' 轮），明日恢复；人工发送不受限', 'warn'); return; }
+      if (!paceGuard(pid, liveP)) { toast(p.name + ' 今日自动发送已达上限（' + paceCap() + ' 轮，可在治理看板调整），明日恢复；人工发送不受限', 'warn'); return; }
       if (liveP && !resume && !steps.length) paceCountRound(pid, 'hx', round.prompt);
     }
     hxActive.add(key);
