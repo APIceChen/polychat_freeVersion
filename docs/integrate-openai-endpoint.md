@@ -51,6 +51,8 @@ print(r.choices[0].message.content)
 ```
 
 写入 `%USERPROFILE%\.config\opencode\opencode.json`（Linux/macOS 为 `~/.config/opencode/`）。
+令牌推荐用环境变量引用（`"apiKey": "{env:POLYCHAT_TOKEN}"`，已实盘验证），轮换令牌后无需改配置，
+只需重启终端/进程让新 `POLYCHAT_TOKEN` 生效；也可直写明文（轮换后要手动同步）。
 实盘注意：① 每次 `opencode run` 会先发一个 title 小请求再发主请求（=2 次网页轮，记账 2 条）；
 ② 端到端时延主要花在网页池排队/回答（实测约 40–90s），不是错误；③ 网页模型不做原生
 tool-calling，OpenCode 的 agent 循环会退化为纯文本回答，编码类任务请让基座路由回退到真模型。
@@ -70,7 +72,8 @@ hermes -z "你好，用一句话回答：2+2等于几？不要使用任何工具
 
 以上在 **hermes-agent 0.19.0** 实盘跑通（回答来自真实网页站点）。注意：官方文档的
 `key_env` + `.env` 方式在 0.19.0（config version 0→33 待迁移）实测未生效、仍报 401，
-`model.api_key` 直写 config.yaml 可用；Hermes 的网关（8642）/dashboard 属完整 agent 形态，
+`model.api_key` 直写 config.yaml 可用；**面板轮换令牌后需重新执行**
+`hermes config set model.api_key <新令牌>`。Hermes 的网关（8642）/dashboard 属完整 agent 形态，
 把 PolyChat 当低成本上游时建议在其路由层配 fallback，网页池失败即回退本地/付费模型。
 
 ## 治理语义（务必了解）

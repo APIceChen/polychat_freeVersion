@@ -3,6 +3,7 @@
 //   ③ stream:true SSE 伪流式（事件序列+[DONE]+usage）/ 未知 model 400 / 缺 user 400 ④ 缓存 24h：HIT 不计数 ⑤ pc.supplyCap 配额 429+Retry-After
 //   ⑥ 禁言夹具 429+Retry-After ⑦ pc.queueCapMs 夹具 504（在飞 MCP 轮占 sending）⑧ MCP 关而供给开 → /mcp 503
 //   ⑨ 令牌轮换即时生效 ⑩ FR-2a：banCalls 来源桶 + banForensics 落盘 docs/ban-forensics/*.md + pc.banLog。
+//   ⑪ K 段客户端报文回放：OpenCode 形态（system+tools 容忍）/ run 双调 / Hermes 形态 / 并发串行 / 缓存流式一致。
 // 安全约束：joined 临时 ['demo']；pc.* 全量快照/回写；夹具文件即删；结束恢复 MCP/供给原始开关态。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -167,6 +168,48 @@ if (found) {
 }
 const bl = JSON.parse(await ev(`JSON.stringify(window.PolyChatDebug.getBanLog())`));
 check('pc.banLog 事件入册（含 profile 与文件路径）', bl.length >= 1 && bl[bl.length - 1].pid === 'demo' && bl[bl.length - 1].profile && bl[bl.length - 1].profile.total_all > 0, 'events=' + bl.length);
+
+// ---------- K. 真实客户端报文回放（OpenCode/Hermes 线上形态固化，demo-only 零真实站点） ----------
+const sseReplay = async (body) => {
+  const r = await fetch('http://127.0.0.1:' + PORT + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const rd = r.body.getReader(); const td = new TextDecoder(); let raw = '';
+  for (;;) { const d = await rd.read(); if (d.done) break; raw += td.decode(d.value, { stream: true }); }
+  const evs = raw.split('\n\n').filter((x) => x.startsWith('data: '));
+  const text = evs.map((x) => { try { const j = JSON.parse(x.slice(6)); return (j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content) || ''; } catch (_) { return ''; } }).join('');
+  return { status: r.status, cache: r.headers.get('x-polychat-cache'), site: r.headers.get('x-polychat-site'), done: evs[evs.length - 1] === 'data: [DONE]', text };
+};
+// K1. OpenCode 形态：stream:true + 大 system 提示 + tools/tool_choice/生成参数等无关字段必须被容忍
+const k1 = await sseReplay({
+  model: 'polychat-web', stream: true, max_tokens: 512, temperature: 0.7, top_p: 0.9,
+  messages: [
+    { role: 'system', content: 'You are opencode, an agentic CLI coding assistant. Use tools when needed. '.repeat(20) },
+    { role: 'user', content: '客户端回放（OpenCode 形态）' + Date.now() + '：一句话打招呼' }
+  ],
+  tools: [{ type: 'function', function: { name: 'bash', description: 'run a shell command', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } }],
+  tool_choice: 'auto'
+});
+check('OpenCode 形态（system+tools/参数杂项被容忍）SSE 200 内容非空', k1.status === 200 && k1.done && k1.text.length > 0 && k1.site === 'demo', JSON.stringify({ st: k1.status, len: k1.text.length }));
+// K2. opencode run 双调形态：title 小请求 + 主请求（不同 prompt）各自 MISS
+const k2a = await comp([{ role: 'user', content: '标题：问候 ' + Date.now() }], { max_tokens: 16 });
+const k2b = await comp([{ role: 'user', content: '主请求：一句话自我介绍 ' + Date.now() }]);
+check('opencode run 双调（title+主请求）均 200 且各自 MISS', k2a.status === 200 && k2b.status === 200 && k2a.headers['x-polychat-cache'] === 'MISS' && k2b.headers['x-polychat-cache'] === 'MISS');
+// K3. Hermes 形态：非流式 + provider 自定义 UA/X-Title 头
+const k3 = await (async () => {
+  const r = await fetch('http://127.0.0.1:' + PORT + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json', 'User-Agent': 'hermes-agent/0.19.0', 'X-Title': 'Hermes' }, body: JSON.stringify({ model: 'polychat-web', messages: [{ role: 'system', content: 'You are Hermes.' }, { role: 'user', content: 'Hermes 形态回放 ' + Date.now() + '：一句话回答' }] }) });
+  return { status: r.status, json: await r.json() };
+})();
+check('Hermes 形态（非流式+UA/X-Title）标准 chat.completion 200', k3.status === 200 && k3.json.object === 'chat.completion' && k3.json.choices[0].message.content.length > 0);
+// K4. 并发两路客户端流式调用 → sending 互斥串行化，双双成功不 5xx
+const [k4a, k4b] = await Promise.all([
+  sseReplay({ model: 'polychat-web', stream: true, messages: [{ role: 'user', content: '并发A ' + Date.now() }] }),
+  sseReplay({ model: 'polychat-web', stream: true, messages: [{ role: 'user', content: '并发B ' + Date.now() }] })
+]);
+check('并发两路流式调用：互斥串行、双双 200 内容非空', k4a.status === 200 && k4b.status === 200 && k4a.text.length > 0 && k4b.text.length > 0, JSON.stringify({ a: k4a.status, b: k4b.status }));
+// K5. 同 prompt 缓存 HIT 仍可流式（HIT 头保留 + 内容与非流一致）
+const kp = '缓存流式一致性 ' + Date.now();
+const k5a = await comp([{ role: 'user', content: kp }]);
+const k5b = await sseReplay({ model: 'polychat-web', stream: true, messages: [{ role: 'user', content: kp }] });
+check('同 prompt：非流 MISS → 流式 HIT 且内容逐字一致', k5a.status === 200 && k5b.status === 200 && k5b.cache === 'HIT' && k5b.done && k5b.text === (k5a.json.choices[0].message.content || ''), JSON.stringify({ c: k5b.cache, a: (k5a.json.choices[0].message.content || '').length, b: k5b.text.length }));
 
 // ---------- J. 关闭与还原 ----------
 await setSupply(false);
