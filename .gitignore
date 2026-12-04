@@ -20,6 +20,9 @@ test/test-note.txt
 # 外部验证脚本的运行产物（脚本本身入库，产物不入库）
 test-external/shots/
 test-external/.tmp-*
+# 实盘重跑（#35）沙箱产物：下载脚本与图片留在磁盘作验证证据，不入库
+test-external/download_img.js
+test-external/gen_img.png
 
 # 系统杂项
 Thumbs.db
