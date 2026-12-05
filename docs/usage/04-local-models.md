@@ -1,0 +1,290 @@
+# 04 · 本地模型配置总览（Ollama · Open WebUI · 聚言 / Hermes / OpenCode）
+
+> 前置：已按 [02 · Ollama](02-ollama.md) 安装 Ollama，并拉取 `qwen3:8b`、`qwen2.5-coder:7b`。
+> 本篇讲**配置与联动**：谁连谁、字段填什么、怎么验证、令牌轮换后改哪里。安装与显存验证见 [02](02-ollama.md)。
+> 实测环境：Ollama 0.33.3 · Open WebUI 0.13.5 · 聚言 brain=openai/11434 · Hermes 0.19.0 · OpenCode 1.19.6 · RTX 5060 8GB。
+
+## 1 · 链路总览
+
+```text
+                    ┌──────────────── 聚言 PolyChat ────────────────┐
+                    │ 本地大脑 / Harness：qwen3:8b（或 Coder 7B）   │
+   Ollama 11434 ◄───┤ MCP 17322（5 工具）                          │
+      ▲   ▲         │ /v1 17322（模型名 polychat-web）              │
+      │   │         └───────────────┬──────────────────────────────┘
+      │   │                         │ OpenAI 兼容连接
+      │   └──── Open WebUI 3000 ────┘
+      │              │
+      │              └── 直接聊 qwen3:8b / qwen2.5-coder:7b
+      ├──── Hermes 9119：主模型 polychat-web，失败回退 qwen3:8b
+      └──── OpenCode 41730：provider = polychat + ollama
+```
+
+一句话：**Ollama 提供本地 GPU 推理；聚言是中枢（本地大脑 + MCP / OpenAI 供给）；Hermes、OpenCode、Open WebUI 都是消费方。**
+
+## 2 · 两套本地基座
+
+| 角色 | 模型 | 实测显存 | 适用 |
+| --- | --- | --- | --- |
+| 主力对话 | `qwen3:8b` | 5.6GB · 100% GPU | 问答、写作、翻译、资料整理；默认带思考 |
+| 写代码 | `qwen2.5-coder:7b` | 4.7GB · 100% GPU | 代码生成、审查、重构 |
+| 轻量备用 | `qwen2.5:3b` | 2.4GB · 100% GPU | 低显存机器；速度最快 |
+
+8GB 显存**一次只驻留一个 8B 级模型**：切换基座后 Ollama 会卸载旧模型、加载新模型。冷启动 Qwen3 短问实测约 40 秒（加载 + 思考），温热后约 4 秒；Harness 一轮工具循环约 13 秒；Coder 代码短答约 7 秒。用 `ollama ps` 看当前驻留模型与剩余驻留时间。
+
+## 3 · 启动顺序与访问地址
+
+推荐一键启动仓库根目录的脚本：
+
+```bat
+启动本地服务.bat
+```
+
+等价 PowerShell：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
+```
+
+脚本会检测端口，缺哪个补哪个，并自动把聚言当前令牌注入 OpenCode 与 Open WebUI；已有服务不会重复启动。
+
+| 平台 | 地址 | 说明 |
+| --- | --- | --- |
+| Ollama API | <http://127.0.0.1:11434> | 原生 API；OpenAI 兼容面为 `/v1` |
+| Open WebUI（Ollama 图形界面） | <http://127.0.0.1:3000> | 首次打开需创建本地管理员 |
+| Hermes Dashboard | <http://127.0.0.1:9119> | Chat / Models / MCP 页 |
+| OpenCode Web | <http://127.0.0.1:41730> | 模型下拉含聚言与 Ollama |
+| 聚言 MCP | <http://127.0.0.1:17322/mcp> | Bearer 令牌鉴权；5 工具 |
+| 聚言 OpenAI 供给 | <http://127.0.0.1:17322/v1> | 模型名 `polychat-web` |
+
+全部服务只监听 `127.0.0.1`，不要改成 `0.0.0.0` 暴露到局域网。
+
+## 4 · 聚言：本地大脑配置
+
+入口：顶栏 `账号与同步` → 「Harness 大脑后端（模型后端）」。
+
+![聚言本地大脑配置](img/polychat-acct-brain.png)
+
+| 字段 | 填写 |
+| --- | --- |
+| 模式 | `OpenAI 兼容（本地 / 网关 / 自备 Key）` |
+| 基地址 | `http://127.0.0.1:11434/v1` |
+| 模型 | `qwen3:8b`（主力）或 `qwen2.5-coder:7b`（写代码） |
+| Key | 留空（Ollama 不校验） |
+| 探测 | `Ollama·11434` 绿灯即连通 |
+
+快捷操作：
+
+- 表单里的 `预设` 两个按钮可一键填入两个基座名，当前项高亮。
+- 右键 `本地大脑` 标签可直接切换模型（当前项带 ✓）。
+- 未连接任何站点时，聚合发送会自动交给本地大脑：Harness 关 = 普通回答卡；Harness 开 = 原生 tool-calling 步骤轨。
+- 配置存于本机 `pc.brain`；Key 只进加密保险箱，不进 localStorage。
+
+验证：在 `本地大脑` 标签发一句短问能收到回复；Harness 开时问"用 sys.info 查看本机信息并总结"，步骤轨应出现 `sys.info` 工具步骤并收敛终答（实测 `[tool, final]`）。
+
+## 5 · Hermes：主用聚言 + Ollama 回退
+
+配置：`%LOCALAPPDATA%\hermes\config.yaml`。
+
+![Hermes Models 页](img/hermes-models.png)
+
+```yaml
+model:
+  provider: custom
+  base_url: http://127.0.0.1:17322/v1
+  default: polychat-web
+  key_env: POLYCHAT_TOKEN
+  api_key: <聚言令牌>          # 字面量优先于 key_env；两处都要同步
+
+fallback_providers:
+  - provider: custom
+    model: qwen3:8b
+    base_url: http://127.0.0.1:11434/v1
+    api_key: ollama
+
+mcp_servers:
+  polychat:
+    url: http://127.0.0.1:17322/mcp
+    headers:
+      Authorization: Bearer <聚言令牌>
+    timeout: 300
+    connect_timeout: 30
+    skip_preflight: true
+```
+
+改完**重启 dashboard**（不热加载）。启动：
+
+```bash
+hermes dashboard --no-open
+# 打开 http://127.0.0.1:9119
+```
+
+验证：
+
+```bash
+hermes mcp test polychat     # Connected，5 tools
+hermes fallback list         # 主 polychat-web；回退 qwen3:8b @ 11434/v1
+```
+
+如果想让 Hermes **完全本地**（不走网页模型池），把 `model.base_url` 改成 `http://127.0.0.1:11434/v1`、`default` 改成 `qwen3:8b`、`api_key` 改成 `ollama`，再重启；MCP 挂载不受影响。
+
+## 6 · OpenCode：聚言 + Ollama 双 provider
+
+配置：`~/.config/opencode/opencode.json`（Windows 为 `C:\Users\<用户>\.config\opencode\opencode.json`）。
+
+![OpenCode 模型下拉](img/opencode-models.png)
+
+```json
+{
+  "provider": {
+    "polychat": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "PolyChat 网页池",
+      "options": {
+        "baseURL": "http://127.0.0.1:17322/v1",
+        "apiKey": "{env:POLYCHAT_TOKEN}"
+      },
+      "models": { "polychat-web": { "name": "polychat-web（免费网页模型池）" } }
+    },
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Ollama 本地",
+      "options": { "baseURL": "http://127.0.0.1:11434/v1", "apiKey": "ollama" },
+      "models": {
+        "qwen3:8b": { "name": "Qwen3 8B（主力对话）" },
+        "qwen2.5-coder:7b": { "name": "Qwen2.5-Coder 7B（写代码）" }
+      }
+    }
+  }
+}
+```
+
+启动前必须设置环境变量，否则 `polychat` provider 的 `{env:POLYCHAT_TOKEN}` 为空：
+
+```powershell
+$env:POLYCHAT_TOKEN = '<聚言令牌>'
+opencode web --port 41730 --hostname 127.0.0.1
+```
+
+验证：
+
+```bash
+opencode models              # 应包含 ollama/qwen3:8b、ollama/qwen2.5-coder:7b、polychat/polychat-web
+curl -s http://127.0.0.1:41730/global/config
+```
+
+打开 <http://127.0.0.1:41730>，在输入框上方模型按钮搜索 `qwen` 或 `polychat` 选择。写代码会话选 Coder，日常讨论选 Qwen3。配置不热加载，改完需重启 OpenCode。
+
+## 7 · Open WebUI：Ollama 图形界面
+
+Open WebUI 提供一个浏览器界面，避免只用命令行和 Ollama 对话；本机同时把它接到 Ollama（原生）与聚言 `/v1`（OpenAI 连接），因此模型列表里既有 `qwen3:8b` / `qwen2.5-coder:7b`，也有 `polychat-web`。
+
+### 7.1 安装（本机实测路径）
+
+```powershell
+# Python 3.11 venv（uv 可创建 venv；若 uv 受企业证书影响，用它的 Python + pip 安装）
+uv venv --python 3.11 "$env:LOCALAPPDATA\open-webui-venv"
+& "$env:LOCALAPPDATA\open-webui-venv\Scripts\python.exe" -m ensurepip --upgrade
+& "$env:LOCALAPPDATA\open-webui-venv\Scripts\python.exe" -m pip install --index-url https://pypi.org/simple open-webui
+```
+
+装完后可执行文件在 `%LOCALAPPDATA%\open-webui-venv\Scripts\open-webui.exe`。整套依赖约 1.8GB，首次安装需几分钟。
+
+> **Windows 0.13.5 已知坑 1（启动即报 `/tmp` 不存在）**：上游把临时目录硬编码为 `/tmp`。编辑
+> `%LOCALAPPDATA%\open-webui-venv\Lib\site-packages\open_webui\utils\machines\managed.py` 第 48 行，
+> 把 `dir='/tmp'` 改成 `dir=tempfile.gettempdir()`。
+>
+> **已知坑 2（启动卡在 HuggingFace 下载/SSL 报错）**：默认会下载 `sentence-transformers/all-MiniLM-L6-v2` 做向量检索。
+> 本机改为 Ollama 向量模型：`ollama pull nomic-embed-text`，并设置 `RAG_EMBEDDING_ENGINE=ollama`、
+> `RAG_EMBEDDING_MODEL=nomic-embed-text`。离线环境再加 `OFFLINE_MODE=true`、`HF_HUB_OFFLINE=1`。
+
+### 7.2 启动环境
+
+```powershell
+$env:TMP  = "$env:LOCALAPPDATA\Temp"
+$env:TEMP = $env:TMP
+$env:OLLAMA_BASE_URL          = 'http://127.0.0.1:11434'
+$env:RAG_EMBEDDING_ENGINE     = 'ollama'
+$env:RAG_EMBEDDING_MODEL      = 'nomic-embed-text'
+$env:RAG_OLLAMA_BASE_URL      = 'http://127.0.0.1:11434'
+$env:ENABLE_RAG_WEB_SEARCH    = 'false'
+$env:OFFLINE_MODE             = 'true'
+$env:HF_HUB_OFFLINE           = '1'
+$env:ENABLE_OPENAI_API        = 'true'
+$env:OPENAI_API_BASE_URLS     = 'http://127.0.0.1:17322/v1'
+$env:OPENAI_API_KEYS          = '<聚言令牌>'
+$env:WEBUI_AUTH               = 'false'
+$env:WEBUI_URL                = 'http://127.0.0.1:3000'
+$env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
+
+& "$env:LOCALAPPDATA\open-webui-venv\Scripts\open-webui.exe" serve --host 127.0.0.1 --port 3000
+```
+
+打开 <http://127.0.0.1:3000>；首次访问按页面提示创建本地管理员账号（之后 `WEBUI_AUTH=false` 不再强制登录）。之后：
+
+- 模型选择器里直接聊 `qwen3:8b` / `qwen2.5-coder:7b`；
+- `polychat-web` 来自 OpenAI 连接（聚言 `/v1`），会真实发送网页端站点；
+- 日常离线问答优先选本地模型，避免消耗网页额度。
+
+> 模型列表里没有 `polychat-web` 时，检查聚言「账号与同步 → MCP 服务」里的「OpenAI 兼容供给端点（/v1）」是否开启，以及 `OPENAI_API_KEYS` 是否为当前令牌。
+
+也可以直接双击仓库根目录 `启动本地服务.bat`，它会带好以上环境并启动。
+
+## 8 · 配置文件与令牌总表
+
+| 消费方 | 配置文件 / 位置 | 关键字段 | 轮换令牌后 |
+| --- | --- | --- | --- |
+| 聚言本地大脑 | 账号与同步（`pc.brain`） | `mode/baseURL/model` | 不涉及 |
+| Hermes | `%LOCALAPPDATA%\hermes\config.yaml` | `model.api_key`、`mcp_servers.polychat.headers.Authorization` | 两处都改 + 重启 |
+| OpenCode | `~/.config/opencode/opencode.json` | `mcp.polychat.headers.Authorization`、启动环境 `POLYCHAT_TOKEN` | 改文件 + 重启 |
+| Open WebUI | 启动环境 / `DATA_DIR` | `OPENAI_API_KEYS` | 用启动脚本重启 |
+| 一键启动脚本 | 仓库根目录 `启动本地服务.ps1` | 从 OpenCode 配置读取令牌 | 先同步 OpenCode 配置 |
+
+令牌只在聚言「账号与同步 → MCP 服务」里复制；不要写进仓库、文档或截图。轮换流程见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。
+
+## 9 · 验证清单
+
+```bash
+# 1) Ollama 活着且有模型
+curl -s http://127.0.0.1:11434/api/tags
+ollama ps
+
+# 2) 本地基座可推理（无需 Key）
+curl -s http://127.0.0.1:11434/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"qwen3:8b","messages":[{"role":"user","content":"只回复：ok"}]}'
+
+# 3) 聚言 OpenAI 供给（需要当前令牌）
+curl -s http://127.0.0.1:17322/v1/models \
+  -H "Authorization: Bearer <聚言令牌>"
+# 期望：data[0].id = polychat-web
+
+# 4) OpenCode 已加载两个 provider
+curl -s http://127.0.0.1:41730/global/config
+
+# 5) Hermes MCP 与回退链
+hermes mcp test polychat
+hermes fallback list
+
+# 6) Open WebUI 首页
+curl -s -o NUL -w "%{http_code}" http://127.0.0.1:3000/
+```
+
+## 10 · 常见坑
+
+| 症状 | 原因与处置 |
+| --- | --- |
+| 聚言探测灯红 | Ollama 未启动；先 `ollama serve` 或托盘启动，再点 `重新探测` |
+| `model not found` | 模型名要带 tag：`qwen3:8b` 不是 `qwen3`；`ollama list` 核对 |
+| 切模型后首答很慢 | 正常换载 + Qwen3 思考；温热后变快，`ollama ps` 看驻留模型 |
+| 8GB 显存同时跑两个基座卡顿 | 不要双常驻；Ollama 会自动换载 |
+| OpenCode 下拉没有本地模型 | 配置后未重启，或启动终端没设 `POLYCHAT_TOKEN` |
+| Hermes 401 | `api_key` 字面量优先于 `key_env`；两处令牌都要更新并重启 |
+| Open WebUI 启动报 `/tmp` 不存在 | Windows 0.13.5 硬编码 `/tmp`，按 §7.1 打补丁 |
+| Open WebUI 卡在 HuggingFace | 用 Ollama 向量模型 + `OFFLINE_MODE=true`，按 §7.1 设置 |
+| Open WebUI 3000 被占 | 改 `--port`；启动脚本也会检测端口并跳过 |
+| 不想消耗网页额度 | 模型选择器选 `ollama/*`；聚言 Harness 的模型检查默认值也应为本地 |
+
+## 返回
+
+- [README · 文档地图](README.md) · [01 · 聚言本体](01-polychat.md) · [02 · Ollama 安装](02-ollama.md) · [03 · Hermes 与 OpenCode](03-hermes-opencode.md)

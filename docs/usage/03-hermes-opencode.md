@@ -221,7 +221,7 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 | 聚言 MCP | <http://127.0.0.1:17322/mcp> | 5 个工具；Hermes / OpenCode 已挂载 |
 | 聚言 OpenAI 供给 | <http://127.0.0.1:17322/v1> | 模型名 `polychat-web`；Open WebUI 已作为 OpenAI 连接接入 |
 
-联动关系：聚言是中枢（MCP 工具 + 网页模型池供给）；Hermes 主用聚言、Ollama 兜底；OpenCode 同时挂了聚言与 Ollama；Open WebUI 里既能直接聊 Ollama 的 `qwen3:8b` / `qwen2.5-coder:7b`，也能选 `polychat-web`。聚言令牌轮换后，按 §4 同步三处（Hermes、OpenCode、Open WebUI 启动环境），再重启对应服务。
+联动关系：聚言是中枢（MCP 工具 + 网页模型池供给）；Hermes 主用聚言、Ollama 兜底；OpenCode 同时挂了聚言与 Ollama；Open WebUI 里既能直接聊 Ollama 的 `qwen3:8b` / `qwen2.5-coder:7b`，也能选 `polychat-web`。各平台的完整字段、Open WebUI 环境变量与验证命令见 [04 · 本地模型配置](04-local-models.md)。聚言令牌轮换后，按 §4 同步三处（Hermes、OpenCode、Open WebUI 启动环境），再重启对应服务。
 
 ## 返回
 

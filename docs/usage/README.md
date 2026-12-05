@@ -2,7 +2,7 @@
 
 > 免费 Web 端 AI 聚合对话台 · 无需 API Key · 本机运行
 > 本目录文档面向**人类读者与 AI 审阅者**：每篇按「前置 → 步骤 → 验证 → 常见坑」组织，截图与文字一一对应。
-> 文档版本：2026-12-05 · 实测环境：Windows 11 (x64) · Electron 33 · Hermes 0.19.0 · OpenCode 1.19.6 · Ollama 0.33.3
+> 文档版本：2026-12-05 · 实测环境：Windows 11 (x64) · Electron 33 · Hermes 0.19.0 · OpenCode 1.19.6 · Ollama 0.33.3 · Open WebUI 0.13.5
 
 ## 聚言是什么
 
@@ -24,6 +24,7 @@
 | [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、本地大脑独立窗口（零站点对话 / 自动接管）、右键快捷菜单、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
 | [02-ollama.md](02-ollama.md) | Ollama 本地部署：安装、启动、拉取两套基座（Qwen3 8B 主力 / Qwen2.5-Coder 7B 写代码）、GPU 验证；接入聚言"本地大脑"与 Hermes / OpenCode | 想零成本离线推理的用户 |
 | [03-hermes-opencode.md](03-hermes-opencode.md) | Hermes 与 OpenCode 基础操作；两者与聚言 MCP / 模型池、Ollama 本地模型的对接配置与验证 | 想把聚言挂进 Agent 平台的用户 |
+| [04-local-models.md](04-local-models.md) | **本地模型配置总览**：Ollama ↔ 聚言 / Hermes / OpenCode 的字段与配置片段；Open WebUI 图形界面的安装、启动、环境变量与 Windows 坑；令牌轮换、验证清单与地址表 | 要把本地模型接入所有平台的用户 |
 
 截图索引（均位于 [img/](img/)，已脱敏：令牌、账号邮箱等一律掩码）：
 
@@ -49,7 +50,7 @@
 3. 打开「账号与同步 → MCP 服务」，复制端点与令牌 → [01 · 作为 MCP 使用](01-polychat.md#作为-mcp-server-使用重点).
 4. 想完全离线 / 不消耗网页额度：装 Ollama 并拉取两套基座（Qwen3 8B 主力对话、Qwen2.5-Coder 7B 写代码）→ [02](02-ollama.md)；配好后可直接用「本地大脑」标签对话，零站点发送也会自动交给它 → [01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)。
 5. 把聚言挂进 Hermes 或 OpenCode → [03](03-hermes-opencode.md).
-6. 所有平台一起跑：双击仓库根目录 `启动本地服务.bat`，然后打开 Ollama 图形界面 <http://127.0.0.1:3000>、Hermes <http://127.0.0.1:9119>、OpenCode <http://127.0.0.1:41730> → [03 · 多平台联动](03-hermes-opencode.md#6--本机多平台联动一键启动)。
+6. 所有平台一起跑：双击仓库根目录 `启动本地服务.bat`，然后打开 Ollama 图形界面 <http://127.0.0.1:3000>、Hermes <http://127.0.0.1:9119>、OpenCode <http://127.0.0.1:41730>；各平台的模型配置字段、Open WebUI 环境变量与验证命令见 [04 · 本地模型配置](04-local-models.md)。
 
 ## 全局安全约定（所有文档通用）
 
