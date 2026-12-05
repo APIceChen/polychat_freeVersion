@@ -58,7 +58,7 @@ const sess0 = S['pc.sessions'] ? JSON.parse(S['pc.sessions']).length : 1;
 const joined0 = S['pc.joined'], focused0 = S['pc.focused'], def0 = S['pc.defaultPrimary'] ?? null, set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
 console.log('snapshot: rounds=' + hist0 + ' keys=' + Object.keys(S).length);
 await ev(`(()=>{const s=JSON.parse(localStorage.getItem('pc.settings')||'{}');s.hx=true;localStorage.setItem('pc.settings',JSON.stringify(s));return true})()`);
-await ev(`localStorage.setItem('pc.joined',JSON.stringify(['demo']));localStorage.setItem('pc.focused',JSON.stringify('demo'));true`);
+await ev(`localStorage.setItem('pc.joined',JSON.stringify(['demo']));localStorage.setItem('pc.focused',JSON.stringify('demo'));localStorage.removeItem('pc.brain');true`); // 基线归一：临时回 web 大脑（结束全量恢复）
 await reload();
 check('Harness 开关已开启（基线归一）', await ev(`document.querySelector('#hxToggle').checked===true`));
 check('演示站点已连接就绪', await waitFor(`window.PolyChatDebug.getSiteUrl('demo').includes('demo-site')`, 20000));

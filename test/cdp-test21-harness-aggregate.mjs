@@ -66,7 +66,7 @@ check('开启后写入 settings 持久化', await ev(`document.querySelector('#h
 await reload();
 check('重启后开关保持开启', await ev(`document.querySelector('#hxToggle').checked===true`));
 // 演示站点独占参与聚合：所有发送只落在本地模拟站
-await ev(`localStorage.setItem('pc.joined',JSON.stringify(['demo']));localStorage.setItem('pc.focused',JSON.stringify('demo'));true`);
+await ev(`localStorage.setItem('pc.joined',JSON.stringify(['demo']));localStorage.setItem('pc.focused',JSON.stringify('demo'));localStorage.removeItem('pc.brain');true`); // 基线归一：用户常配 Ollama 大脑时 hx 会走 AI 路径，演示脚本断言须临时回 web（结束全量恢复）
 await reload();
 check('演示站点已连接就绪', await waitFor(`window.PolyChatDebug.getSiteUrl('demo').includes('demo-site')`, 20000));
 await sleep(1500);
