@@ -48,7 +48,7 @@
 powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 ```
 
-脚本会检测端口，缺哪个补哪个，并自动把聚言当前令牌注入 OpenCode 与 Open WebUI；已有服务不会重复启动。
+脚本会检测端口，缺哪个补哪个；OpenCode 使用聚言当前令牌。Open WebUI 的 Key 持久化在 `webui.db`，脚本只在首次初始化时注入，已有数据库需在管理设置里更新；已有服务不会重复启动。
 
 | 平台 | 地址 | 说明 |
 | --- | --- | --- |
@@ -244,13 +244,32 @@ $env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
 
 > 模型列表里没有 `polychat-web` 时，先确认聚言「账号与同步 → 本机服务」里的「OpenAI 供给 /v1」已开启，再检查 Key。注意 Open WebUI 会把配置持久化到 `webui.db`：轮换聚言令牌后，仅改启动环境 `OPENAI_API_KEYS` 并重启不会覆盖旧 Key，需要在「管理员设置 → Connections → OpenAI API」更新，或停服后更新 `config` 表 `openai.api_keys` 再启动。
 
+### 7.3 模型来源与 `polychat-web` 缺失排查
+
+Open WebUI 的下拉同时聚合两类来源，不要把它们混在一起：
+
+| 下拉项 | 来源 | 特性 |
+| --- | --- | --- |
+| `qwen3:8b` / `qwen2.5-coder:7b` / `qwen2.5:3b` | Open WebUI → Ollama `11434` | 本地 GPU，零发送、零额度 |
+| `nomic-embed-text` | Ollama 向量模型 | 只用于 RAG 嵌入，不要拿来聊天 |
+| `polychat-web` | Open WebUI → 聚言 `/v1`（OpenAI 连接） | 免费网页模型池，真实发送、消耗额度 |
+
+下拉里只剩 Ollama 模型、没有 `polychat-web` 时，按顺序查：
+
+1. 聚言 `账号与同步 → 本机服务`：`OpenAI 供给 /v1` 是否开启；
+2. `curl -H "Authorization: Bearer <令牌>" http://127.0.0.1:17322/v1/models`：应返回 `data[0].id = polychat-web`；
+3. Open WebUI `管理员设置 → Connections → OpenAI API`：Base URL 为 `http://127.0.0.1:17322/v1`，Key 为聚言**当前**令牌；
+4. 保存后刷新页面（`Ctrl+R`）。若仍缺失，停掉 Open WebUI，更新 `webui.db` 的 `config` 表 `openai.api_keys` 后再启动。
+
+最常见原因是聚言令牌轮换过，而 Open WebUI 的 DB 里仍是旧 Key：旧 Key 请求 `/v1` 得到 401，Open WebUI 就把这个外部 provider 的模型隐藏了。
+
 也可以直接双击仓库根目录 `启动本地服务.bat`，它会带好以上环境并启动。
 
 ## 8 · 配置文件与令牌总表
 
-令牌与两个端点（MCP `/mcp`、OpenAI `/v1`）都在聚言「账号与同步 → MCP 服务」里查看/复制，下表的各消费方都从这里取材：
+令牌与两个端点（MCP `/mcp`、OpenAI `/v1`）都在聚言「账号与同步 → 本机服务」里查看/复制，下表的各消费方都从这里取材：
 
-![账号与同步 · MCP 服务：端点、令牌与配置示例](img/polychat-acct-mcp.png)
+![账号与同步 · 本机服务：端点、令牌与配置示例](img/polychat-acct-mcp.png)
 
 | 消费方 | 配置文件 / 位置 | 关键字段 | 轮换令牌后 |
 | --- | --- | --- | --- |
@@ -260,7 +279,7 @@ $env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
 | Open WebUI | `DATA_DIR/webui.db` + 启动环境 | `openai.api_keys`（持久） / `OPENAI_API_KEYS`（首次） | 管理设置改 Key，或更新 DB 后重启 |
 | 一键启动脚本 | 仓库根目录 `启动本地服务.ps1` | 从 OpenCode 配置读取令牌 | 先同步 OpenCode 配置 |
 
-令牌只在聚言「账号与同步 → MCP 服务」里复制；不要写进仓库、文档或截图。轮换流程见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。
+令牌只在聚言「账号与同步 → 本机服务」里复制；不要写进仓库、文档或截图。轮换流程见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。
 
 ## 9 · 验证清单
 
@@ -286,8 +305,10 @@ curl -s http://127.0.0.1:41730/global/config
 hermes mcp test polychat
 hermes fallback list
 
-# 6) Open WebUI 首页
+# 6) Open WebUI 首页（浏览器打开后看模型下拉）
 curl -s -o NUL -w "%{http_code}" http://127.0.0.1:3000/
+# 期望：下拉同时含 polychat-web 与 qwen3:8b / qwen2.5-coder:7b
+# 只有 Ollama 模型 → 见 §7.3
 ```
 
 ## 10 · 常见坑
@@ -301,6 +322,8 @@ curl -s -o NUL -w "%{http_code}" http://127.0.0.1:3000/
 | `cudaMalloc failed: out of memory` | 显存被桌面/浏览器/壁纸引擎占用，模型权重分配失败。先 `nvidia-smi` 看 `memory.free`：Qwen3 8B 需约 4.6GiB、Coder 7B 约 4.1GiB；关闭占用程序重试，或改用 `qwen2.5:3b` |
 | 部分卸载报 `CUDA_Host buffer` 分配失败 | 系统内存也不足（CPU 侧需要 pinned buffer）；关闭虚拟机/浏览器等占内存程序，或直接用 3B |
 | OpenCode 下拉没有本地模型 | 配置后未重启，或启动终端没设 `POLYCHAT_TOKEN` |
+| Open WebUI 下拉没有 `polychat-web` | 聚言 `/v1` 供给未开，或 Open WebUI 的 OpenAI Key 还是旧令牌（持久化在 `webui.db`）。按 §7.3 更新 Key 后刷新页面 |
+| Open WebUI 选了 `nomic-embed-text` 不能聊天 | 它是 137M 向量模型，只用于 RAG 嵌入；聊天选 `qwen2.5:3b` 或 `polychat-web` |
 | Hermes 401 | `api_key` 字面量优先于 `key_env`；两处令牌都要更新并重启 |
 | Open WebUI 启动报 `/tmp` 不存在 | Windows 0.13.5 硬编码 `/tmp`，按 §7.1 打补丁 |
 | Open WebUI 卡在 HuggingFace | 用 Ollama 向量模型 + `OFFLINE_MODE=true`，按 §7.1 设置 |

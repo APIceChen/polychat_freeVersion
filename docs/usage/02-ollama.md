@@ -121,7 +121,7 @@ OpenCode `~/.config/opencode/opencode.json` 的 `provider` 段追加（两个基
 
 改完**重启对应服务**（两者不热加载配置）。在模型选择器里选 `qwen3:8b` 做日常问答、选 `qwen2.5-coder:7b` 写代码，对话即走本机 GPU，不触碰任何网页端站点——演练 / 回归测试的安全默认。
 
-> 想要图形化界面而不只用命令行：仓库根目录 `启动本地服务.bat` 会启动 Open WebUI，打开 <http://127.0.0.1:3000> 即可直接和两个基座聊天（首次访问创建本地管理员）；同一页面也能通过 OpenAI 连接选中聚言的 `polychat-web`。安装、环境变量与地址表见 [04 · 本地模型配置](04-local-models.md#7--open-webuiollama-图形界面)。
+> 想要图形化界面而不只用命令行：仓库根目录 `启动本地服务.bat` 会启动 Open WebUI，打开 <http://127.0.0.1:3000> 即可直接和两个基座聊天（首次访问创建本地管理员）；同一页面也能通过 OpenAI 连接选中聚言的 `polychat-web`（下拉缺失时见 [04 · §7.3](04-local-models.md#73-模型来源与-polychat-web-缺失排查)）。安装、环境变量与地址表见 [04 · 本地模型配置](04-local-models.md#7--open-webuiollama-图形界面)。
 
 > 诚实标注：聚言 brain=openai/11434 链路已本机实测；Hermes / OpenCode 挂 Ollama 为标准 OpenAI 兼容配置示例，未在本机逐一对练。
 

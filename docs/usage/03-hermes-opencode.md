@@ -177,9 +177,9 @@ opencode web --port 41730 --hostname 127.0.0.1
 
 ## 4 · 令牌轮换与客户端重启
 
-聚言 `账号与同步 → MCP 服务 → 轮换` 之后，旧令牌立即 401。令牌的显示 / 复制 / 轮换都在这一层：
+聚言 `账号与同步 → 本机服务 → 令牌 → 轮换` 之后，旧令牌立即 401。令牌的显示 / 复制 / 轮换都在这一层：
 
-![账号与同步 · MCP 服务：令牌显示、复制与轮换](img/polychat-acct-mcp.png)
+![账号与同步 · 本机服务：令牌显示、复制与轮换](img/polychat-acct-mcp.png)
 
 按序执行：
 
@@ -216,7 +216,7 @@ opencode web --port 41730 --hostname 127.0.0.1
 powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 ```
 
-脚本会检测端口并补齐未启动的服务（Ollama / Open WebUI / Hermes / OpenCode），同时把聚言当前令牌注入 OpenCode 与 Open WebUI 的 PolyChat 连接；已有服务不会重复启动。
+脚本会检测端口并补齐未启动的服务（Ollama / Open WebUI / Hermes / OpenCode）；OpenCode 从聚言配置读取当前令牌。Open WebUI 的 Key 持久化在 `webui.db`，脚本只在首次初始化时注入，已有数据库需在管理员设置里更新。
 
 启动后的访问地址：
 
@@ -230,7 +230,7 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 | 聚言 MCP | <http://127.0.0.1:17322/mcp> | 5 个工具；Hermes / OpenCode 已挂载 |
 | 聚言 OpenAI 供给 | <http://127.0.0.1:17322/v1> | 模型名 `polychat-web`；Open WebUI 已作为 OpenAI 连接接入 |
 
-联动关系：聚言是中枢（MCP 工具 + 网页模型池供给）；Hermes 主用聚言、Ollama 兜底；OpenCode 同时挂了聚言与 Ollama；Open WebUI 里既能直接聊 Ollama 的 `qwen3:8b` / `qwen2.5-coder:7b`，也能选 `polychat-web`。各平台的完整字段、Open WebUI 环境变量与验证命令见 [04 · 本地模型配置](04-local-models.md)。聚言令牌轮换后，按 §4 同步三处（Hermes、OpenCode、Open WebUI 启动环境），再重启对应服务。
+联动关系：聚言是中枢（MCP 工具 + 网页模型池供给）；Hermes 主用聚言、Ollama 兜底；OpenCode 同时挂了聚言与 Ollama；Open WebUI 里既能直接聊 Ollama 的 `qwen3:8b` / `qwen2.5-coder:7b`，也能选 `polychat-web`。各平台的完整字段、Open WebUI 环境变量与验证命令见 [04 · 本地模型配置](04-local-models.md)。聚言令牌轮换后，按 §4 同步 Hermes、OpenCode，并在 Open WebUI 管理设置（或 `webui.db` 的 `openai.api_keys`）更新 Key，再重启对应服务。
 
 Open WebUI 打开后的模型下拉实测同时列出聚言供给与两个本地基座：
 
