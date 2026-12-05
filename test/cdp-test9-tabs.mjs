@@ -67,7 +67,7 @@ await reload();
 await sleep(2500); // 等待错峰连接完成
 const joinedArr = JSON.parse(realJoined || '["demo"]');
 let ids = await tabIds();
-check('启动标签 = 聚合 + Agent + 参与站点', ids.length === 2 + joinedArr.length && ids[0] === 'aggregate' && ids[1] === 'agent' && joinedArr.every((id) => ids.includes(id)), ids.join(','));
+check('启动标签 = 聚合 + Agent + 本地大脑 + 参与站点', ids.length === 3 + joinedArr.length && ids[0] === 'aggregate' && ids[1] === 'agent' && ids[2] === 'brain' && joinedArr.every((id) => ids.includes(id)), ids.join(','));
 const unjoined = await ev(`(()=>{const j=new Set(JSON.parse(localStorage.getItem('pc.joined')||'[]'));return [...document.querySelectorAll('.pcard')].map(c=>c.dataset.pid).filter(id=>!j.has(id))})()`);
 check('未参与站点未自动连接', await ev(`(()=>{const j=new Set(JSON.parse(localStorage.getItem('pc.joined')||'[]'));return [...document.querySelectorAll('.pcard')].every(c=>j.has(c.dataset.pid)||!c.classList.contains('connected'))})()`), unjoined.join(','));
 const offCard = unjoined[0] || 'claude';
@@ -102,7 +102,7 @@ await sleep(600);
 
 // 4. 全部连接（显式批量操作）→ 溢出与滚动
 await ev(`document.getElementById('connectAllBtn').click()`);
-check('全部连接后 11 个标签', await waitFor(`document.querySelectorAll('#tabs .tab').length===11`, 20000), (await tabIds()).join(','));
+check('全部连接后 12 个标签（含本地大脑）', await waitFor(`document.querySelectorAll('#tabs .tab').length===12`, 20000), (await tabIds()).join(','));
 await sleep(1200);
 // 若当前窗口足够宽未溢出，用视口仿真收窄到 1000px 强制溢出
 let emulated = false;
@@ -148,7 +148,7 @@ if (emulated) { await send('Emulation.clearDeviceMetricsOverride'); await sleep(
 await reload();
 await sleep(2500);
 ids = await tabIds();
-check('刷新后仍只打开参与站点', ids.length === 2 + joinedArr.length && joinedArr.every((id) => ids.includes(id)), ids.join(','));
+check('刷新后仍只打开参与站点', ids.length === 3 + joinedArr.length && joinedArr.every((id) => ids.includes(id)), ids.join(','));
 
 // 6. 清理测试痕迹并恢复真实保险箱 / 聚焦
 await ev(`localStorage.setItem('pc.joined', ${JSON.stringify(realJoined)}); ${realFocused !== null ? `localStorage.setItem('pc.focused', ${JSON.stringify(realFocused)});` : ''} 'ok'`);
@@ -163,7 +163,7 @@ check('真实 Gitea 关联完好', realSt.linked === true && realSt.sub === 'che
 check('真实参与配置未动', await ev(`localStorage.getItem('pc.joined')`) === realJoined);
 check('真实聚焦配置未动', realFocused === null || await ev(`localStorage.getItem('pc.focused')`) === realFocused);
 ids = await tabIds();
-check('恢复后启动标签正确', ids.length === 2 + joinedArr.length, ids.join(','));
+check('恢复后启动标签正确', ids.length === 3 + joinedArr.length, ids.join(','));
 
 console.log('\n控制台异常:', errs.length); errs.slice(0, 6).forEach((e) => console.log(' ', e));
 check('全程无控制台异常', errs.length === 0);

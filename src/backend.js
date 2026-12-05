@@ -104,6 +104,10 @@
     };
     dot($('#brainDotOllama'), brainProbeCache && brainProbeCache.ollama, 'Ollama');
     dot($('#brainDotHermes'), brainProbeCache && brainProbeCache.hermes, 'Hermes');
+    // 本地大脑独立窗口 / 链接窗口大脑卡同步刷新（brainwin.js 可能尚未加载，运行时再补）
+    if (typeof paintBrainWindow === 'function') paintBrainWindow();
+    if (typeof renderBrainCardNow === 'function') renderBrainCardNow();
+    if (typeof updateSelSummary === 'function') updateSelSummary();
   }
   async function brainProbeAndPaint() {
     const btn = $('#brainProbe'); if (btn) { btn.disabled = true; btn.textContent = '探测中…'; }

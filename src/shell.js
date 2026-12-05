@@ -28,6 +28,65 @@
     return dismiss;
   }
 
+  /* ---------------- 通用右键菜单 ----------------
+     高频操作不再只能「左键找按钮」：回复卡 / 会话 chip / 站点标签 / 本地大脑
+     均可右键唤出动作菜单。菜单是单例，点击外部、滚动、缩放或 Esc 关闭。 */
+  let ctxMenuItems = [];
+  function closeCtxMenu() {
+    const el = $('#ctxMenu');
+    if (!el || el.hidden) return;
+    el.hidden = true;
+    el.innerHTML = '';
+    ctxMenuItems = [];
+    document.removeEventListener('pointerdown', ctxOutside, true);
+    window.removeEventListener('resize', closeCtxMenu);
+    window.removeEventListener('blur', closeCtxMenu);
+    document.removeEventListener('scroll', closeCtxMenu, true);
+  }
+  const ctxOutside = (e) => { if (!e.target.closest || !e.target.closest('#ctxMenu')) closeCtxMenu(); };
+  function openCtxMenu(x, y, items) {
+    const el = $('#ctxMenu');
+    if (!el || !items || !items.length) return;
+    closeCtxMenu();
+    ctxMenuItems = items;
+    el.innerHTML = items.map((it, i) => it.sep
+      ? '<div class="ctx-sep" role="separator"></div>'
+      : '<button class="ctx-item' + (it.danger ? ' danger' : '') + '" role="menuitem" data-ci="' + i + '"' + (it.disabled ? ' disabled' : '') + '>' +
+          (it.icon ? '<span class="ctx-ico">' + it.icon + '</span>' : '') + '<span class="ctx-label">' + esc(it.label) + '</span>' +
+          (it.hint ? '<span class="ctx-hint mono">' + esc(it.hint) + '</span>' : '') + '</button>').join('');
+    el.hidden = false;
+    // 先渲染再量尺寸，保证贴边时向内翻转
+    const r = el.getBoundingClientRect();
+    const pad = 8;
+    el.style.left = Math.max(pad, Math.min(x, window.innerWidth - r.width - pad)) + 'px';
+    el.style.top = Math.max(pad, Math.min(y, window.innerHeight - r.height - pad)) + 'px';
+    el.querySelectorAll('[data-ci]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const it = ctxMenuItems[Number(b.dataset.ci)];
+        closeCtxMenu();
+        if (it && !it.disabled && typeof it.fn === 'function') it.fn();
+      });
+    });
+    const first = el.querySelector('[data-ci]:not([disabled])');
+    if (first) first.focus({ preventScroll: true });
+    // 单例菜单复用同一节点：用 onkeydown 覆盖而不是 addEventListener，避免多次打开后监听器叠加
+    el.onkeydown = (e) => {
+      const itemsEl = [...el.querySelectorAll('[data-ci]:not([disabled])')];
+      if (!itemsEl.length) return;
+      const idx = itemsEl.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); itemsEl[(idx + 1) % itemsEl.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); itemsEl[(idx - 1 + itemsEl.length) % itemsEl.length].focus(); }
+      else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeCtxMenu(); }
+      else if (e.key === 'Enter' && idx >= 0) { e.preventDefault(); itemsEl[idx].click(); }
+    };
+    setTimeout(() => {
+      document.addEventListener('pointerdown', ctxOutside, true);
+      window.addEventListener('resize', closeCtxMenu);
+      window.addEventListener('blur', closeCtxMenu);
+      document.addEventListener('scroll', closeCtxMenu, true);
+    }, 0);
+  }
+
   /* ---------------- 侧栏卡片 ---------------- */
   const STATE_LABEL = { off: '未连接', loading: '连接中', login: '待登录', ready: '就绪', busy: '生成中', error: '受限/错误' };
   function renderSidebar() {
@@ -77,6 +136,8 @@
       });
       list.appendChild(card);
     });
+    // 本地大脑虚拟卡（无需登录/连接；零站点也能直接回答）
+    if (typeof renderBrainCard === 'function') renderBrainCard(list);
     layoutSidebar(false);
     updateTopCounts();
     updateSelSummary();
@@ -95,7 +156,8 @@
     cards.forEach((c) => {
       const foc = c.dataset.pid === focusedPid;
       c.classList.toggle('focused', foc);
-      c.style.order = foc ? '-1' : String(PROVIDERS.findIndex((p) => p.id === c.dataset.pid) + 1);
+      const oi = PROVIDERS.findIndex((p) => p.id === c.dataset.pid);
+      c.style.order = foc ? '-1' : String(oi >= 0 ? oi + 1 : 999);
     });
     if (!animate) return;
     list.classList.add('flip-measure');
@@ -136,9 +198,14 @@
   }
   function updateSelSummary() {
     const n = [...joined].filter((id) => RT[id] && RT[id].wv).length;
-    $('#selSummary').innerHTML = '已选 <b>' + joined.size + '</b> 个站点 · 在线 ' + n;
+    const brainOn = typeof brainWantsAI === 'function' && brainWantsAI();
+    const bc = brainOn ? brainCfg() : null;
+    const brainTxt = brainOn
+      ? ' · <span class="sel-brain" title="本地大脑' + (bc && bc.model ? '：' + esc(bc.model) : '') + '；未勾选任何站点时自动接管">大脑 ' + esc((bc && bc.model) || '已配置') + (typeof brainJoinOn === 'function' && brainJoinOn() ? ' · 参与' : '') + '</span>'
+      : '';
+    $('#selSummary').innerHTML = '已选 <b>' + joined.size + '</b> 个站点' + brainTxt + ' · 在线 ' + n;
     const lw = $('#linkWinCount');
-    if (lw) { lw.textContent = joined.size; lw.title = '已勾选参与聚合的站点数'; }
+    if (lw) { lw.textContent = joined.size; lw.title = '已勾选参与聚合的站点数（本地大脑不占站点名额）'; }
   }
 
   /* ---------------- webview 连接 ---------------- */
@@ -225,6 +292,18 @@
       if (e.target.classList.contains('tclose')) { disconnect(p); return; }
       switchTab(p.id);
     });
+    tab.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const rt = RT[p.id] || {};
+      openCtxMenu(e.clientX, e.clientY, [
+        { label: '打开该站点窗口', fn: () => switchTab(p.id) },
+        { label: '刷新页面', disabled: !rt.wv, fn: () => { if (rt.wv) { rt.wv.reload(); toast(p.name + ' 已刷新', 'ok'); } } },
+        { label: '抓取最新回复', disabled: !rt.wv, fn: () => captureLatest(p) },
+        { label: '开启新会话（切断站点上下文）', disabled: !rt.wv, fn: () => newSession(p) },
+        { sep: true },
+        { label: '断开连接', danger: true, fn: () => disconnect(p) }
+      ]);
+    });
     $('#tabs').appendChild(tab);
   }
   function switchTab(id) {
@@ -232,8 +311,9 @@
     $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === id));
     $('#aggregateView').classList.toggle('active', id === 'aggregate');
     $('#agentView').classList.toggle('active', id === 'agent');
+    const bv = $('#brainView'); if (bv) bv.classList.toggle('active', id === 'brain');
     $$('.wv-wrap').forEach((w) => w.classList.toggle('active', w.dataset.pid === id));
-    if (id !== 'aggregate' && id !== 'agent' && focusedPid !== id) setFocus(id, true);
+    if (id !== 'aggregate' && id !== 'agent' && id !== 'brain' && focusedPid !== id) setFocus(id, true);
     revealTab(id);
   }
   $('.tab[data-tab="aggregate"]').addEventListener('click', () => switchTab('aggregate'));

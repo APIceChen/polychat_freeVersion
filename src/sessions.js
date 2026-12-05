@@ -100,6 +100,20 @@
     if (s && name) { s.name = name; persistHistory(); paintSessionList(); toast('已重命名为：' + name, 'ok'); }
     else paintSessionList();
   }
+  // 行内重命名（会话管理器列表与右键菜单共用）：把名称替换为输入框，Enter 提交、Esc 取消
+  function beginRename(sid) {
+    const row = $('#sessList [data-srow="' + sid + '"]');
+    const s = sessions.find((x) => x.id === sid);
+    const b = row && row.querySelector('.sess-row-main b');
+    if (!s || !b) return false;
+    const inp = document.createElement('input');
+    inp.className = 'sess-rename'; inp.value = s.name;
+    b.replaceWith(inp); inp.focus(); inp.select();
+    const commit = () => renameSession(sid, inp.value.trim());
+    inp.addEventListener('blur', commit);
+    inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') inp.blur(); else if (ev.key === 'Escape') { inp.removeEventListener('blur', commit); paintSessionList(); } });
+    return true;
+  }
   function deleteSession(sid) {
     if (sessions.length <= 1) { toast('至少保留一条会话', 'warn'); return; }
     const idx = sessions.findIndex((s) => s.id === sid);
@@ -303,16 +317,28 @@
     if (act.dataset.sact === 'switch') switchSession(sid);
     else if (act.dataset.sact === 'bind') openBind(sid);
     else if (act.dataset.sact === 'del') deleteSession(sid);
-    else if (act.dataset.sact === 'rename') {
-      const s = sessions.find((x) => x.id === sid);
-      const b = row.querySelector('.sess-row-main b');
-      if (!s || !b) return;
-      const inp = document.createElement('input');
-      inp.className = 'sess-rename'; inp.value = s.name;
-      b.replaceWith(inp); inp.focus(); inp.select();
-      const commit = () => renameSession(sid, inp.value.trim());
-      inp.addEventListener('blur', commit);
-      inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') inp.blur(); else if (ev.key === 'Escape') { inp.removeEventListener('blur', commit); paintSessionList(); } });
-    }
+    else if (act.dataset.sact === 'rename') beginRename(sid);
+  });
+  // 右键会话 chip：高频的切换 / 重命名 / 删除，不再必须先打开「会话历史」
+  $('#sessChips').addEventListener('contextmenu', (e) => {
+    const c = e.target.closest('[data-sess]');
+    if (!c) return;
+    e.preventDefault();
+    const sid = c.dataset.sess;
+    openCtxMenu(e.clientX, e.clientY, [
+      { label: '切换到此会话', disabled: sid === activeSid, fn: () => switchSession(sid) },
+      { label: '重命名…', fn: () => { openSessionMgr(); setTimeout(() => beginRename(sid), 30); } },
+      { label: '会话关联…', fn: () => openBind(sid) },
+      { sep: true },
+      { label: '删除该会话', danger: true, disabled: sessions.length <= 1, fn: () => deleteSession(sid) }
+    ]);
+  });
+  $('#sessCur').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    openCtxMenu(e.clientX, e.clientY, [
+      { label: '新建会话', fn: () => newSessionAgg() },
+      { label: '打开会话历史', fn: openSessionMgr },
+      { label: '重命名当前会话…', fn: () => { openSessionMgr(); setTimeout(() => beginRename(activeSid), 30); } }
+    ]);
   });
 

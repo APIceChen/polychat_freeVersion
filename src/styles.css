@@ -1618,3 +1618,97 @@ body {
 .gov-ban summary .mono { font-size: 10.5px; color: var(--faint); }
 .gov-ban-pre { margin: 8px 0 6px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: #0b101d; font-size: 11px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow: auto; }
 .gov-ban-acts { display: flex; justify-content: flex-end; }
+
+/* ================= 本地大脑：独立窗口 / 链接窗口卡片 ================= */
+.tab.tab-brain { --hue: #a78bfa; }
+.tab.tab-brain .tdot { background: #3a4258; }
+.tab.tab-brain .tdot.s-ready { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.tab.tab-brain .tdot.s-error { background: var(--danger); }
+.sel-brain { color: #c4b5fd; }
+.brain-view.active { display: flex; flex-direction: column; min-height: 0; }
+.brain-head {
+  display: flex; align-items: center; gap: 12px; padding: 16px 22px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  background: radial-gradient(680px 220px at 8% 0%, rgba(167, 139, 250, .12), transparent 65%);
+}
+.brain-hero-ico {
+  width: 38px; height: 38px; border-radius: 12px; flex: none;
+  display: grid; place-items: center; font: 700 14px var(--mono); color: #0b101d;
+  background: linear-gradient(135deg, #c4b5fd, #a78bfa 55%, #6d8bff);
+  box-shadow: 0 4px 16px rgba(167, 139, 250, .35);
+}
+.brain-head-main h3 { font-size: 15px; letter-spacing: .2px; }
+.brain-head-main p { margin-top: 3px; font-size: 11.5px; color: var(--dim); line-height: 1.6; }
+.brain-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 9px 22px; border-bottom: 1px solid var(--line-soft); background: var(--surface); }
+.brain-meta-item { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--faint); }
+.brain-meta-item b { font-weight: 500; color: var(--faint); }
+.brain-meta-item code { font-size: 11px; color: var(--text); }
+.brain-state { color: var(--faint); }
+.brain-state.ok { color: var(--ok); }
+.brain-state.bad { color: var(--danger); }
+.brain-chat { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 10px; display: flex; flex-direction: column; gap: 12px; }
+.brain-empty { max-width: 620px; margin: 8vh auto 0; text-align: center; padding: 0 10px; }
+.brain-empty h4 { font-size: 16px; margin-bottom: 10px; }
+.brain-empty p { font-size: 12.5px; color: var(--dim); line-height: 1.9; }
+.brain-empty code { color: var(--teal); }
+.brain-empty-btns { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
+.bmsg { max-width: 82%; display: flex; flex-direction: column; gap: 4px; }
+.bmsg.user { align-self: flex-end; align-items: flex-end; }
+.bmsg.ai { align-self: flex-start; }
+.bmsg-meta { font-size: 10.5px; color: var(--faint); font-family: var(--mono); }
+.bmsg-body {
+  border: 1px solid var(--line-soft); border-radius: 12px; padding: 10px 13px;
+  background: var(--surface-2); font-size: 13px; line-height: 1.75; word-break: break-word;
+}
+.bmsg.user .bmsg-body { background: linear-gradient(135deg, rgba(109, 139, 255, .18), rgba(94, 234, 212, .12)); border-color: rgba(109, 139, 255, .35); white-space: pre-wrap; }
+.bmsg.ai .bmsg-body.rich > :first-child { margin-top: 0; }
+.bmsg.ai .bmsg-body.rich > :last-child { margin-bottom: 0; }
+.bmsg.thinking .bmsg-body { color: var(--dim); }
+.brain-composer { display: flex; gap: 10px; align-items: flex-end; padding: 10px 22px 8px; border-top: 1px solid var(--line-soft); background: var(--surface); }
+.brain-composer textarea {
+  flex: 1; resize: none; min-height: 46px; max-height: 180px; padding: 11px 13px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px;
+  color: var(--text); font: inherit; font-size: 13px; line-height: 1.6; outline: none;
+}
+.brain-composer textarea:focus { border-color: rgba(167, 139, 250, .6); box-shadow: 0 0 0 3px rgba(167, 139, 250, .12); }
+.brain-composer .send-btn { height: 46px; }
+.brain-foot { display: flex; align-items: center; gap: 10px; padding: 0 22px 10px; font-size: 10.5px; color: var(--faint); }
+/* 链接窗口里的大脑卡：沿用站点卡的视觉，但类名独立（不参与站点计数/回归断言） */
+.brain-pcard {
+  border: 1px solid rgba(167, 139, 250, .3); border-radius: 14px;
+  background: linear-gradient(135deg, rgba(167, 139, 250, .08), transparent 45%), var(--surface-2);
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.brain-pcard .pcard-top { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.brain-pcard .pavatar { background: var(--hue, #a78bfa); }
+.brain-pcard .pname { font-weight: 600; font-size: 13px; }
+.brain-pcard .pstate { margin-left: auto; font-size: 11px; color: var(--faint); display: inline-flex; align-items: center; gap: 5px; }
+.brain-pcard .pstate i { width: 7px; height: 7px; border-radius: 50%; background: #3a4258; }
+.brain-pcard .pstate.s-ready { color: var(--ok); } .brain-pcard .pstate.s-ready i { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.brain-pcard .pstate.s-error { color: var(--danger); } .brain-pcard .pstate.s-error i { background: var(--danger); }
+.brain-pcard .pcard-detail { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.brain-pcard .focus-tag { font-size: 10.5px; color: #c4b5fd; }
+.brain-pcard .brain-model { font-size: 10.5px; color: var(--faint); }
+
+/* ================= 通用右键菜单 ================= */
+.ctx-menu {
+  position: fixed; z-index: 9999; min-width: 196px; max-width: 320px;
+  padding: 6px; border: 1px solid var(--line); border-radius: 12px;
+  background: rgba(21, 26, 41, .98); backdrop-filter: blur(12px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .55), 0 0 0 1px rgba(109, 139, 255, .08) inset;
+  animation: ctx-in .12s ease both;
+}
+@keyframes ctx-in { from { opacity: 0; transform: translateY(-3px) scale(.985); } to { opacity: 1; transform: none; } }
+.ctx-item {
+  width: 100%; display: flex; align-items: center; gap: 9px;
+  padding: 8px 10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.ctx-item:hover, .ctx-item:focus-visible { background: rgba(109, 139, 255, .14); outline: none; }
+.ctx-item:disabled { color: var(--faint); cursor: default; background: transparent; }
+.ctx-item.danger { color: var(--danger); }
+.ctx-item.danger:hover, .ctx-item.danger:focus-visible { background: rgba(244, 100, 95, .14); }
+.ctx-label { flex: 1; }
+.ctx-ico { display: inline-flex; color: var(--faint); }
+.ctx-hint { font-size: 10px; color: var(--faint); }
+.ctx-sep { height: 1px; margin: 5px 6px; background: var(--line-soft); }

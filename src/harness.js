@@ -263,7 +263,7 @@
       });
     }
     const running = hxActive.has(round.id + ':' + pid);
-    const p = PROVIDERS.find((x) => x.id === pid);
+    const p = provOf(pid);
     const resumes = steps.filter((s) => s.k === 'resume').length;
     const ph = steps.filter((s) => s.k === 'phase' || s.k === 'resume').length + 1;
     const tn = steps.filter((s) => s.tool).length;
@@ -332,7 +332,7 @@
     if (!round.hx || hxActive.has(key)) return;
     const r = round.replies[pid];
     if (!r || r.status !== 'done') return;
-    const p = PROVIDERS.find((x) => x.id === pid);
+    const p = provOf(pid);
     if (!p) return;
     const aiB = hxAIBackendOf(round);   // FR-3：AI 后端在整轮内固定（round.brain 持久化）
     const steps = round.hx[pid] = round.hx[pid] || [];

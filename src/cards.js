@@ -32,15 +32,31 @@
     ).join('');
     el.innerHTML =
       '<div class="user-msg"><div class="user-bubble">' +
-        '<span class="ub-meta">我 · ' + esc(round.ts) + (round.ctx ? ' · 含共享上下文' + (round.ctxSrc ? '（采纳 ' + esc((PROVIDERS.find((x) => x.id === round.ctxSrc) || {}).name || round.ctxSrc) + '）' : '（仅上一轮问题）') : '') + (round.relay ? ' · 会话接力' : '') + (round.hx ? ' · Harness 执行' : '') + '</span>' +
+        '<span class="ub-meta">我 · ' + esc(round.ts) + (round.ctx ? ' · 含共享上下文' + (round.ctxSrc ? '（采纳 ' + esc((provOf(round.ctxSrc) || {}).name || round.ctxSrc) + '）' : '（仅上一轮问题）') : '') + (round.relay ? ' · 会话接力' : '') + (round.hx ? ' · Harness 执行' : '') + '</span>' +
         esc(round.prompt) +
         (attHtml ? '<span class="ub-atts">' + attHtml + '</span>' : '') +
       '</div></div>' +
       '<div class="replies"></div>';
+    const ub = $('.user-bubble', el);
+    if (ub) ub.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openCtxMenu(e.clientX, e.clientY, [
+        { label: '复制这轮问题', fn: () => navigator.clipboard.writeText(round.prompt || '').then(() => toast('已复制问题', 'ok')) },
+        { label: '填入输入框（修改后重发）', fn: () => {
+          const inp = $('#promptInput');
+          if (!inp) return;
+          inp.value = round.prompt === '(仅附件)' ? '' : (round.prompt || '');
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.focus();
+          switchTab('aggregate');
+          toast('已填入输入框，可修改后发送', 'ok');
+        } }
+      ]);
+    });
     const grid = $('.replies', el);
     cardRefs[round.id] = {};
     Object.keys(round.replies).forEach((pid) => {
-      const p = PROVIDERS.find((x) => x.id === pid);
+      const p = provOf(pid);
       if (!p) return;
       const r = round.replies[pid];
       const card = document.createElement('div');
@@ -80,6 +96,21 @@
         else if (act === 'agent') bridgeToAgent(round, pid);
         else if (act === 'primary') setPrimary(round, pid);
       });
+      // 右键：把卡片底栏高频操作提到菜单里（少移动鼠标找图标）
+      card.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const rNow = round.replies[pid] || {};
+        const can = rNow.status === 'done' && !!rNow.text;
+        openCtxMenu(e.clientX, e.clientY, [
+          { label: '复制回复文本', disabled: !rNow.text, fn: () => { navigator.clipboard.writeText(rNow.text || '').then(() => toast('已复制 ' + p.name + ' 的回复', 'ok')); } },
+          { label: round.primary === pid ? '取消主回复' : '设为主回复', disabled: !can, fn: () => setPrimary(round, pid) },
+          { label: card.classList.contains('expanded') ? '收起全文' : '展开全文', fn: () => { card.classList.toggle('expanded'); syncExpand(round, pid); } },
+          { label: '保存为 PNG 文件', disabled: !rNow.text, fn: () => replyPng(round, pid, true) },
+          { sep: true },
+          { label: '重试这条回复', disabled: !!(RT[pid] && RT[pid].busy), fn: () => retryReply(round, pid) },
+          { label: '送入 Agent 工作台', disabled: !can, fn: () => bridgeToAgent(round, pid) }
+        ]);
+      });
       grid.appendChild(card);
       cardRefs[round.id][pid] = { card, body, rst };
       paintPrimary(round, pid);
@@ -101,7 +132,7 @@
     const refs = cardRefs[round.id] && cardRefs[round.id][pid];
     if (!refs) return;
     const r = round.replies[pid];
-    const p = PROVIDERS.find((x) => x.id === pid);
+    const p = provOf(pid);
     refs.card.className = 'rcard ' + (r.status === 'done' ? 'done' : r.status === 'failed' ? 'failed' : r.status === 'stale' ? 'stale' : 'streaming');
     renderReplyBody(refs.body, r);
     renderHxSteps(round, pid);
@@ -129,7 +160,7 @@
   /* ---- 主回复：每轮选定一条作为下一轮共享上下文的唯一采纳来源 ---- */
   function setPrimary(round, pid) {
     const r = round.replies[pid];
-    const p = PROVIDERS.find((x) => x.id === pid);
+    const p = provOf(pid);
     if (!r || r.status !== 'done' || !r.text) { toast('该回复尚未完成，不能设为主回复', 'warn'); return; }
     round.primary = round.primary === pid ? '' : pid;
     persistHistory();
@@ -152,7 +183,7 @@
     }
   }
   function setDefaultPrimary(pid) {
-    const p = PROVIDERS.find((x) => x.id === pid);
+    const p = provOf(pid);
     defaultPrimary = defaultPrimary === pid ? '' : pid;
     store.set('defaultPrimary', defaultPrimary);
     PROVIDERS.forEach((x) => {
@@ -182,7 +213,7 @@
     if (!$('#ctxToggle').checked) { el.textContent = '上下文已关闭'; el.dataset.state = 'off'; return; }
     const src = ctxSourceOf(prev);
     if (src) {
-      const p = PROVIDERS.find((x) => x.id === src);
+      const p = provOf(src);
       el.textContent = '下一轮采纳 ' + (p ? p.name : src) + (prev.primary ? ' 主回复' : '（默认）');
       el.dataset.state = 'on';
     } else {
@@ -228,7 +259,7 @@
   }
   async function replyPng(round, pid, save) {
     const r = round.replies[pid];
-    const p = PROVIDERS.find((x) => x.id === pid);
+    const p = provOf(pid);
     if (!r || !r.text) { toast('暂无回复内容，无法生成图片', 'warn'); return; }
     const refs = cardRefs[round.id] && cardRefs[round.id][pid];
     const btns = refs ? Array.from(refs.card.querySelectorAll('[data-ra="png"],[data-ra="pngsave"]')) : [];

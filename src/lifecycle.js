@@ -223,20 +223,33 @@
     if (sending) { toast('上一轮仍在生成中，请稍候', 'warn'); return; }
     const prompt = (rawPrompt || '').trim();
     if (!prompt && !atts.length) { toast('先输入问题或添加附件', 'warn'); return; }
-    targets = targets || [...joined].filter((id) => PROVIDERS.some((p) => p.id === id));
-    if (!targets.length) { toast('请先在「链接窗口」勾选至少一个「参与聚合」的站点', 'warn'); openLink(); return; }
-    targets.forEach((pid) => banLogCall(pid, 'manual', prompt));   // FR-2a 取证账本：人工发送也入桶
-
+    let siteTargets = targets || [...joined].filter((id) => PROVIDERS.some((p) => p.id === id));
     const prevRound = history.length ? history[history.length - 1] : null;
     const hxOn = $('#hxToggle').checked;
     // FR-3/FR-4：AI 大脑后端预检——不可达本轮自动回退网页协议（round.brain 如实记录实际后端）
+    // 本地大脑是一等参与者：未勾选任何站点时由它直接接管（Harness 开=工具循环，关=普通对话）。
+    const bWants = brainWantsAI();
     let aiCfg = null;
-    if (hxOn && brainWantsAI()) {
+    if (bWants && (hxOn || !siteTargets.length || brainJoinOn())) {
       const bc = brainCfg();
       const pr = await brainProbeUrl(bc.baseURL, 2500);
       if (pr.ok) aiCfg = bc;
-      else toast('大脑后端不可达（' + (brainNormBase(bc.baseURL) || '未配置基地址') + '），本轮回退网页协议模式（Harness 开关不变）', 'warn');
+      else if (hxOn && siteTargets.length) toast('大脑后端不可达（' + (brainNormBase(bc.baseURL) || '未配置基地址') + '），本轮回退网页协议模式（Harness 开关不变）', 'warn');
+      else if (!hxOn && siteTargets.length) toast('本地大脑不可达（' + (brainNormBase(bc.baseURL) || '未配置基地址') + '），本轮仅发送站点', 'warn');
     }
+    let brainHost = false;   // Harness AI 模式的虚拟宿主：没有站点也允许「大脑 + 本机工具」直接跑
+    if (!siteTargets.length) {
+      if (aiCfg) {
+        siteTargets = ['brain']; brainHost = true;
+        toast('未勾选站点：本轮由本地大脑' + (hxOn ? '执行 Harness 循环' : '直接回答'), 'ok');
+      } else {
+        toast(bWants ? '未勾选站点，且本地大脑不可达：请启动 Ollama / 检查大脑配置，或勾选站点' : '请先在「链接窗口」勾选至少一个站点，或配置本地大脑', 'warn', { label: '打开本地大脑', fn: () => switchTab('brain') });
+        openLink(); return;
+      }
+    } else if (!hxOn && aiCfg && brainJoinOn()) {
+      siteTargets = siteTargets.concat(['brain']);   // 显式「参与聚合」：与站点并列回答
+    }
+    siteTargets.forEach((pid) => { if (pid !== 'brain') banLogCall(pid, 'manual', prompt); });   // FR-2a 取证账本：人工发送也入桶（本地大脑无风控）
     const payload = buildPayload(prompt, atts, hxOn ? null : prevRound);
     if (hxOn && !aiCfg) {
       // Harness 模式（网页协议）：附带环境感知 + 工具协议，让 LLM 返回可执行查询命令而非纸面建议
@@ -255,21 +268,25 @@
       atts: atts.map((a) => ({ name: a.name, kind: a.kind, size: a.size, dataUrl: a.kind === 'image' && a.dataUrl && a.dataUrl.length < 400000 ? a.dataUrl : undefined })),
       replies: {}
     };
-    targets.forEach((pid) => { round.replies[pid] = { status: 'queued', text: '' }; });
+    siteTargets.forEach((pid) => {
+      // Harness AI 模式的本地大脑宿主：先落 done 空文，由 hxDrive 直接走原生 tool-calling（不经过网页）
+      round.replies[pid] = { status: (hxOn && aiCfg && pid === 'brain') ? 'done' : 'queued', text: '' };
+    });
     // 上下文账目基准：首轮协议全文长度（站点两侧累积，hxCtxOf 据此累加每步喂入与回复）
-    if (hxOn) targets.forEach((pid) => { round.hxCtx[pid] = payload.text.length; });
+    if (hxOn) siteTargets.forEach((pid) => { round.hxCtx[pid] = payload.text.length; });
     history.push(round);
     renderRound(round, true);
     persistHistory();
 
     sending = true;
     $('#sendBtn').disabled = true;
-    setActivity('send', { icon: ICONS.external, label: '聚合发送', detail: targets.length + ' 个站点生成中', state: 'run', target: { tab: 'aggregate', rid: round.id } });
+    const nSite = siteTargets.filter((pid) => pid !== 'brain').length;
+    setActivity('send', { icon: ICONS.external, label: '聚合发送', detail: (nSite ? nSite + ' 个站点' : '本地大脑') + '生成中', state: 'run', target: { tab: 'aggregate', rid: round.id } });
     const timeoutMs = parseInt($('#timeoutSel').value, 10) * 1000;
-    const jobs = targets.map((pid) => {
-      const p = PROVIDERS.find((x) => x.id === pid);
-      // AI 模式：站点只作 UI host（targets[0]），其余站点普通回复不静默；网页协议模式全部静默等收敛
-      const quiet = !!round.hx && (!aiCfg || pid === targets[0]);
+    const jobs = siteTargets.filter((pid) => pid !== 'brain').map((pid) => {
+      const p = provOf(pid);
+      // AI 模式：站点只作 UI host（首个真实站点），其余站点普通回复不静默；网页协议模式全部静默等收敛
+      const quiet = !!round.hx && (!aiCfg || pid === siteTargets[0]);
       return async () => {
         await ensureBindingNav(pid);
         // Harness 首轮也静默：协议 JSON 不糊上屏，收敛后由 hxDrive 渲染思考/终答
@@ -278,11 +295,13 @@
         if (quiet) { hxQuiet.delete(round.id + ':' + pid); if (round.replies[pid].status !== 'done') updateReplyCard(round, pid); }
       };
     });
+    // 非 Harness 轮：本地大脑显式参与聚合时，与站点并列回答（走 OpenAI 兼容后端，不经网页）
+    if (!round.hx && siteTargets.indexOf('brain') >= 0) jobs.push(() => runBrainPlain(round, payload));
     if ($('#modeSel').value === 'serial') { for (const j of jobs) await j(); }
     else await Promise.all(jobs.map((j) => j()));
     // Harness 轮：回复完成后继续「命令 → 执行 → 回灌 → 终答」循环，期间保持发送锁
     if (round.hx) {
-      if (aiCfg) { const host = targets[0]; if (host) await hxDrive(round, host); }
+      if (aiCfg) { const host = brainHost ? 'brain' : siteTargets[0]; if (host) await hxDrive(round, host); }
       else await hxWait(round);
     }
     sending = false;
@@ -299,22 +318,66 @@
     }
     updateCtxSource();
     const done = Object.values(round.replies).filter((r) => r.status === 'done').length;
-    const failed = targets.length - done;
-    if (done && !failed) toast('本轮完成：' + done + ' 个站点已回复', 'ok');
+    const failed = siteTargets.length - done;
+    const onlyBrain = siteTargets.length === 1 && siteTargets[0] === 'brain';
+    if (done && !failed) toast(onlyBrain ? '本地大脑已完成本轮' : '本轮完成：' + done + ' 个站点已回复', 'ok');
     else if (done) toast(done + ' 个成功，' + failed + ' 个失败（可在卡片上重试）', 'warn');
-    else toast('本轮全部失败：请检查登录状态，或先用演示站点验证', 'err');
+    else toast(onlyBrain ? '本地大脑调用失败：请检查 Ollama 是否启动与大脑配置' : '本轮全部失败：请检查登录状态，或先用演示站点验证', 'err');
     setActivity('send', { icon: ICONS.external, label: '聚合发送', detail: done + ' 成功 / ' + failed + ' 失败', state: done ? (failed ? 'bad' : 'ok') : 'bad', target: { tab: 'aggregate', rid: round.id } });
   }
 
+  /* 本地大脑普通回答（非 Harness）：走 OpenAI 兼容后端，与站点回复共用卡片/主回复/导出。 */
+  async function runBrainPlain(round, payload) {
+    const r = round.replies.brain || (round.replies.brain = { status: 'streaming', text: '' });
+    r.status = 'streaming'; r.text = ''; r.error = '';
+    updateReplyCard(round, 'brain');
+    const cfg = brainCfg();
+    if (cfg.mode !== 'openai' || !brainNormBase(cfg.baseURL)) {
+      r.status = 'failed'; r.error = '本地大脑未配置：请在「账号与同步 → Harness 大脑后端」启用 OpenAI 兼容模式';
+      updateReplyCard(round, 'brain'); persistHistory(); return;
+    }
+    try {
+      const backend = new OpenAICompatBackend(cfg);
+      const msgs = [
+        { role: 'system', content: '你是聚言 PolyChat 的本地大脑（在本机运行的 OpenAI 兼容模型）。回答直接、准确、条理清晰；不确定时如实说明。' },
+        { role: 'user', content: String(payload.text || '') }
+      ];
+      const res = await backend.chat(msgs, { timeoutMs: 300000 });
+      if (!res.ok) throw new Error(res.error || ('HTTP ' + (res.status || '?')));
+      r.text = res.text || '（模型返回空内容）';
+      r.html = mdToHtml(r.text);
+      r.status = 'done';
+    } catch (e) {
+      r.status = 'failed';
+      r.error = '本地大脑调用失败：' + ((e && e.message) || String(e)) + '（检查 Ollama 是否启动 / 基地址与模型名）';
+    }
+    updateReplyCard(round, 'brain');
+    persistHistory();
+  }
+
   async function retryReply(round, pid) {
-    if (RT[pid].busy) { toast('该站点正在生成中', 'warn'); return; }
+    if (pid !== 'brain' && RT[pid] && RT[pid].busy) { toast('该站点正在生成中', 'warn'); return; }
     if (hxActive.has(round.id + ':' + pid)) { toast('该回复的 Harness 循环仍在进行（含待批准），请先完成或停止', 'warn'); return; }
-    const p = PROVIDERS.find((x) => x.id === pid);
+    const p = provOf(pid);
     round.replies[pid] = { status: 'queued', text: '' };
     updateReplyCard(round, pid);
     const prev = history[history.indexOf(round) - 1];
     const attsFull = (round.atts || []).map((a) => ({ ...a, text: a.text }));
     const payload = buildPayload(round.prompt === '(仅附件)' ? '' : round.prompt, attsFull, round.hx ? null : prev);
+    if (pid === 'brain') {
+      if (round.hx) {
+        // Harness 大脑重试：清空步骤，以 round.brain 记录的后端从头再跑（不经过网页）
+        round.hx[pid] = [];
+        round.hxCtx = round.hxCtx || {};
+        round.hxCtx[pid] = String(round.prompt || '').length;
+        round.replies[pid] = { status: 'done', text: '' };
+        updateReplyCard(round, pid); persistHistory();
+        await hxDrive(round, pid);
+        return;
+      }
+      await runBrainPlain(round, payload);
+      return;
+    }
     if (round.hx) {
       round.hx[pid] = [];
       const envLine = await hxEnvLine().catch(() => '');
@@ -513,7 +576,7 @@
       lines.push('## 第 ' + (i + 1) + ' 轮 · ' + r.ts, '', '**我：**', '', r.prompt, '');
       (r.atts || []).forEach((a) => lines.push('> 附件：' + a.name));
       Object.entries(r.replies).forEach(([pid, x]) => {
-        const p = PROVIDERS.find((v) => v.id === pid);
+        const p = provOf(pid);
         lines.push('### ' + (p ? p.name : pid) + (x.status === 'failed' ? '（失败：' + (x.error || '') + '）' : x.status === 'stale' ? '（待更新：历史思考占位）' : ''), '', replyMarkdown(x), '');
         const hs = (r.hx && r.hx[pid]) || [];
         hs.forEach((s, i) => lines.push('> Harness 步骤 ' + (i + 1) + '：' + (s.tool || s.k) +

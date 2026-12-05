@@ -21,7 +21,7 @@
 
 | 文档 | 内容 | 适合谁 |
 | --- | --- | --- |
-| [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
+| [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、本地大脑独立窗口（零站点对话 / 自动接管）、右键快捷菜单、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
 | [02-ollama.md](02-ollama.md) | Ollama 本地部署：安装、启动、拉取小模型、GPU 验证；接入聚言"本地大脑"与 Hermes / OpenCode | 想零成本离线推理的用户 |
 | [03-hermes-opencode.md](03-hermes-opencode.md) | Hermes 与 OpenCode 基础操作；两者与聚言 MCP / 模型池、Ollama 本地模型的对接配置与验证 | 想把聚言挂进 Agent 平台的用户 |
 
@@ -30,6 +30,8 @@
 | 文件 | 内容 |
 | --- | --- |
 | `img/polychat-main.png` | 聚言主界面（聚合对话 + 标签条 + 会话侧栏） |
+| `img/polychat-brain-window.png` | 本地大脑独立窗口（配置摘要 / 本机对话 / 发送区） |
+| `img/polychat-ctx-menu.png` | 回复卡右键快捷菜单 |
 | `img/polychat-acct-mcp.png` | 账号与同步弹层 · MCP 服务开关 / 端点 / 令牌 / 配置示例 |
 | `img/polychat-acct-brain.png` | 账号与同步弹层 · 本地大脑（模式 / 基地址 / 模型 / 探测灯） |
 | `img/polychat-gov.png` | 治理看板（三桶账本、供给统计、站点健康、封禁复盘） |
@@ -45,7 +47,7 @@
 1. 启动聚言，在「链接窗口」里登录并接入 1–2 个免费站点 → [01 · 基本使用](01-polychat.md#基本使用)。
 2. 在聚合对话里发一句话，确认多站回复入列 → [01 · 验证](01-polychat.md#验证).
 3. 打开「账号与同步 → MCP 服务」，复制端点与令牌 → [01 · 作为 MCP 使用](01-polychat.md#作为-mcp-server-使用重点).
-4. 想完全离线 / 不消耗网页额度：装 Ollama 小模型做本地大脑 → [02](02-ollama.md).
+4. 想完全离线 / 不消耗网页额度：装 Ollama 小模型做本地大脑 → [02](02-ollama.md)；配好后可直接用「本地大脑」标签对话，零站点发送也会自动交给它 → [01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)。
 5. 把聚言挂进 Hermes 或 OpenCode → [03](03-hermes-opencode.md).
 
 ## 全局安全约定（所有文档通用）

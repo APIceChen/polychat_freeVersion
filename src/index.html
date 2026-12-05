@@ -76,6 +76,9 @@
       <svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="8" r="2.2" fill="currentColor"/><path d="M8 1.5v2.6M8 11.9v2.6M1.5 8h2.6M11.9 8h2.6M3.4 3.4l1.8 1.8M10.8 10.8l1.8 1.8M12.6 3.4l-1.8 1.8M5.2 10.8l-1.8 1.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       Agent 工作台
     </button>
+    <button class="tab tab-brain" data-tab="brain" title="本地大脑：直接与 Ollama / OpenAI 兼容模型对话，不需要任何网页站点">
+      <span class="tdot" id="brainTabDot"></span>本地大脑
+    </button>
     <!-- 站点 tab 动态生成 -->
   </nav>
   <button class="tab-scroll" id="tabScrollR" title="向右滚动标签" aria-label="向右滚动标签">
@@ -313,6 +316,43 @@
               <span>运行</span>
             </button>
           </div>
+        </div>
+      </div>
+
+      <!-- 本地大脑：独立对话窗口（Ollama / OpenAI 兼容，无需网页站点） -->
+      <div class="view brain-view" id="brainView">
+        <div class="brain-head">
+          <span class="brain-hero-ico" aria-hidden="true">AI</span>
+          <div class="brain-head-main">
+            <h3>本地大脑 · 独立窗口</h3>
+            <p>直接与 Ollama / OpenAI 兼容模型对话：不登录网页、不依赖「链接窗口」里的站点，也不产生付费 API 费用。</p>
+          </div>
+          <span class="flex-sp"></span>
+          <button class="btn ghost small" id="brainWinProbe" title="检测当前基地址是否可用">检测连接</button>
+          <button class="btn ghost small" id="brainWinCfg" title="打开「账号与同步 → Harness 大脑后端」">配置大脑</button>
+        </div>
+        <div class="brain-meta" id="brainWinMeta"></div>
+        <div class="brain-chat" id="brainChat" aria-live="polite">
+          <div class="brain-empty" id="brainEmpty">
+            <h4>本地模型已就位后，这里就是它自己的窗口</h4>
+            <p>在「配置大脑」里选择模式 <code class="mono">OpenAI 兼容</code>，基地址 <code class="mono">http://127.0.0.1:11434/v1</code>，模型如 <code class="mono">qwen2.5:3b</code>。<br>之后无需勾选任何站点：聚合发送会直接交给本地大脑；本页也可以独立对话。</p>
+            <div class="brain-empty-btns">
+              <button class="btn primary small" id="brainEmptyCfg">配置本地模型</button>
+              <button class="btn ghost small" id="brainEmptyProbe">检测 Ollama</button>
+            </div>
+          </div>
+        </div>
+        <div class="brain-composer">
+          <textarea id="brainInput" rows="2" placeholder="和本地模型对话…（Ctrl+Enter 发送，Shift+Enter 换行；无需选择站点）"></textarea>
+          <button class="send-btn" id="brainSend" title="发送到本地大脑 (Ctrl+Enter)">
+            <svg viewBox="0 0 20 20" width="17" height="17"><path d="M3 10h13M11 4.5 16.5 10 11 15.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>发送</span>
+          </button>
+        </div>
+        <div class="brain-foot">
+          <span id="brainFootMeta">仅在本机运行 · 对话保存在本机</span>
+          <span class="flex-sp"></span>
+          <button class="btn ghost small" id="brainClearChat" title="清空这个窗口里的本地对话（不影响聚合会话）">清空本地对话</button>
         </div>
       </div>
 
@@ -755,6 +795,9 @@
 
 <div class="toast-zone" id="toastZone"></div>
 
+<!-- 通用右键菜单：回复卡 / 会话 / 站点标签 / 本地大脑 -->
+<div class="ctx-menu" id="ctxMenu" hidden role="menu" aria-label="右键菜单"></div>
+
 <!-- 治理看板（FR-5）：三桶账本 + 供给缓存/排队 + 站点健康 + 封禁复盘 -->
 <div class="modal-scrim" id="govScrim" hidden>
   <div class="relay-modal gov-modal" role="dialog" aria-modal="true" aria-label="治理看板">
@@ -810,6 +853,7 @@
 <script src="relay.js"></script>
 <script src="memory.js"></script>
 <script src="backend.js"></script>
+<script src="brainwin.js"></script>
 <script src="harness.js"></script>
 <script src="agent.js"></script>
 <script src="account.js"></script>

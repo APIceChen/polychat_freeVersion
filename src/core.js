@@ -2,6 +2,10 @@
  * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
 'use strict';
   const { PROVIDERS, guestSend, guestPoll, guestRestrict, guestScrape, guestInlineImages, guestConvInfo, guestHistory } = window.PolyAdapters;
+  /* 本地大脑（Ollama / 任意 OpenAI 兼容后端）是虚拟参与者：没有 webview、不需要登录，
+     但和真实站点一样拥有回复卡 / 主回复 / Harness 步骤轨 / 导出。id 固定为 'brain'，不进入 PROVIDERS（避免站点列表/接力/关联污染）。 */
+  const BRAIN_PROV = { id: 'brain', name: '本地大脑', short: 'AI', hue: '#a78bfa', local: true, virtual: true, loginHosts: [], composer: [], send: [], stop: [], response: [], enterToSend: false };
+  const provOf = (pid) => (pid === 'brain' ? BRAIN_PROV : PROVIDERS.find((p) => p.id === pid));
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
