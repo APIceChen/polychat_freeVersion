@@ -42,6 +42,8 @@
 | `img/hermes-mcp.png` | Hermes Dashboard · MCP 页（polychat 已连接） |
 | `img/opencode-session.png` | OpenCode Web · 会话页 |
 | `img/opencode-models.png` | OpenCode Web · 模型下拉（搜索 polychat 命中供给组） |
+| `img/openwebui-models.png` | Open WebUI 模型下拉（本地双基座 + 聚言 `polychat-web` 同列） |
+| `img/openwebui-chat.png` | Open WebUI 选择 `qwen3:8b` 的本地对话（真实本机推理） |
 
 ## 十分钟上手路径
 

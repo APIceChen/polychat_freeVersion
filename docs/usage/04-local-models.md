@@ -82,6 +82,10 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 
 验证：在 `本地大脑` 标签发一句短问能收到回复；Harness 开时问"用 sys.info 查看本机信息并总结"，步骤轨应出现 `sys.info` 工具步骤并收敛终答（实测 `[tool, final]`）。
 
+本地大脑独立窗口不依赖「链接窗口」里的任何站点，模型选 `qwen3:8b` 时状态行显示「就绪」与 `http://127.0.0.1:11434/v1`：
+
+![本地大脑独立窗口：qwen3:8b 本机回复，无需选择站点](img/polychat-brain-window.png)
+
 ## 5 · Hermes：主用聚言 + Ollama 回退
 
 配置：`%LOCALAPPDATA%\hermes\config.yaml`。
@@ -111,6 +115,10 @@ mcp_servers:
     connect_timeout: 30
     skip_preflight: true
 ```
+
+MCP 页应显示 `polychat` 已连接、工具数为 5：
+
+![Hermes MCP 页：polychat 已连接 5 tools](img/hermes-mcp.png)
 
 改完**重启 dashboard**（不热加载）。启动：
 
@@ -179,6 +187,8 @@ curl -s http://127.0.0.1:41730/global/config
 
 Open WebUI 提供一个浏览器界面，避免只用命令行和 Ollama 对话；本机同时把它接到 Ollama（原生）与聚言 `/v1`（OpenAI 连接），因此模型列表里既有 `qwen3:8b` / `qwen2.5-coder:7b`，也有 `polychat-web`。
 
+![Open WebUI 模型下拉：本地双基座与聚言 polychat-web 同列](img/openwebui-models.png)
+
 ### 7.1 安装（本机实测路径）
 
 ```powershell
@@ -226,11 +236,19 @@ $env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
 - `polychat-web` 来自 OpenAI 连接（聚言 `/v1`），会真实发送网页端站点；
 - 日常离线问答优先选本地模型，避免消耗网页额度。
 
+实测本地对话：模型选 `qwen3:8b` 后发送中文问题，页面显示「思考用时」并返回本机推理结果（未经过任何网页站点）：
+
+![Open WebUI 选择 qwen3:8b 完成一次本地对话](img/openwebui-chat.png)
+
 > 模型列表里没有 `polychat-web` 时，检查聚言「账号与同步 → MCP 服务」里的「OpenAI 兼容供给端点（/v1）」是否开启，以及 `OPENAI_API_KEYS` 是否为当前令牌。
 
 也可以直接双击仓库根目录 `启动本地服务.bat`，它会带好以上环境并启动。
 
 ## 8 · 配置文件与令牌总表
+
+令牌与两个端点（MCP `/mcp`、OpenAI `/v1`）都在聚言「账号与同步 → MCP 服务」里查看/复制，下表的各消费方都从这里取材：
+
+![账号与同步 · MCP 服务：端点、令牌与配置示例](img/polychat-acct-mcp.png)
 
 | 消费方 | 配置文件 / 位置 | 关键字段 | 轮换令牌后 |
 | --- | --- | --- | --- |

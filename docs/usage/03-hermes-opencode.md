@@ -223,6 +223,10 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 
 联动关系：聚言是中枢（MCP 工具 + 网页模型池供给）；Hermes 主用聚言、Ollama 兜底；OpenCode 同时挂了聚言与 Ollama；Open WebUI 里既能直接聊 Ollama 的 `qwen3:8b` / `qwen2.5-coder:7b`，也能选 `polychat-web`。各平台的完整字段、Open WebUI 环境变量与验证命令见 [04 · 本地模型配置](04-local-models.md)。聚言令牌轮换后，按 §4 同步三处（Hermes、OpenCode、Open WebUI 启动环境），再重启对应服务。
 
+Open WebUI 打开后的模型下拉实测同时列出聚言供给与两个本地基座：
+
+![Open WebUI 模型下拉：聚言 polychat-web 与本地基座同列](img/openwebui-models.png)
+
 ## 返回
 
 - [README · 文档地图](README.md) · [01 · 聚言本体与 MCP](01-polychat.md) · [02 · Ollama](02-ollama.md)
