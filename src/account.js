@@ -134,6 +134,8 @@
     Promise.all([paintAccount(), paintRecord()]).then(() => { panel.scrollTop = 0; });
   });
   $('#acctClose').addEventListener('click', () => { $('#acctScrim').hidden = true; });
+  const acctX = $('#acctCloseTop');
+  if (acctX) acctX.addEventListener('click', () => { $('#acctScrim').hidden = true; });
   $('#acctScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) $('#acctScrim').hidden = true; });
   $('#acctSaveNow').addEventListener('click', async () => {
     clearTimeout(vaultTimer);
