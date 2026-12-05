@@ -1,8 +1,8 @@
 # 02 · Ollama 本地部署与启动（聚言本地大脑 / 平台本地模型）
 
-> 前置：Windows 10/11 x64 · 独立显卡（实测 NVIDIA RTX 5060 8GB；无 GPU 也可 CPU 跑 3B 小模型，速度较慢）· 约 3GB 磁盘空间。
+> 前置：Windows 10/11 x64 · 独立显卡（实测 NVIDIA RTX 5060 8GB；无 GPU 也可 CPU 跑小模型，速度较慢）· 约 10GB 磁盘空间（两套基座）。
 > 本篇无界面截图（命令行操作），所有命令均在本机实测通过；输出示例为实测值。
-> 实测版本：Ollama **0.33.3** · 模型 **qwen2.5:3b**（1.93GB，100% GPU）。
+> 实测版本：Ollama **0.33.3** · 基座 **qwen3:8b**（主力对话）+ **qwen2.5-coder:7b**（写代码）。
 
 ## 为什么需要本地模型
 
@@ -45,43 +45,51 @@ curl -s http://127.0.0.1:11434/api/tags
 
 连接被拒绝 = 服务没起：先 `ollama serve` 或检查托盘。
 
-## 步骤 3 · 拉取并试跑小模型
+## 步骤 3 · 拉取并试跑基座模型
 
-RTX 5060 8GB 选 3B 级量化模型最稳（显存占用约 2–3GB，留余量给桌面与浏览器）：
+本机采用两套基座，按任务分工；8GB 显存**一次只驻留一个**（同时加载会换载，不要当双模型常驻用）：
+
+| 角色 | 模型 | 本机实测显存 | 说明 |
+| --- | --- | --- | --- |
+| 主力对话 | `qwen3:8b` | 5.6GB · 100% GPU | 日常问答、写作、翻译、资料整理；支持思考模式 |
+| 写代码 | `qwen2.5-coder:7b` | 4.7GB · 100% GPU | 代码生成、审查与重构 |
 
 ```bash
-ollama pull qwen2.5:3b      # 实测下载 1.93GB
-ollama run qwen2.5:3b       # 交互试跑；输入 /bye 退出
+ollama pull qwen3:8b             # 下载约 5.2GB
+ollama pull qwen2.5-coder:7b     # 下载约 4.7GB
+ollama run qwen3:8b              # 交互试跑；输入 /bye 退出
 ```
+
+> 显存 ≤4GB 的机器可退回 `qwen2.5:3b`（1.93GB）作为轻量备用，聚言侧配置方式完全相同。
 
 GPU 验证（另开一个终端，在模型加载后执行）：
 
 ```bash
 ollama ps
-# NAME           ID              SIZE      PROCESSOR    UNTIL
-# qwen2.5:3b     xxxxxxxxxxxx    2.4 GB    100% GPU     4 minutes from now
+# NAME        ID              SIZE      PROCESSOR    CONTEXT    UNTIL
+# qwen3:8b    500a1f067a9f    5.6 GB    100% GPU     4096       4 minutes from now
 ```
 
-`PROCESSOR` 列 `100% GPU` 即全量进显存（本机实测值）；若显示 CPU/混合，说明显存不足或驱动过旧。
+`PROCESSOR` 列 `100% GPU` 即全量进显存（本机实测值）；若显示 CPU/混合，说明显存不足或驱动过旧。切换基座后旧模型会在空闲期自动卸载，新模型按需装载：Qwen3 首次换载 + 思考会让首答明显变慢（本机冷启动短问约 40 秒），模型温热后同问约 4 秒；Harness 一轮工具循环实测约 13 秒；Coder 基座代码短答约 7 秒。追求短问速度可切到 Coder 基座或直接使用 `qwen2.5:3b`。
 
 OpenAI 兼容接口自检（聚言 / Hermes / OpenCode 走的都是这条路）：
 
 ```bash
 curl -s http://127.0.0.1:11434/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"用一句话回答：2+2等于几？"}]}'
+  -d '{"model":"qwen3:8b","messages":[{"role":"user","content":"用一句话回答：2+2等于几？"}]}'
 ```
 
-期望：标准 OpenAI 形状 JSON，`choices[0].message.content` 含回答；无需任何 Key。
+期望：标准 OpenAI 形状 JSON，`choices[0].message.content` 含回答；无需任何 Key。写代码基座把 `model` 换成 `qwen2.5-coder:7b` 即可。
 
 ## 步骤 4 · 接入聚言本地大脑
 
 1. 聚言顶栏 `账号与同步` → 「Harness 大脑后端（模型后端）」。
-2. 模式选 `openai`；基地址填 `http://127.0.0.1:11434/v1`；模型填 `qwen2.5:3b`；Key 留空。
-3. 点 `重新探测`：`Ollama·11434` 灯变绿（界面见 [01 · 本地大脑](01-polychat.md#本地大脑harness-后端) 截图）。
+2. 模式选 `openai`；基地址填 `http://127.0.0.1:11434/v1`；模型填 `qwen3:8b`；Key 留空。表单里的 `预设` 两个按钮可一键填入 `qwen3:8b` / `qwen2.5-coder:7b`，当前生效项高亮；也可以右键 `本地大脑` 标签直接切换。
+3. 点 `重新探测`：`Ollama·11434` 灯变绿（界面见 [01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端) 截图）。
 4. Agent 工作台选该大脑运行一个巡检目标演练。
 
-验证（本机实测）：Harness 循环步骤序列为 `[tool, tool, final]`——原生 tool-calling 生效，零协议重试；后端不可达时本轮自动回退网页协议模式。
+验证（本机实测）：Harness 循环出现 `sys.info` 工具步骤并收敛为终答（如 `[tool, final]`）——原生 tool-calling 生效，零协议重试；后端不可达时本轮自动回退网页协议模式。
 
 ## 步骤 5 · 接入 Hermes / OpenCode（可选）
 
@@ -93,22 +101,25 @@ Hermes `%LOCALAPPDATA%\hermes\config.yaml`：
 model:
   provider: custom
   base_url: http://127.0.0.1:11434/v1
-  default: qwen2.5:3b
+  default: qwen3:8b
   api_key: ollama            # Ollama 不校验 Key，占位即可
 ```
 
-OpenCode `~/.config/opencode/opencode.json` 的 `provider` 段追加：
+OpenCode `~/.config/opencode/opencode.json` 的 `provider` 段追加（两个基座都列进去）：
 
 ```json
 "ollama": {
   "npm": "@ai-sdk/openai-compatible",
   "name": "Ollama 本地",
   "options": { "baseURL": "http://127.0.0.1:11434/v1", "apiKey": "ollama" },
-  "models": { "qwen2.5:3b": { "name": "qwen2.5:3b（本地 GPU）" } }
+  "models": {
+    "qwen3:8b": { "name": "Qwen3 8B（主力对话）" },
+    "qwen2.5-coder:7b": { "name": "Qwen2.5-Coder 7B（写代码）" }
+  }
 }
 ```
 
-改完**重启对应服务**（两者不热加载配置）。在模型选择器里选 `qwen2.5:3b` 后对话即走本机 GPU，不触碰任何网页端站点——演练 / 回归测试的安全默认。
+改完**重启对应服务**（两者不热加载配置）。在模型选择器里选 `qwen3:8b` 做日常问答、选 `qwen2.5-coder:7b` 写代码，对话即走本机 GPU，不触碰任何网页端站点——演练 / 回归测试的安全默认。
 
 > 诚实标注：聚言 brain=openai/11434 链路已本机实测；Hermes / OpenCode 挂 Ollama 为标准 OpenAI 兼容配置示例，未在本机逐一对练。
 
@@ -117,13 +128,15 @@ OpenCode `~/.config/opencode/opencode.json` 的 `provider` 段追加：
 | 症状 | 原因与处置 |
 | --- | --- |
 | 聚言探测灯红 / curl 连接拒绝 | `ollama serve` 没起或托盘已 Quit；先起服务再点 `重新探测` |
-| `model not found` | 模型名必须**带 tag 全名**（`qwen2.5:3b`，不是 `qwen2.5`）；`ollama list` 核对 |
+| `model not found` | 模型名必须**带 tag 全名**（`qwen3:8b`，不是 `qwen3`；`qwen2.5-coder:7b` 同理）；`ollama list` 核对 |
 | 拉取超时 / 断流 | 网络受限换镜像源安装包与模型分发；或 `ollama pull` 重试（断点续传） |
-| `ollama ps` 显示 CPU | 显存不足（换更小量化）或 NVIDIA 驱动过旧；3B-q4 在 8GB 卡上应 100% GPU |
+| `ollama ps` 显示 CPU | 显存不足（换更小量化或 `qwen2.5:3b`）或 NVIDIA 驱动过旧；8B/7B q4 在 8GB 卡上应 100% GPU |
+| 切换基座后首条很慢 | 正常：旧模型卸载 + 新模型加载，Qwen3 还要先思考（实测冷启动短问约 40 秒）；`ollama ps` 可看当前驻留模型 |
+| 双模型同时用卡顿 | 8GB 显存装不下两套 8B 级模型；由 Ollama 换载，或一次只配一个基座 |
 | 端口 11434 被占 | 旧 serve 进程残留：任务管理器结束 `ollama.exe` 后重起 |
 | 回答慢 | 首 token 含加载耗时；常驻托盘保持模型温热（`ollama ps` 的 UNTIL 列） |
 
 ## 下一步
 
-- 聚言侧配置细节：[01 · 本地大脑](01-polychat.md#本地大脑harness-后端)
+- 聚言侧配置细节：[01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)
 - 平台侧操作与对接：[03 · Hermes 与 OpenCode](03-hermes-opencode.md)

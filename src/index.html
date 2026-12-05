@@ -335,7 +335,7 @@
         <div class="brain-chat" id="brainChat" aria-live="polite">
           <div class="brain-empty" id="brainEmpty">
             <h4>本地模型已就位后，这里就是它自己的窗口</h4>
-            <p>在「配置大脑」里选择模式 <code class="mono">OpenAI 兼容</code>，基地址 <code class="mono">http://127.0.0.1:11434/v1</code>，模型如 <code class="mono">qwen2.5:3b</code>。<br>之后无需勾选任何站点：聚合发送会直接交给本地大脑；本页也可以独立对话。</p>
+            <p>在「配置大脑」里选择模式 <code class="mono">OpenAI 兼容</code>，基地址 <code class="mono">http://127.0.0.1:11434/v1</code>，模型如 <code class="mono">qwen3:8b</code>（主力）或 <code class="mono">qwen2.5-coder:7b</code>（写代码）。<br>之后无需勾选任何站点：聚合发送会直接交给本地大脑；本页也可以独立对话。</p>
             <div class="brain-empty-btns">
               <button class="btn primary small" id="brainEmptyCfg">配置本地模型</button>
               <button class="btn ghost small" id="brainEmptyProbe">检测 Ollama</button>
@@ -614,7 +614,16 @@
         </div>
         <div class="brain-row">
           <span class="brain-lbl">模型</span>
-          <input id="brainModel" class="mono" placeholder="如 qwen2.5:7b / 网关默认模型">
+          <input id="brainModel" class="mono" placeholder="如 qwen3:8b / qwen2.5-coder:7b / 网关默认模型" list="brainModelPresets">
+          <datalist id="brainModelPresets">
+            <option value="qwen3:8b">主力对话</option>
+            <option value="qwen2.5-coder:7b">写代码专用</option>
+          </datalist>
+        </div>
+        <div class="brain-row">
+          <span class="brain-lbl">预设</span>
+          <button class="btn ghost small brain-preset" data-bmodel="qwen3:8b" title="日常问答、写作、翻译、资料整理（Ollama · RTX 5060 实测全显存）">Qwen3 8B · 主力</button>
+          <button class="btn ghost small brain-preset" data-bmodel="qwen2.5-coder:7b" title="代码生成、审查与重构（切换后本机按需换载，不常驻双模型）">Coder 7B · 写代码</button>
         </div>
         <div class="brain-row">
           <span class="brain-lbl">Key</span>

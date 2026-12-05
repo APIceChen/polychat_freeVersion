@@ -25,6 +25,17 @@
     };
   }
   function brainSetCfg(patch) { store.set('brain', Object.assign(brainCfg(), patch || {})); paintBrainUI(); }
+  /* 选定模型时顺手补齐可用状态：网页协议模式 → openai；空基地址 → 本机 Ollama。 */
+  function brainUseModel(m) {
+    if (!m) return;
+    const cfg = brainCfg();
+    const patch = { model: m };
+    if (cfg.mode !== 'openai') patch.mode = 'openai';
+    if (!brainNormBase(cfg.baseURL)) patch.baseURL = 'http://127.0.0.1:11434/v1';
+    brainSetCfg(patch);
+    const now = brainCfg();
+    toast('本地大脑：' + now.model + ' · ' + (brainNormBase(now.baseURL) || '未配置地址'), 'ok');
+  }
   function brainWantsAI() { return brainCfg().mode === 'openai'; }
   function brainNormBase(u) {
     let s = String(u || '').trim().replace(/\/+$/, '');
@@ -92,6 +103,7 @@
     const sel = $('#brainModeSel'); if (sel) sel.value = cfg.mode;
     const base = $('#brainBase'); if (base && document.activeElement !== base) base.value = cfg.baseURL;
     const mdl = $('#brainModel'); if (mdl && document.activeElement !== mdl) mdl.value = cfg.model;
+    document.querySelectorAll('.brain-preset').forEach((b) => b.classList.toggle('on', !!cfg.model && cfg.model === b.dataset.bmodel));
     const pill = $('#brainPill'); if (pill) pill.textContent = cfg.mode === 'openai' ? 'AI · ' + (cfg.model || '未指定模型') : '网页协议';
     const chipLab = $('#brainChipLabel'); if (chipLab) chipLab.textContent = cfg.mode === 'openai' ? (cfg.model || '未指定模型') : '网页协议';
     const chip = $('#brainChip'); if (chip) {
@@ -121,6 +133,13 @@
     sel.addEventListener('change', () => { brainSetCfg({ mode: sel.value }); if (sel.value === 'openai') brainProbeAndPaint(); });
     $('#brainBase').addEventListener('change', () => brainSetCfg({ baseURL: $('#brainBase').value.trim() }));
     $('#brainModel').addEventListener('change', () => brainSetCfg({ model: $('#brainModel').value.trim() }));
+    document.querySelectorAll('.brain-preset').forEach((b) => {
+      b.addEventListener('click', () => {
+        const m = b.dataset.bmodel || '';
+        if (!m) return;
+        brainUseModel(m);
+      });
+    });
     $('#brainKeySave').addEventListener('click', async () => {
       const v = ($('#brainKey').value || '').trim();
       if (!v) { toast('先输入 Key（本地模型通常无需 Key，可留空）', 'warn'); return; }

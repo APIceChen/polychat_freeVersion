@@ -78,13 +78,13 @@ Hermes 自带一个 OpenAI 兼容代理，可反过来当**聚言的大脑后端
 hermes proxy start        # 监听 127.0.0.1:8645；首次需完成 Nous / xAI OAuth 登录
 ```
 
-聚言侧：`账号与同步 → Harness 大脑后端` 基地址填 `http://127.0.0.1:8645/v1`，探测灯 `Hermes·8645` 变绿（[01 · 本地大脑](01-polychat.md#本地大脑harness-后端)）。
+聚言侧：`账号与同步 → Harness 大脑后端` 基地址填 `http://127.0.0.1:8645/v1`，探测灯 `Hermes·8645` 变绿（[01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)）。
 
 > 端口实证：**9119 是 Dashboard 网关，不是 OpenAI API**；OpenAI 兼容口是 **8645**（`hermes proxy`）。旧资料里的 8642 在本版本不成立。
 
 ### 1.5 Hermes ↔ Ollama
 
-`config.yaml` 的 `model.base_url` 改 `http://127.0.0.1:11434/v1`、`default: qwen2.5:3b`、`api_key: ollama`，重启 dashboard 即走本地 GPU（配置示例见 [02 · 步骤 5](02-ollama.md#步骤-5--接入-hermes--opencode可选)）。MCP 挂载不受影响，可同时保留。
+`config.yaml` 的 `model.base_url` 改 `http://127.0.0.1:11434/v1`、`default: qwen3:8b`、`api_key: ollama`，重启 dashboard 即走本地 GPU（配置示例见 [02 · 步骤 5](02-ollama.md#步骤-5--接入-hermes--opencode可选)）。需要写代码时把 `default` 换成 `qwen2.5-coder:7b` 再重启。MCP 挂载不受影响，可同时保留。
 
 ## 2 · OpenCode
 
@@ -143,7 +143,21 @@ opencode web --port 41730 --hostname 127.0.0.1
 
 ### 2.4 OpenCode ↔ Ollama
 
-`provider` 段追加 `ollama` 组（[02 · 步骤 5](02-ollama.md#步骤-5--接入-hermes--opencode可选)），重启后模型下拉搜 `qwen` 选本地模型，对话零网页消耗。
+`provider` 段追加 `ollama` 组，两个基座都列进去，重启后在模型下拉搜 `qwen` 切换：
+
+```json
+"ollama": {
+  "npm": "@ai-sdk/openai-compatible",
+  "name": "Ollama 本地",
+  "options": { "baseURL": "http://127.0.0.1:11434/v1", "apiKey": "ollama" },
+  "models": {
+    "qwen3:8b": { "name": "Qwen3 8B（主力对话）" },
+    "qwen2.5-coder:7b": { "name": "Qwen2.5-Coder 7B（写代码）" }
+  }
+}
+```
+
+写代码会话选 `qwen2.5-coder:7b`；日常解释、方案讨论选 `qwen3:8b`。两者在 8GB 显存上不常驻并存，切换时 Ollama 自动换载。详细内存与切换说明见 [02 · 步骤 3](02-ollama.md#步骤-3--拉取并试跑基座模型)。
 
 ## 3 · 对接矩阵（谁供给谁）
 
@@ -153,9 +167,10 @@ opencode web --port 41730 --hostname 127.0.0.1
 | 聚言 → Hermes | 模型池 `polychat-web` | `config.yaml · model.base_url=/v1` | ✓ Models 页可见、Chat live |
 | 聚言 → OpenCode | MCP 工具 | `opencode.json · mcp.polychat` | ✓ 工具列表可见 |
 | 聚言 → OpenCode | 模型池 `polychat-web` | `opencode.json · provider.polychat` | ✓ 下拉搜索命中 |
-| Ollama → 聚言 | 大脑后端 openai 模式 | 账号与同步 · 基地址 `11434/v1` | ✓ Harness `[tool,tool,final]` |
+| Ollama → 聚言 | 大脑后端 openai 模式 | 账号与同步 · 基地址 `11434/v1` | ✓ Harness `[tool, final]`（qwen3:8b） |
 | Hermes proxy → 聚言 | 大脑后端 openai 模式 | 基地址 `8645/v1` | ✓ 探测灯绿 |
-| Ollama → Hermes / OpenCode | 本地模型 | 各自 provider 配置 | 配置示例（未逐一对练） |
+| Ollama → OpenCode | 本地基座 `qwen3:8b` / `qwen2.5-coder:7b` | `opencode.json · provider.ollama` | ✓ `opencode models` 已列出两项；网页端重启后可选 |
+| Ollama → Hermes | 本地基座 | `config.yaml · model` | 配置示例（本机未装该配置文件） |
 
 ## 4 · 令牌轮换与客户端重启
 

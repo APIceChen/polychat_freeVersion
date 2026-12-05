@@ -202,13 +202,23 @@
     renderBrainCardNow();
   }
 
+  function switchBrainModel(m) {
+    if (!m) return;
+    if (typeof brainUseModel === 'function') { brainUseModel(m); return; }
+    brainSetCfg({ model: m });
+  }
+
   /* ---------------- 接线 ---------------- */
   (function bindBrainWindow() {
     if (!$('#brainView')) return;
     $('.tab[data-tab="brain"]').addEventListener('click', () => switchTab('brain'));
     $('.tab[data-tab="brain"]').addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      const cur = brainCfg().model;
       openCtxMenu(e.clientX, e.clientY, [
+        { label: (cur === 'qwen3:8b' ? '✓ ' : '') + '模型：Qwen3 8B（主力）', fn: () => switchBrainModel('qwen3:8b') },
+        { label: (cur === 'qwen2.5-coder:7b' ? '✓ ' : '') + '模型：Qwen2.5-Coder 7B（写代码）', fn: () => switchBrainModel('qwen2.5-coder:7b') },
+        { sep: true },
         { label: '检测大脑连接', fn: () => probeBrainWin(false) },
         { label: '打开大脑设置', fn: () => { $('#acctScrim').hidden = false; } },
         { sep: true },
