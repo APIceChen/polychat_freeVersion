@@ -81,7 +81,7 @@ hermes proxy start        # 前台常驻，监听 127.0.0.1:8645
 curl -s http://127.0.0.1:8645/v1/models   # 代理自身可用性
 ```
 
-聚言侧：`账号与同步 → Harness 大脑后端` 基地址填 `http://127.0.0.1:8645/v1`，探测灯 `Hermes·8645` 变绿（[01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)）。未登录或代理未启动时该灯灰显；代理是前台进程，终端关闭后灯会再次变灰。
+聚言侧：`账号与同步 → 模型后端` 展开「高级」，基地址填 `http://127.0.0.1:8645/v1`，再点「测试连接」应返回模型列表。聚言不再单独探测 8645——Hermes 不是必需依赖，只有把它当网关时才需要这一步；未登录或代理未启动时测试会失败，但不影响 Ollama 或其他后端。
 
 > 端口实证：**9119 是 Dashboard 网关，不是 OpenAI API**；OpenAI 兼容口是 **8645**（`hermes proxy`）。旧资料里的 8642 在本版本不成立。`hermes proxy start` 未登录时的实际报错为 `Not logged into Nous Portal. Run 'hermes auth add nous' first.`
 
@@ -171,7 +171,7 @@ opencode web --port 41730 --hostname 127.0.0.1
 | 聚言 → OpenCode | MCP 工具 | `opencode.json · mcp.polychat` | ✓ 工具列表可见 |
 | 聚言 → OpenCode | 模型池 `polychat-web` | `opencode.json · provider.polychat` | ✓ 下拉搜索命中 |
 | Ollama → 聚言 | 大脑后端 openai 模式 | 账号与同步 · 基地址 `11434/v1` | ✓ Harness `[tool, final]`（qwen3:8b） |
-| Hermes proxy → 聚言 | 大脑后端 openai 模式 | 基地址 `8645/v1` | 需 OAuth 登录 + proxy 常驻；未登录则灰显（与 9119 无关） |
+| Hermes proxy → 聚言 | 大脑后端 openai 模式 | 高级 · 基地址 `8645/v1` | 可选；需 OAuth + proxy 常驻，用「测试连接」验证 |
 | Ollama → OpenCode | 本地基座 `qwen3:8b` / `qwen2.5-coder:7b` | `opencode.json · provider.ollama` | ✓ 网页端重启后下拉可选 |
 | Ollama → Hermes | 本地基座（失败回退） | `config.yaml · fallback_providers` | ✓ `hermes fallback list` 显示 qwen3:8b |
 
@@ -197,7 +197,7 @@ opencode web --port 41730 --hostname 127.0.0.1
 | Hermes 401 / 模型不可达 | `api_key` 字面量**优先于** `key_env`：只改环境变量不改字面量无效；两处令牌都要更新 |
 | 改配置不生效 | 两平台均不热加载；重启进程 |
 | 把 9119 当 OpenAI API | 9119 是 Dashboard；OpenAI 兼容口是 `hermes proxy` 的 8645 |
-| 聚言 `Hermes·8645` 灰显 | 8645 没监听：`hermes proxy status` 未登录时先 `hermes auth add nous`（或 `xai`），再 `hermes proxy start` 前台常驻；Dashboard 9119 正常不代表 8645 在跑 |
+| Hermes proxy 8645 连接失败 | 8645 没监听：`hermes proxy status` 未登录时先 `hermes auth add nous`（或 `xai`），再 `hermes proxy start` 前台常驻；Dashboard 9119 正常不代表 8645 在跑。聚言不再自动探测 8645，需在模型后端「测试连接」手动验证 |
 | OpenCode 下拉无 polychat | 服务启动终端缺 `POLYCHAT_TOKEN`；或配置后未重启；下拉搜索框输入 `polychat` 过滤 |
 | 自动化点不开 OpenCode 模型下拉 | 按钮渲染晚需等待；合成 `.click()` 无效，需真实鼠标事件（CDP `Input.dispatchMouseEvent`） |
 | 一对话就消耗网页额度 | 默认模型是 `polychat-web`（真实发送）；演练切 Ollama 模型或只用只读 MCP 工具 |

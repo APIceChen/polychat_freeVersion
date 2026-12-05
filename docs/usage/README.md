@@ -33,8 +33,8 @@
 | `img/polychat-main.png` | 聚言主界面（聚合对话 + 标签条 + 会话侧栏） |
 | `img/polychat-brain-window.png` | 本地大脑独立窗口（配置摘要 / 本机对话 / 发送区） |
 | `img/polychat-ctx-menu.png` | 回复卡右键快捷菜单 |
-| `img/polychat-acct-mcp.png` | 账号与同步弹层 · MCP 服务开关 / 端点 / 令牌 / 配置示例 |
-| `img/polychat-acct-brain.png` | 账号与同步弹层 · 本地大脑（模式 / 基地址 / 模型 / 两个基座预设 / 探测灯） |
+| `img/polychat-acct-mcp.png` | 账号与同步 · 运行状态 + 本机服务卡片（MCP/供给开关、端点、令牌、示例） |
+| `img/polychat-acct-brain.png` | 账号与同步 · 运行状态 + 模型后端卡片（预设、测试连接、高级折叠） |
 | `img/polychat-gov.png` | 治理看板（三桶账本、供给统计、站点健康、封禁复盘） |
 | `img/polychat-harness.png` | Agent 工作台（Harness 循环 timeline） |
 | `img/hermes-chat.png` | Hermes Dashboard · Chat 页 |

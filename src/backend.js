@@ -1,9 +1,9 @@
 /* 聚言 PolyChat — Harness 大脑后端抽象（FR-3/FR-4）：ModelBackend 基类 + WebProtocol/OpenAICompat 子类
- * + 类型注册表（延续 SiteAdapter 插件思想）+ baseURL 归一化 + Ollama/Hermes 探测 + 配置 UI 接线。
+ * + 类型注册表（延续 SiteAdapter 插件思想）+ baseURL 归一化 + Ollama 探测 + 配置 UI 接线。
  * classic script：与其余 src/*.js 共享全局词法作用域；Key 只进主进程 safeStorage 保险箱（brain.vault），不进 localStorage。 */
 'use strict';
   const BRAIN_MODES = ['web', 'openai'];
-  const BRAIN_PROBE_PORT = { ollama: 11434, hermes: 8645 };   // 0.19.0 实测：OAI 兼容面是 hermes proxy（默认 8645）；9119 是 dashboard 网关
+  const BRAIN_PROBE_PORT = { ollama: 11434 };   // 只探测本机 Ollama；Hermes 不是必需依赖，不再做 8645 探测
   /* OpenAI tools 的函数名不允许点号（fs.list），这里做双向映射 */
   const BRAIN_TOOL_MAP = { fs_list: 'fs.list', fs_read: 'fs.read', fs_write: 'fs.write', shell_exec: 'shell.exec', sys_info: 'sys.info' };
   const BRAIN_TOOL_BACK = Object.fromEntries(Object.entries(BRAIN_TOOL_MAP).map(([k, v]) => [v, k]));
@@ -92,9 +92,31 @@
   async function brainProbeAll() {
     const ov = store.get('brainProbePorts', null) || {};
     const pO = Number(ov.ollama || BRAIN_PROBE_PORT.ollama);
-    const pH = Number(ov.hermes || BRAIN_PROBE_PORT.hermes);
-    const [ollama, hermes] = await Promise.all([brainProbeUrl('127.0.0.1:' + pO, 2500), brainProbeUrl('127.0.0.1:' + pH, 2500)]);
-    return { ollama: Object.assign({ port: pO }, ollama), hermes: Object.assign({ port: pH }, hermes) };
+    const ollama = await brainProbeUrl('127.0.0.1:' + pO, 2500);
+    return { ollama: Object.assign({ port: pO }, ollama) };
+  }
+  /* ---------------- 账号弹层：运行状态总览 + 卡片跳转 ---------------- */
+  function setAcctStat(id, tone, value, note) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('on', 'warn', 'off');
+    if (tone) el.classList.add(tone);
+    const v = el.querySelector('.acct-stat-v');
+    if (v) v.textContent = value || '—';
+    const n = el.querySelector('.acct-stat-n');
+    if (n && note != null) n.textContent = note;
+  }
+  function stampAcctStatus() {
+    const el = document.getElementById('acctStatusTime');
+    if (el) el.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  }
+  function openAcctCard(name) {
+    const map = { svc: 'acctCardSvc', brain: 'acctCardBrain', account: 'acctCardAccount' };
+    const el = document.getElementById(map[name]);
+    if (!el) return;
+    document.querySelectorAll('details.acct-card').forEach((o) => { if (o !== el) o.open = false; });
+    el.open = true;
+    if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   /* ---------------- UI ---------------- */
   let brainProbeCache = null;
@@ -104,28 +126,38 @@
     const base = $('#brainBase'); if (base && document.activeElement !== base) base.value = cfg.baseURL;
     const mdl = $('#brainModel'); if (mdl && document.activeElement !== mdl) mdl.value = cfg.model;
     document.querySelectorAll('.brain-preset').forEach((b) => b.classList.toggle('on', !!cfg.model && cfg.model === b.dataset.bmodel));
-    const pill = $('#brainPill'); if (pill) pill.textContent = cfg.mode === 'openai' ? 'AI · ' + (cfg.model || '未指定模型') : '网页协议';
+    const host = (cfg.baseURL || '').replace(/^https?:\/\//i, '').replace(/\/v1\/?$/i, '');
+    const pill = $('#brainPill');
+    if (pill) {
+      pill.textContent = cfg.mode === 'openai' ? 'AI · ' + (cfg.model || '未指定模型') : '网页协议';
+      pill.className = 'pill ' + (cfg.mode === 'openai' ? 'ok' : 'info');
+    }
     const chipLab = $('#brainChipLabel'); if (chipLab) chipLab.textContent = cfg.mode === 'openai' ? (cfg.model || '未指定模型') : '网页协议';
     const chip = $('#brainChip'); if (chip) {
       chip.title = '当前 Harness 推理后端：' + (cfg.mode === 'openai' ? 'OpenAI 兼容（' + (brainNormBase(cfg.baseURL) || '未配置地址') + '）' : '免费网页站点（协议模式）') + '。点击配置。';
     }
-    const dot = (el, pr, name) => {
-      if (!el) return;
-      el.className = 'brain-dot' + (pr ? (pr.ok ? ' ok' : ' bad') : '');
-      el.title = pr ? (name + (pr.ok ? ' 可用（' + pr.ms + 'ms' + ((pr.models || []).length ? ' · ' + (pr.models || []).slice(0, 3).join(', ') : '') + '）' : ' 不可用：' + (pr.error || ('HTTP ' + pr.status)))) : name + ' 未探测';
-    };
-    dot($('#brainDotOllama'), brainProbeCache && brainProbeCache.ollama, 'Ollama');
-    dot($('#brainDotHermes'), brainProbeCache && brainProbeCache.hermes, 'Hermes');
+    const brief = $('#acctBrainBrief');
+    if (brief) brief.textContent = cfg.mode === 'openai' ? (/127\.0\.0\.1:11434/.test(host) ? '本地 Ollama' : (host || '未配置地址')) : '网页协议 · 免费站点池';
+    const now = $('#brainNowText');
+    if (now) now.textContent = cfg.mode === 'openai' ? ('当前：OpenAI 兼容 · ' + (cfg.model || '未指定模型') + (host ? ' @ ' + host : '')) : '当前：网页协议（免费站点池）';
+    const prO = brainProbeCache && brainProbeCache.ollama;
+    const dot = $('#brainDotOllama');
+    if (dot) {
+      dot.className = 'brain-dot' + (prO ? (prO.ok ? ' ok' : ' bad') : '');
+      dot.title = prO ? ('Ollama' + (prO.ok ? ' 可用（' + prO.ms + 'ms' + ((prO.models || []).length ? ' · ' + (prO.models || []).slice(0, 3).join(', ') : '') + '）' : ' 不可用：' + (prO.error || ('HTTP ' + prO.status)))) : 'Ollama 未探测';
+    }
+    setAcctStat('acctStatOllama', prO ? (prO.ok ? 'on' : 'off') : '', prO ? (prO.ok ? '已连接' : '未连接') : '未检测', 'Ollama · ' + (prO ? prO.port : BRAIN_PROBE_PORT.ollama));
+    const localBrain = cfg.mode === 'openai' && /127\.0\.0\.1:11434/.test(host);
+    setAcctStat('acctStatBrain', localBrain ? (prO && prO.ok ? 'on' : 'off') : '', cfg.mode === 'openai' ? (cfg.model || '未指定模型') : '网页协议', cfg.mode === 'openai' ? (host || '未配置地址') : '免费站点池');
     // 本地大脑独立窗口 / 链接窗口大脑卡同步刷新（brainwin.js 可能尚未加载，运行时再补）
     if (typeof paintBrainWindow === 'function') paintBrainWindow();
     if (typeof renderBrainCardNow === 'function') renderBrainCardNow();
     if (typeof updateSelSummary === 'function') updateSelSummary();
   }
   async function brainProbeAndPaint() {
-    const btn = $('#brainProbe'); if (btn) { btn.disabled = true; btn.textContent = '探测中…'; }
     try { brainProbeCache = await brainProbeAll(); } catch (_) { brainProbeCache = null; }
     paintBrainUI();
-    if (btn) { btn.disabled = false; btn.textContent = '重新探测'; }
+    stampAcctStatus();
   }
   (function bindBrainUI() {
     const sel = $('#brainModeSel');
@@ -153,21 +185,46 @@
       $('#brainKey').placeholder = '本地模型可留空';
       toast('大脑 Key 已清除', 'warn'); paintBrainUI();
     });
-    $('#brainProbe').addEventListener('click', brainProbeAndPaint);
-    $('#brainProbeRes').addEventListener('click', (e) => {
-      // 点探测结果直接填入可用地址（少打字）
-      const prO = brainProbeCache && brainProbeCache.ollama, prH = brainProbeCache && brainProbeCache.hermes;
-      if (!prO && !prH) return;
-      const pick = (prH && prH.ok) ? '127.0.0.1:' + prH.port : (prO && prO.ok) ? '127.0.0.1:' + prO.port : null;
-      if (!pick) { toast('未探测到可用本地模型服务', 'warn'); return; }
-      const b = brainNormBase(pick);
-      brainSetCfg({ mode: 'openai', baseURL: b });
-      const models = (prH && prH.ok ? prH.models : prO.models) || [];
-      if (models.length && !brainCfg().model) brainSetCfg({ model: models[0] });
-      toast('已填入大脑基地址：' + b, 'ok');
+    $('#brainTest').addEventListener('click', async () => {
+      const res = $('#brainTestRes');
+      const cfg = brainCfg();
+      if (!cfg.baseURL) {
+        if (res) { res.textContent = '未配置基地址'; res.className = 'brain-test-res bad'; }
+        toast('先在高级里填基地址，或点上方本机基座预设', 'warn');
+        return;
+      }
+      if (res) { res.textContent = '检测中…'; res.className = 'brain-test-res'; }
+      const r = await brainProbeUrl(cfg.baseURL, 3000);
+      if (r.ok) {
+        const ms = (r.models || []);
+        if (res) {
+          res.textContent = '已连接 · ' + (ms.length ? ms.slice(0, 3).join(', ') : '模型列表为空') + ' · ' + r.ms + 'ms';
+          res.className = 'brain-test-res ok';
+        }
+        if (cfg.mode === 'openai') setAcctStat('acctStatBrain', 'on', cfg.model || '已连接', 'OpenAI 兼容 · ' + r.ms + 'ms');
+      } else {
+        if (res) { res.textContent = '不可达：' + (r.error || ('HTTP ' + r.status)); res.className = 'brain-test-res bad'; }
+        if (cfg.mode === 'openai') setAcctStat('acctStatBrain', 'off', cfg.model || '不可达', 'OpenAI 兼容');
+      }
+      stampAcctStatus();
+    });
+    const statusRefresh = $('#acctStatusRefresh');
+    if (statusRefresh) statusRefresh.addEventListener('click', () => {
+      if (typeof refreshMcp === 'function') refreshMcp();
+      brainProbeAndPaint();
+    });
+    document.querySelectorAll('.acct-stat[data-open]').forEach((el) => {
+      el.addEventListener('click', () => openAcctCard(el.dataset.open));
+    });
+    // 同一时间只展开一张配置卡，避免账号弹层越拉越长
+    document.querySelectorAll('details.acct-card').forEach((card) => {
+      card.addEventListener('toggle', () => {
+        if (!card.open) return;
+        document.querySelectorAll('details.acct-card').forEach((o) => { if (o !== card) o.open = false; });
+      });
     });
     const chip = $('#brainChip');
-    if (chip) chip.addEventListener('click', () => { $('#acctScrim').hidden = false; brainProbeAndPaint(); });
+    if (chip) chip.addEventListener('click', () => { $('#acctScrim').hidden = false; openAcctCard('brain'); brainProbeAndPaint(); });
     $('#acctBtn').addEventListener('click', () => {
       paintBrainUI();
       // FR-4：打开设置页探测一次（静默、失败仅灰灯）
@@ -182,6 +239,7 @@
     brainCfg, brainSetCfg, brainNormBase, brainProbeUrl, brainProbeAll, brainToolSchemas,
     brainWantsAI, activeBrainBackend, getBrainBackends: () => Array.from(BRAIN_BACKENDS.keys()),
     brainProbeAndPaint, getBrainProbeCache: () => brainProbeCache,
+    setAcctStat, openAcctCard, stampAcctStatus,
     ModelBackend, WebProtocolBackend, OpenAICompatBackend
   };
   let brainAugN = 0;

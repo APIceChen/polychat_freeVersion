@@ -287,6 +287,15 @@
         + (s.lastAt ? ' · 最近 ' + fmtTime(s.lastAt) : '')
         + (Object.keys(s.perTool || {}).length ? ' · ' + Object.entries(s.perTool).map(([k, v]) => k + '×' + v).join('　') : '');
     }
+    if (typeof setAcctStat === 'function') {
+      setAcctStat('acctStatMcp', st.running ? 'on' : (st.enabled ? 'warn' : 'off'),
+        st.running ? '运行中 :' + st.port : (st.enabled ? '启动中' : '未启用'), '5 工具');
+      setAcctStat('acctStatSupply', (st.supply && st.running) ? 'on' : (st.supply ? 'warn' : 'off'),
+        st.supply ? (st.running ? '/v1 已开启' : '启动中') : '未开启', 'polychat-web');
+    }
+    const brief = $('#acctSvcBrief');
+    if (brief) brief.textContent = st.running ? ('5 工具' + (st.supply ? ' · /v1 开' : '')) : 'MCP 未启动';
+    if (typeof stampAcctStatus === 'function') stampAcctStatus();
   }
   async function refreshMcp() {
     try { paintMcp(await window.polychat.mcpStatus()); } catch (_) {}

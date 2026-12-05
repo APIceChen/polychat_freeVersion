@@ -121,6 +121,7 @@
     if (!brainReadyForChat()) {
       toast('先在「配置大脑」里启用 OpenAI 兼容模式并填写基地址/模型', 'warn');
       $('#acctScrim').hidden = false;
+      if (typeof openAcctCard === 'function') openAcctCard('brain');
       return;
     }
     if (input) { input.value = ''; input.style.height = ''; }
@@ -194,7 +195,7 @@
       const act = b && b.dataset.act;
       if (act === 'brainopen') { switchTab('brain'); closeLink(); }
       else if (act === 'brainprobe') probeBrainWin(false);
-      else if (act === 'braincfg') { $('#acctScrim').hidden = false; if (typeof brainProbeAndPaint === 'function') brainProbeAndPaint(); }
+      else if (act === 'braincfg') { $('#acctScrim').hidden = false; if (typeof openAcctCard === 'function') openAcctCard('brain'); if (typeof brainProbeAndPaint === 'function') brainProbeAndPaint(); }
       else { switchTab('brain'); closeLink(); }
     });
     card.querySelector('[data-act="brainjoin"]').addEventListener('change', (e) => setBrainJoin(e.target.checked));
@@ -220,14 +221,14 @@
         { label: (cur === 'qwen2.5-coder:7b' ? '✓ ' : '') + '模型：Qwen2.5-Coder 7B（写代码）', fn: () => switchBrainModel('qwen2.5-coder:7b') },
         { sep: true },
         { label: '检测大脑连接', fn: () => probeBrainWin(false) },
-        { label: '打开大脑设置', fn: () => { $('#acctScrim').hidden = false; } },
+        { label: '打开大脑设置', fn: () => { $('#acctScrim').hidden = false; if (typeof openAcctCard === 'function') openAcctCard('brain'); } },
         { sep: true },
         { label: '清空本地对话', danger: true, fn: clearBrainChat }
       ]);
     });
     $('#brainWinProbe').addEventListener('click', () => probeBrainWin(false));
-    $('#brainWinCfg').addEventListener('click', () => { $('#acctScrim').hidden = false; if (typeof brainProbeAndPaint === 'function') brainProbeAndPaint(); });
-    $('#brainEmptyCfg') && $('#brainEmptyCfg').addEventListener('click', () => { $('#acctScrim').hidden = false; });
+    $('#brainWinCfg').addEventListener('click', () => { $('#acctScrim').hidden = false; if (typeof openAcctCard === 'function') openAcctCard('brain'); if (typeof brainProbeAndPaint === 'function') brainProbeAndPaint(); });
+    $('#brainEmptyCfg') && $('#brainEmptyCfg').addEventListener('click', () => { $('#acctScrim').hidden = false; if (typeof openAcctCard === 'function') openAcctCard('brain'); });
     $('#brainEmptyProbe') && $('#brainEmptyProbe').addEventListener('click', () => probeBrainWin(false));
     $('#brainClearChat').addEventListener('click', clearBrainChat);
     $('#brainSend').addEventListener('click', sendBrainChat);

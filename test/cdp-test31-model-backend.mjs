@@ -102,15 +102,17 @@ check('baseURL 归一化（补 scheme / 补 /v1 / 空串）', A.norm1 === 'http:
 check('工具 schema 五件套（fs_list/fs_read/fs_write/shell_exec/sys_info）', A.schemas.join(',') === 'sys_info,fs_list,fs_read,fs_write,shell_exec', A.schemas.join(','));
 check('大脑后端 UI 就位（模式选择/胶囊/探测灯/pill）', A.ui === true);
 
-// ---------- B. 探测灯：mock 可用=绿，死端口=灰不报错 ----------
-await ev(`localStorage.setItem('pc.brainProbePorts',JSON.stringify({ollama:${mockPort},hermes:1}));true`);
+// ---------- B. 探测：只测本机 Ollama；mock 可用=绿，失败不报错 ----------
+await ev(`localStorage.setItem('pc.brainProbePorts',JSON.stringify({ollama:${mockPort}}));true`);
 await ev(`window.PolyChatDebug.brainProbeAndPaint()`);
-const B = JSON.parse(await ev(`(()=>JSON.stringify({o:document.querySelector('#brainDotOllama').className,h:document.querySelector('#brainDotHermes').className,pc:window.PolyChatDebug.getBrainProbeCache()}))()`));
-check('探测灯：mock(Ollama) 绿 / 死端口(Hermes) 灰且不报错', B.o.includes('ok') && !B.o.includes('bad') && B.h.includes('bad') && B.pc.ollama.ok === true && B.pc.hermes.ok === false, JSON.stringify({ o: B.o, h: B.h }));
+const B = JSON.parse(await ev(`(()=>JSON.stringify({o:document.querySelector('#brainDotOllama').className,pc:window.PolyChatDebug.getBrainProbeCache(),hermesDot:!!document.querySelector('#brainDotHermes'),stat:(document.querySelector('#acctStatOllama .acct-stat-v')||{}).textContent||''}))()`));
+check('探测：mock(Ollama) 绿；Hermes 探测已移除；状态卡同步', B.o.includes('ok') && !B.o.includes('bad') && B.pc.ollama.ok === true && B.hermesDot === false && B.stat === '已连接', JSON.stringify({ o: B.o, h: B.hermesDot, stat: B.stat }));
 
 // ---------- C. Key 保险箱：UI 保存 → vault 回读；localStorage 无明文 ----------
 await realClick('#acctBtn');
 await waitFor(`!document.querySelector('#acctScrim').hidden`, 5000);
+await ev(`(()=>{const d=document.querySelector('#acctCardBrain');if(d)d.open=true;const a=document.querySelector('.brain-adv');if(a)a.open=true;return true})()`);
+await sleep(300);
 await ev(`(()=>{const k=document.querySelector('#brainKey');k.value='sk-suite31-secret-7f3a';k.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
 check('真实点击「保存」Key', await fxClick('#brainKeySave'));
 const C1 = await ev(`window.polychat.brainKeyGet().then(r=>r.key)`);

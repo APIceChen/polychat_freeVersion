@@ -194,7 +194,7 @@
             <label class="switch hx-switch" title="开启后提问附带本机环境感知与工具协议：LLM 返回查询命令 → 本机沙箱执行（只读自动、写入/执行需批准）→ 观察回灌 → 终答。回复不守协议会自动提醒重输出（2 次）；每阶段 4 步，用尽自动压缩上下文续跑，共 3 阶段 / 12 步">
               <input type="checkbox" id="hxToggle"><i></i><span>Harness 执行</span>
             </label>
-            <button class="hx-root" id="brainChip" title="当前 Harness 推理后端。点击配置：网页协议（免费站点）/ OpenAI 兼容（Ollama、Hermes 网关、自备 Key）">
+            <button class="hx-root" id="brainChip" title="当前 Harness 推理后端。点击配置：网页协议（免费站点）/ OpenAI 兼容（Ollama、任意兼容网关、自备 Key）">
               <span>大脑</span><code class="mono" id="brainChipLabel">网页协议</code>
             </button>
             <button class="hx-root" id="hxRootBtn" title="Harness 沙箱工作区根目录：fs.list / fs.read / 写入 / 执行命令都以此为边界。点击可切换到其它盘或目录（如 D:\），重启后保持">
@@ -529,78 +529,86 @@
 <div class="modal-scrim" id="acctScrim" hidden>
   <div class="tuner acct" role="dialog" aria-modal="true">
     <h3>账号与同步<button class="acct-x" id="acctCloseTop" title="关闭（Esc）" aria-label="关闭">✕</button></h3>
-    <p class="tuner-sub">配置、历史与偏好保存在本机加密档案中，每次打开自动恢复；登录会话由各站点独立加密分区持久保存。</p>
+    <p class="tuner-sub">本机服务、模型后端与账号备份集中在这里；卡片可折叠，运行状态常驻顶部。</p>
 
-    <div class="acct-sec">
-      <div class="acct-sec-head"><b>本机档案</b><span class="pill" id="acctEnc">—</span><span class="save-badge" id="saveBadge">尚未保存</span></div>
-      <p class="acct-path mono" id="acctPath">—</p>
-      <div class="acct-counts" id="acctCounts"></div>
-      <div class="acct-btns">
-        <button class="btn ghost small" id="acctSaveNow">立即保存</button>
-        <button class="btn ghost small" id="acctExport">导出备份</button>
-        <button class="btn ghost small" id="acctImport">导入备份</button>
-        <button class="btn ghost small" id="acctRestart" title="保存后重启，验证配置与历史是否完整恢复">重启验证</button>
+    <section class="acct-status" aria-label="运行状态">
+      <div class="acct-status-head">
+        <b>运行状态</b>
+        <span class="acct-status-time" id="acctStatusTime">—</span>
+        <button class="btn ghost small" id="acctStatusRefresh" title="重新读取 MCP/供给状态与本地 Ollama 连通性">刷新</button>
       </div>
-    </div>
+      <div class="acct-status-grid">
+        <button type="button" class="acct-stat" id="acctStatMcp" data-open="svc">
+          <span class="acct-stat-k">MCP 服务</span><b class="acct-stat-v">—</b><em class="acct-stat-n">5 工具</em>
+        </button>
+        <button type="button" class="acct-stat" id="acctStatSupply" data-open="svc">
+          <span class="acct-stat-k">OpenAI 供给</span><b class="acct-stat-v">—</b><em class="acct-stat-n">polychat-web</em>
+        </button>
+        <button type="button" class="acct-stat" id="acctStatOllama" data-open="brain">
+          <span class="acct-stat-k">本地模型</span><b class="acct-stat-v">—</b><em class="acct-stat-n">Ollama · 11434</em>
+        </button>
+        <button type="button" class="acct-stat" id="acctStatBrain" data-open="brain">
+          <span class="acct-stat-k">当前大脑</span><b class="acct-stat-v">—</b><em class="acct-stat-n">Harness 后端</em>
+        </button>
+      </div>
+      <p class="acct-status-note">只监听 127.0.0.1；点击方块可展开对应配置。</p>
+    </section>
 
-    <div class="acct-sec">
-      <div class="acct-sec-head"><b>个人配置记录</b><span class="pill info" id="recStampPill">—</span></div>
-      <div class="rec-owner" id="recOwner"></div>
-      <div class="rec-sync">
-        <div class="rec-sync-state" id="recSyncState">—</div>
-        <div class="acct-btns">
-          <button class="btn ghost small" id="giteaBackup" title="把整份个人配置记录写入你 Gitea 的私有仓库 polychat-profile">备份到 Gitea</button>
-          <button class="btn ghost small" id="giteaRestore" title="从你 Gitea 仓库的云记录恢复配置与历史">从 Gitea 恢复</button>
-          <button class="btn ghost small" id="recSyncOpen" hidden>查看仓库</button>
+    <details class="acct-card" id="acctCardSvc">
+      <summary>
+        <span class="acct-card-title">本机服务</span>
+        <span class="pill info" id="mcpPill">—</span>
+        <span class="acct-card-brief" id="acctSvcBrief">MCP 与 OpenAI 供给</span>
+        <span class="acct-caret" aria-hidden="true"></span>
+      </summary>
+      <div class="acct-card-body">
+        <p class="tuner-sub">把免费网页站点池开放给本机智能体：MCP 工具 + OpenAI 兼容模型 <code class="mono">polychat-web</code>。仅监听 127.0.0.1，Bearer 令牌鉴权。</p>
+        <div class="acct-svc-switches">
+          <label class="switch" title="开启后本机任意进程持令牌即可调用聚合台；关闭立即释放端口">
+            <input type="checkbox" id="mcpEnableCb"><i></i><span>启动 MCP 服务</span>
+          </label>
+          <label class="switch" title="把免费网页模型池包装成 OpenAI 兼容 provider，供 Hermes / OpenCode / SDK 直接挂载">
+            <input type="checkbox" id="mcpSupplyCb"><i></i><span>OpenAI 供给 /v1</span>
+          </label>
         </div>
-        <p class="tuner-sub rec-scope-warn" id="recScopeWarn" hidden>当前令牌仅含身份权限（openid/profile/email），不足以读写仓库。
-          <button class="btn primary small" id="oauthScopeUpgrade">扩展授权（repository 读写）</button>
-          重新授权后即可把配置记录备份到你自己的私有仓库。</p>
+        <div class="oauth-redirect">
+          <span>MCP 端点</span>
+          <code class="mono" id="mcpUrl">未启用</code>
+          <button class="btn ghost small" id="mcpUrlCopy" title="复制 MCP 端点地址">复制</button>
+        </div>
+        <div class="oauth-redirect">
+          <span>令牌</span>
+          <code class="mono" id="mcpTokenVal">••••••••••••</code>
+          <button class="btn ghost small" id="mcpTokenShow">显示</button>
+          <button class="btn ghost small" id="mcpTokenCopy">复制</button>
+          <button class="btn ghost small" id="mcpTokenRotate" title="生成新令牌，客户端配置需同步更新">轮换</button>
+        </div>
+        <div class="oauth-redirect">
+          <span>API 端点</span>
+          <code class="mono" id="mcpV1Url">未启用</code>
+          <button class="btn ghost small" id="mcpV1Copy" title="复制 /v1 基地址">复制</button>
+        </div>
+        <details class="oauth-redirect mcp-details">
+          <summary>curl 调用示例（chat.completions）<button class="btn ghost small" id="mcpV1ExampleCopy">复制</button></summary>
+          <pre class="mono mcp-example" id="mcpV1Example"></pre>
+        </details>
+        <details class="oauth-redirect mcp-details">
+          <summary>客户端配置示例（mcpServers JSON）<button class="btn ghost small" id="mcpExampleCopy">复制</button></summary>
+          <pre class="mono mcp-example" id="mcpExample"></pre>
+        </details>
+        <p class="acct-path mono" id="mcpStats">—</p>
       </div>
-      <div class="rec-archives" id="recArchives"></div>
-    </div>
+    </details>
 
-    <div class="acct-sec">
-      <div class="acct-sec-head"><b>生态接入（MCP 服务）</b><span class="pill info" id="mcpPill">—</span></div>
-      <p class="tuner-sub">把免费网页端站点池以 MCP 工具开放给本机智能体基座（Hermes / OpenCode / IDE）：aggregate_ask 多站对照问答、site_image_gen 站点生图、site_status 站点健康。仅监听 127.0.0.1，Bearer 令牌鉴权；MCP 调用与人工发送互斥（交互优先，排队上限 120s）。</p>
-      <div class="oauth-redirect">
-        <span>端点</span>
-        <code class="mono" id="mcpUrl">未启用</code>
-        <button class="btn ghost small" id="mcpUrlCopy" title="复制 MCP 端点地址">复制</button>
-      </div>
-      <div class="oauth-redirect">
-        <span>令牌</span>
-        <code class="mono" id="mcpTokenVal">••••••••••••</code>
-        <button class="btn ghost small" id="mcpTokenShow">显示</button>
-        <button class="btn ghost small" id="mcpTokenCopy">复制</button>
-        <button class="btn ghost small" id="mcpTokenRotate" title="生成新令牌，客户端配置需同步更新">轮换</button>
-      </div>
-      <label class="switch" title="开启后本机任意进程持令牌即可调用聚合台；关闭立即释放端口">
-        <input type="checkbox" id="mcpEnableCb"><i></i><span>启动 MCP 服务</span>
-      </label>
-      <label class="switch" title="把免费网页模型池包装成 OpenAI 兼容 provider（/v1/chat/completions，非流式），供 Hermes / OpenCode / SDK 直接挂载；与 MCP 共用端口与令牌，治理链路同闸门">
-        <input type="checkbox" id="mcpSupplyCb"><i></i><span>OpenAI 兼容供给端点（/v1）</span>
-      </label>
-      <div class="oauth-redirect">
-        <span>API 端点</span>
-        <code class="mono" id="mcpV1Url">未启用</code>
-        <button class="btn ghost small" id="mcpV1Copy" title="复制 /v1 基地址">复制</button>
-      </div>
-      <details class="oauth-redirect mcp-details">
-        <summary>curl 调用示例（chat.completions）<button class="btn ghost small" id="mcpV1ExampleCopy">复制</button></summary>
-        <pre class="mono mcp-example" id="mcpV1Example"></pre>
-      </details>
-      <details class="oauth-redirect mcp-details">
-        <summary>客户端配置示例（mcpServers JSON）<button class="btn ghost small" id="mcpExampleCopy">复制</button></summary>
-        <pre class="mono mcp-example" id="mcpExample"></pre>
-      </details>
-      <p class="acct-path mono" id="mcpStats">—</p>
-    </div>
-
-    <div class="acct-sec">
-      <div class="acct-sec-head"><b>Harness 大脑后端（模型后端）</b><span class="pill info" id="brainPill">网页协议</span></div>
-      <p class="tuner-sub">编排大脑可用本地/网关模型走原生 tool-calling（不再依赖网页协议）：Ollama 11434 / Hermes proxy 8645 / 任意 OpenAI 兼容端点。不可达时本轮自动回退网页协议模式（Harness 开关不变）。Key 存本机加密保险箱，不进 localStorage。</p>
-      <div class="brain-form">
+    <details class="acct-card" id="acctCardBrain">
+      <summary>
+        <span class="acct-card-title">模型后端</span>
+        <span class="pill info" id="brainPill">网页协议</span>
+        <span class="acct-card-brief" id="acctBrainBrief">Harness 大脑</span>
+        <span class="acct-caret" aria-hidden="true"></span>
+      </summary>
+      <div class="acct-card-body">
+        <p class="tuner-sub">Harness 使用哪个模型：本地 Ollama 零发送；网页协议走免费站点池。不可达时本轮自动回退网页协议（Harness 开关不变）。</p>
         <div class="brain-row">
           <span class="brain-lbl">模式</span>
           <select id="brainModeSel" class="mono">
@@ -608,71 +616,118 @@
             <option value="openai">OpenAI 兼容（本地 / 网关 / 自备 Key）</option>
           </select>
         </div>
-        <div class="brain-row">
-          <span class="brain-lbl">基地址</span>
-          <input id="brainBase" class="mono" placeholder="http://127.0.0.1:11434/v1">
+        <div class="brain-presets">
+          <button class="brain-preset brain-preset-card" data-bmodel="qwen3:8b" title="日常问答、写作、翻译、资料整理（Ollama · RTX 5060 实测全显存）">
+            <b>Qwen3 8B</b><span>主力对话 · 本地 Ollama</span>
+          </button>
+          <button class="brain-preset brain-preset-card" data-bmodel="qwen2.5-coder:7b" title="代码生成、审查与重构（切换后本机按需换载，不常驻双模型）">
+            <b>Coder 7B</b><span>写代码 · 本地 Ollama</span>
+          </button>
         </div>
-        <div class="brain-row">
-          <span class="brain-lbl">模型</span>
-          <input id="brainModel" class="mono" placeholder="如 qwen3:8b / qwen2.5-coder:7b / 网关默认模型" list="brainModelPresets">
-          <datalist id="brainModelPresets">
-            <option value="qwen3:8b">主力对话</option>
-            <option value="qwen2.5-coder:7b">写代码专用</option>
-          </datalist>
-        </div>
-        <div class="brain-row">
-          <span class="brain-lbl">预设</span>
-          <button class="btn ghost small brain-preset" data-bmodel="qwen3:8b" title="日常问答、写作、翻译、资料整理（Ollama · RTX 5060 实测全显存）">Qwen3 8B · 主力</button>
-          <button class="btn ghost small brain-preset" data-bmodel="qwen2.5-coder:7b" title="代码生成、审查与重构（切换后本机按需换载，不常驻双模型）">Coder 7B · 写代码</button>
-        </div>
-        <div class="brain-row">
-          <span class="brain-lbl">Key</span>
-          <input id="brainKey" type="password" class="mono" placeholder="本地模型可留空">
-          <button class="btn ghost small" id="brainKeySave">保存</button>
-          <button class="btn ghost small" id="brainKeyClear">清除</button>
-        </div>
-        <div class="brain-row">
-          <span class="brain-lbl">探测</span>
-          <span class="brain-probe" id="brainProbeRes" title="点击可用项直接填入基地址">
-            <span class="brain-probe-item"><i class="brain-dot" id="brainDotOllama"></i>Ollama·11434</span>
-            <span class="brain-probe-item"><i class="brain-dot" id="brainDotHermes"></i>Hermes·8645</span>
-          </span>
+        <div class="brain-now">
+          <i class="brain-dot" id="brainDotOllama"></i>
+          <span id="brainNowText">—</span>
           <span class="flex-sp"></span>
-          <button class="btn ghost small" id="brainProbe">重新探测</button>
+          <button class="btn ghost small" id="brainTest">测试连接</button>
         </div>
+        <p class="brain-test-res" id="brainTestRes"></p>
+        <details class="brain-adv">
+          <summary>高级：基地址 / 模型名 / Key</summary>
+          <div class="brain-form">
+            <div class="brain-row">
+              <span class="brain-lbl">基地址</span>
+              <input id="brainBase" class="mono" placeholder="http://127.0.0.1:11434/v1">
+            </div>
+            <div class="brain-row">
+              <span class="brain-lbl">模型</span>
+              <input id="brainModel" class="mono" placeholder="如 qwen3:8b / qwen2.5-coder:7b / 网关默认模型" list="brainModelPresets">
+              <datalist id="brainModelPresets">
+                <option value="qwen3:8b">主力对话</option>
+                <option value="qwen2.5-coder:7b">写代码专用</option>
+              </datalist>
+            </div>
+            <div class="brain-row">
+              <span class="brain-lbl">Key</span>
+              <input id="brainKey" type="password" class="mono" placeholder="本地模型可留空">
+              <button class="btn ghost small" id="brainKeySave">保存</button>
+              <button class="btn ghost small" id="brainKeyClear">清除</button>
+            </div>
+          </div>
+        </details>
+        <p class="acct-path">本地模型无需 Key；网关或自备 Key 只进本机加密保险箱，不进 localStorage。</p>
       </div>
-      <p class="acct-path">未安装增强不报错：Ollama 装好后默认 11434 提供 OpenAI 兼容接口；Hermes 用 <code class="mono">hermes proxy start</code> 起 8645 OpenAI 兼容代理（需 Nous/xAI OAuth 登录；9119 是 dashboard）。当前后端实时显示在合成栏「大脑」胶囊与回复卡步骤轨。</p>
-    </div>
+    </details>
 
-    <div class="acct-sec">
-      <div class="acct-sec-head"><b>关联账号（Gitea OAuth 2.0 / PKCE）</b></div>
-      <div class="oauth-state" id="oauthState"></div>
-      <div class="oauth-redirect">
-        <span>回调地址</span>
-        <code class="mono" id="oauthRedirectVal">http://127.0.0.1:17321/callback</code>
-        <button class="btn ghost small" id="oauthRedirectCopy" title="复制回调地址，粘贴到 Gitea 应用的重定向 URI">复制</button>
+    <details class="acct-card" id="acctCardAccount">
+      <summary>
+        <span class="acct-card-title">账号与备份</span>
+        <span class="pill" id="acctEnc">—</span>
+        <span class="acct-card-brief" id="acctAcctBrief">本机档案 · Gitea 可选</span>
+        <span class="acct-caret" aria-hidden="true"></span>
+      </summary>
+      <div class="acct-card-body">
+        <div class="acct-sub">
+          <div class="acct-sec-head"><b>本机档案</b><span class="save-badge" id="saveBadge">尚未保存</span></div>
+          <p class="acct-path mono" id="acctPath">—</p>
+          <div class="acct-counts" id="acctCounts"></div>
+          <div class="acct-btns">
+            <button class="btn ghost small" id="acctSaveNow">立即保存</button>
+            <button class="btn ghost small" id="acctExport">导出备份</button>
+            <button class="btn ghost small" id="acctImport">导入备份</button>
+            <button class="btn ghost small" id="acctRestart" title="保存后重启，验证配置与历史是否完整恢复">重启验证</button>
+          </div>
+        </div>
+
+        <div class="acct-sub">
+          <div class="acct-sec-head"><b>个人配置记录</b><span class="pill info" id="recStampPill">—</span></div>
+          <div class="rec-owner" id="recOwner"></div>
+          <div class="rec-sync">
+            <div class="rec-sync-state" id="recSyncState">—</div>
+            <div class="acct-btns">
+              <button class="btn ghost small" id="giteaBackup" title="把整份个人配置记录写入你 Gitea 的私有仓库 polychat-profile">备份到 Gitea</button>
+              <button class="btn ghost small" id="giteaRestore" title="从你 Gitea 仓库的云记录恢复配置与历史">从 Gitea 恢复</button>
+              <button class="btn ghost small" id="recSyncOpen" hidden>查看仓库</button>
+            </div>
+            <p class="tuner-sub rec-scope-warn" id="recScopeWarn" hidden>当前令牌仅含身份权限（openid/profile/email），不足以读写仓库。
+              <button class="btn primary small" id="oauthScopeUpgrade">扩展授权（repository 读写）</button>
+              重新授权后即可把配置记录备份到你自己的私有仓库。</p>
+          </div>
+          <div class="rec-archives" id="recArchives"></div>
+        </div>
+
+        <details class="acct-nested">
+          <summary><span>Gitea 关联设置</span><span class="pill info">可选 · OAuth 2.0</span></summary>
+          <div class="acct-nested-body">
+            <div class="oauth-state" id="oauthState"></div>
+            <div class="oauth-redirect">
+              <span>回调地址</span>
+              <code class="mono" id="oauthRedirectVal">http://127.0.0.1:17321/callback</code>
+              <button class="btn ghost small" id="oauthRedirectCopy" title="复制回调地址，粘贴到 Gitea 应用的重定向 URI">复制</button>
+            </div>
+            <div class="oauth-form">
+              <label>预设
+                <select id="oauthPreset">
+                  <option value="gitea">Gitea · xxltech.pw:3000</option>
+                  <option value="custom">自定义 Issuer</option>
+                </select>
+              </label>
+              <label class="wide">Issuer<input id="oauthIssuer" placeholder="http://你的-gitea:3000" value="http://xxltech.pw:3000"></label>
+              <label>Client ID<input id="oauthClient" placeholder="Gitea 应用颁发的 Client ID"></label>
+              <label>Client Secret（可选）<input id="oauthSecret" type="password" placeholder="公开客户端 + PKCE 可留空" autocomplete="off"></label>
+              <label>Scope<input id="oauthScope" value="openid profile email"></label>
+              <label class="adv" id="oauthAuthPathWrap" hidden>授权路径<input id="oauthAuthPath" placeholder="/login/oauth/authorize"></label>
+              <label class="adv" id="oauthTokenPathWrap" hidden>令牌路径<input id="oauthTokenPath" placeholder="/login/oauth/access_token"></label>
+            </div>
+            <p class="tuner-sub" style="margin:8px 0 0">在 Gitea「设置 → 应用 → 管理 OAuth2 应用程序」创建应用：重定向 URI 逐字填写上方回调地址；客户端类型「公开」或「保密」均可（公开客户端走 PKCE，保密客户端再填 Secret）。已验证该实例支持 OIDC（openid/profile/email）与 S256。未关联时本机加密档案已保证数据不丢失。</p>
+            <div class="acct-btns">
+              <button class="btn primary small" id="oauthLink">关联账号</button>
+              <button class="btn ghost small" id="oauthRefresh" hidden>刷新令牌</button>
+              <button class="btn ghost small danger" id="oauthUnlink" hidden>解除关联</button>
+            </div>
+          </div>
+        </details>
       </div>
-      <div class="oauth-form">
-        <label>预设
-          <select id="oauthPreset">
-            <option value="gitea">Gitea · xxltech.pw:3000</option>
-            <option value="custom">自定义 Issuer</option>
-          </select>
-        </label>
-        <label class="wide">Issuer<input id="oauthIssuer" placeholder="http://你的-gitea:3000" value="http://xxltech.pw:3000"></label>
-        <label>Client ID<input id="oauthClient" placeholder="Gitea 应用颁发的 Client ID"></label>
-        <label>Client Secret（可选）<input id="oauthSecret" type="password" placeholder="公开客户端 + PKCE 可留空" autocomplete="off"></label>
-        <label>Scope<input id="oauthScope" value="openid profile email"></label>
-        <label class="adv" id="oauthAuthPathWrap" hidden>授权路径<input id="oauthAuthPath" placeholder="/login/oauth/authorize"></label>
-        <label class="adv" id="oauthTokenPathWrap" hidden>令牌路径<input id="oauthTokenPath" placeholder="/login/oauth/access_token"></label>
-      </div>
-      <p class="tuner-sub" style="margin:8px 0 0">在 Gitea「设置 → 应用 → 管理 OAuth2 应用程序」创建应用：重定向 URI 逐字填写上方回调地址；客户端类型「公开」或「保密」均可（公开客户端走 PKCE，保密客户端再填 Secret）。已验证该实例支持 OIDC（openid/profile/email）与 S256。未关联时本机加密档案已保证数据不丢失。</p>
-      <div class="acct-btns">
-        <button class="btn primary small" id="oauthLink">关联账号</button>
-        <button class="btn ghost small" id="oauthRefresh" hidden>刷新令牌</button>
-        <button class="btn ghost small danger" id="oauthUnlink" hidden>解除关联</button>
-      </div>
-    </div>
+    </details>
 
     <div class="tuner-actions">
       <span class="flex-sp"></span>

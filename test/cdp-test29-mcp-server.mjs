@@ -73,6 +73,7 @@ await sleep(1500);
 
 // ---------- A. UI 开关启动服务 ----------
 await ev(`document.querySelector('#acctScrim').hidden=false;true`);
+await ev(`(()=>{const d=document.querySelector('#acctCardSvc');if(d)d.open=true;return true})()`);
 await waitFor(`!!document.querySelector('#mcpPill')`, 5000);
 check('账号弹窗呈现「生态接入（MCP 服务）」区块', await ev(`document.querySelector('#mcpPill').textContent!=='—'||!!document.querySelector('#mcpEnableCb')`));
 await setCb(true);
