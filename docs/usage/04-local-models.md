@@ -242,7 +242,7 @@ $env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
 
 ![Open WebUI 选择 qwen3:8b 完成一次本地对话](img/openwebui-chat.png)
 
-> 模型列表里没有 `polychat-web` 时，检查聚言「账号与同步 → MCP 服务」里的「OpenAI 兼容供给端点（/v1）」是否开启，以及 `OPENAI_API_KEYS` 是否为当前令牌。
+> 模型列表里没有 `polychat-web` 时，先确认聚言「账号与同步 → 本机服务」里的「OpenAI 供给 /v1」已开启，再检查 Key。注意 Open WebUI 会把配置持久化到 `webui.db`：轮换聚言令牌后，仅改启动环境 `OPENAI_API_KEYS` 并重启不会覆盖旧 Key，需要在「管理员设置 → Connections → OpenAI API」更新，或停服后更新 `config` 表 `openai.api_keys` 再启动。
 
 也可以直接双击仓库根目录 `启动本地服务.bat`，它会带好以上环境并启动。
 
@@ -257,7 +257,7 @@ $env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
 | 聚言本地大脑 | 账号与同步（`pc.brain`） | `mode/baseURL/model` | 不涉及 |
 | Hermes | `%LOCALAPPDATA%\hermes\config.yaml` | `model.api_key`、`mcp_servers.polychat.headers.Authorization` | 两处都改 + 重启 |
 | OpenCode | `~/.config/opencode/opencode.json` | `mcp.polychat.headers.Authorization`、启动环境 `POLYCHAT_TOKEN` | 改文件 + 重启 |
-| Open WebUI | 启动环境 / `DATA_DIR` | `OPENAI_API_KEYS` | 用启动脚本重启 |
+| Open WebUI | `DATA_DIR/webui.db` + 启动环境 | `openai.api_keys`（持久） / `OPENAI_API_KEYS`（首次） | 管理设置改 Key，或更新 DB 后重启 |
 | 一键启动脚本 | 仓库根目录 `启动本地服务.ps1` | 从 OpenCode 配置读取令牌 | 先同步 OpenCode 配置 |
 
 令牌只在聚言「账号与同步 → MCP 服务」里复制；不要写进仓库、文档或截图。轮换流程见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。

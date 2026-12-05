@@ -186,9 +186,9 @@ opencode web --port 41730 --hostname 127.0.0.1
 1. 聚言弹层 `显示` → `复制` 新令牌。
 2. Hermes：更新 `config.yaml` 的 `model.api_key` 与 `mcp_servers.polychat.headers.Authorization` 两处。
 3. OpenCode：更新 `opencode.json · mcp.polychat.headers.Authorization`；启动终端更新 `POLYCHAT_TOKEN` 环境变量。
-4. Open WebUI：若用 `启动本地服务.bat` 启动，它会从 OpenCode 配置读取新令牌；手动启动则更新 `OPENAI_API_KEYS` 环境变量。
+4. Open WebUI：配置**持久化**在 `%LOCALAPPDATA%\open-webui-data\webui.db`，仅改启动环境 `OPENAI_API_KEYS` 不会覆盖已有 DB。到 Open WebUI「管理员设置 → Connections → OpenAI API」把 Key 换成新令牌；或停服后把 `config` 表 `openai.api_keys` 写成新令牌再启动。
 5. **重启相关服务**（不热加载）：结束旧 `hermes dashboard` / `opencode web` / `open-webui serve` 进程后按 §1.1 / §2.1 / §6 重起。
-6. 验证：`hermes mcp test polychat` Connected；`curl -s http://127.0.0.1:17322/mcp -H "Authorization: Bearer <新令牌>" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` 返回 5 工具；旧令牌同请求 401。
+6. 验证：`hermes mcp test polychat` Connected；`curl -s http://127.0.0.1:17322/mcp -H "Authorization: Bearer <新令牌>" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` 返回 5 工具；旧令牌同请求 401。Open WebUI 刷新后模型下拉应重新出现 `polychat-web`。
 
 ## 5 · 常见坑
 
@@ -199,6 +199,7 @@ opencode web --port 41730 --hostname 127.0.0.1
 | 把 9119 当 OpenAI API | 9119 是 Dashboard；OpenAI 兼容口是 `hermes proxy` 的 8645 |
 | Hermes proxy 8645 连接失败 | 8645 没监听：`hermes proxy status` 未登录时先 `hermes auth add nous`（或 `xai`），再 `hermes proxy start` 前台常驻；Dashboard 9119 正常不代表 8645 在跑。聚言不再自动探测 8645，需在模型后端「测试连接」手动验证 |
 | OpenCode 下拉无 polychat | 服务启动终端缺 `POLYCHAT_TOKEN`；或配置后未重启；下拉搜索框输入 `polychat` 过滤 |
+| Open WebUI 下拉无 `polychat-web` | OpenAI 连接 401：DB 里的 `openai.api_keys` 还是旧令牌。到管理员设置 → Connections 更新 Key，或停服改 `openai.api_keys` 后重启；只改启动环境变量不会覆盖已有 DB |
 | 自动化点不开 OpenCode 模型下拉 | 按钮渲染晚需等待；合成 `.click()` 无效，需真实鼠标事件（CDP `Input.dispatchMouseEvent`） |
 | 一对话就消耗网页额度 | 默认模型是 `polychat-web`（真实发送）；演练切 Ollama 模型或只用只读 MCP 工具 |
 | 站点被禁言后调用失败 | 聚言硬拦截受限站（治理看板有取证画像）；等到期自动解除，勿绕过 |
