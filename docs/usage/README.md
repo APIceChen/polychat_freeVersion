@@ -1,0 +1,57 @@
+# 聚言 PolyChat 使用文档
+
+> 免费 Web 端 AI 聚合对话台 · 无需 API Key · 本机运行
+> 本目录文档面向**人类读者与 AI 审阅者**：每篇按「前置 → 步骤 → 验证 → 常见坑」组织，截图与文字一一对应。
+> 文档版本：2026-12-05 · 实测环境：Windows 11 (x64) · Electron 33 · Hermes 0.19.0 · OpenCode 1.19.6 · Ollama 0.33.3
+
+## 聚言是什么
+
+聚言 PolyChat 把多个**免费网页端大模型**（豆包、通义千问等）接入同一个桌面窗口：一次提问、多站并发回答、统一聚合展示；并在此之上提供会话接力、本地记忆库、Agent 工作台（Harness）、治理看板。
+
+它同时对外提供两种**本机服务接口**，让其它 AI 工具把聚言当作"模型供给层"：
+
+| 接口 | 地址 | 协议 | 用途 |
+| --- | --- | --- | --- |
+| MCP Server | `http://127.0.0.1:17322/mcp` | Streamable HTTP（JSON-RPC） | 让 Hermes / OpenCode / 任意 MCP 客户端调用聚言的问答、生图、记忆工具 |
+| OpenAI 兼容端点 | `http://127.0.0.1:17322/v1` | OpenAI Chat Completions（含 SSE 流式） | 让任意 OpenAI 兼容客户端把"免费网页模型池"当成一个模型（`polychat-web`）使用 |
+
+两个接口**共用同一枚 Bearer 令牌**，令牌只在本机生成与校验，不出本机。
+
+## 文档地图
+
+| 文档 | 内容 | 适合谁 |
+| --- | --- | --- |
+| [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
+| [02-ollama.md](02-ollama.md) | Ollama 本地部署：安装、启动、拉取小模型、GPU 验证；接入聚言"本地大脑"与 Hermes / OpenCode | 想零成本离线推理的用户 |
+| [03-hermes-opencode.md](03-hermes-opencode.md) | Hermes 与 OpenCode 基础操作；两者与聚言 MCP / 模型池、Ollama 本地模型的对接配置与验证 | 想把聚言挂进 Agent 平台的用户 |
+
+截图索引（均位于 [img/](img/)，已脱敏：令牌、账号邮箱等一律掩码）：
+
+| 文件 | 内容 |
+| --- | --- |
+| `img/polychat-main.png` | 聚言主界面（聚合对话 + 标签条 + 会话侧栏） |
+| `img/polychat-acct-mcp.png` | 账号与同步弹层 · MCP 服务开关 / 端点 / 令牌 / 配置示例 |
+| `img/polychat-acct-brain.png` | 账号与同步弹层 · 本地大脑（模式 / 基地址 / 模型 / 探测灯） |
+| `img/polychat-gov.png` | 治理看板（三桶账本、供给统计、站点健康、封禁复盘） |
+| `img/polychat-harness.png` | Agent 工作台（Harness 循环 timeline） |
+| `img/hermes-chat.png` | Hermes Dashboard · Chat 页 |
+| `img/hermes-models.png` | Hermes Dashboard · Models 页 |
+| `img/hermes-mcp.png` | Hermes Dashboard · MCP 页（polychat 已连接） |
+| `img/opencode-session.png` | OpenCode Web · 会话页 |
+| `img/opencode-models.png` | OpenCode Web · 模型下拉（搜索 polychat 命中供给组） |
+
+## 十分钟上手路径
+
+1. 启动聚言，在「链接窗口」里登录并接入 1–2 个免费站点 → [01 · 基本使用](01-polychat.md#基本使用)。
+2. 在聚合对话里发一句话，确认多站回复入列 → [01 · 验证](01-polychat.md#验证).
+3. 打开「账号与同步 → MCP 服务」，复制端点与令牌 → [01 · 作为 MCP 使用](01-polychat.md#作为-mcp-server-使用重点).
+4. 想完全离线 / 不消耗网页额度：装 Ollama 小模型做本地大脑 → [02](02-ollama.md).
+5. 把聚言挂进 Hermes 或 OpenCode → [03](03-hermes-opencode.md).
+
+## 全局安全约定（所有文档通用）
+
+- **真实发送警告**：聚言的 `polychat-web` 模型与 `aggregate_ask` / `site_image_gen` 工具会**真实发送**到已接入的免费网页端站点，消耗该站点当日额度并可能触发风控。演练 / 测试请只使用 `demo`（演示站点）或 Ollama 本地模型；`site_status`、`memory_search`、`memory_write` 不发送任何站点请求，可放心调用。
+- **令牌即钥匙**：MCP / `/v1` 的 Bearer 令牌等同于本机模型池的使用权。配置示例中一律写作 `<你的令牌>`；复制真实令牌后勿粘贴到公开仓库、聊天群或截图。
+- **轮换即重启**：在聚言里轮换令牌后，所有已配置的客户端（Hermes / OpenCode / curl 脚本）都需更新令牌并**重启进程**才生效——两者都不热加载配置。流程见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启).
+- **禁言遵守**：站点横幅出现禁言 / 限制提示时，聚言会硬拦截该站发送并记录取证画像；请勿绕过。
+- 本文档所有命令均在 **Git Bash / PowerShell** 下实测；路径中的 `<用户>` 请替换为本机用户名。
