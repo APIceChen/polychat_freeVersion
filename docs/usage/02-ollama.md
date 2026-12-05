@@ -135,6 +135,7 @@ OpenCode `~/.config/opencode/opencode.json` 的 `provider` 段追加（两个基
 | `ollama ps` 显示 CPU | 显存不足（换更小量化或 `qwen2.5:3b`）或 NVIDIA 驱动过旧；8B/7B q4 在 8GB 卡上应 100% GPU |
 | 切换基座后首条很慢 | 正常：旧模型卸载 + 新模型加载，Qwen3 还要先思考（实测冷启动短问约 40 秒）；`ollama ps` 可看当前驻留模型 |
 | 双模型同时用卡顿 | 8GB 显存装不下两套 8B 级模型；由 Ollama 换载，或一次只配一个基座 |
+| `cudaMalloc failed: out of memory` | 桌面/浏览器/壁纸引擎先占了显存。`nvidia-smi` 看空闲：Qwen3 8B 约需 4.6GiB、Coder 7B 约 4.1GiB；关闭占用程序或改用 `qwen2.5:3b` |
 | 端口 11434 被占 | 旧 serve 进程残留：任务管理器结束 `ollama.exe` 后重起 |
 | 回答慢 | 首 token 含加载耗时；常驻托盘保持模型温热（`ollama ps` 的 UNTIL 列） |
 

@@ -32,6 +32,8 @@
 
 8GB 显存**一次只驻留一个 8B 级模型**：切换基座后 Ollama 会卸载旧模型、加载新模型。冷启动 Qwen3 短问实测约 40 秒（加载 + 思考），温热后约 4 秒；Harness 一轮工具循环约 13 秒；Coder 代码短答约 7 秒。用 `ollama ps` 看当前驻留模型与剩余驻留时间。
 
+> 8GB 是总显存，桌面合成器、浏览器、壁纸引擎等会先占用。若 `nvidia-smi` 只剩约 4GB，Qwen3 8B 需要一次分配约 4.6GiB，会直接 OOM（`cudaMalloc failed: out of memory`）；Coder 7B 约需 4.1GiB，也可能差一点。关闭占显存程序后重试，或临时改用 `qwen2.5:3b`。
+
 ## 3 · 启动顺序与访问地址
 
 推荐一键启动仓库根目录的脚本：
@@ -296,6 +298,8 @@ curl -s -o NUL -w "%{http_code}" http://127.0.0.1:3000/
 | `model not found` | 模型名要带 tag：`qwen3:8b` 不是 `qwen3`；`ollama list` 核对 |
 | 切模型后首答很慢 | 正常换载 + Qwen3 思考；温热后变快，`ollama ps` 看驻留模型 |
 | 8GB 显存同时跑两个基座卡顿 | 不要双常驻；Ollama 会自动换载 |
+| `cudaMalloc failed: out of memory` | 显存被桌面/浏览器/壁纸引擎占用，模型权重分配失败。先 `nvidia-smi` 看 `memory.free`：Qwen3 8B 需约 4.6GiB、Coder 7B 约 4.1GiB；关闭占用程序重试，或改用 `qwen2.5:3b` |
+| 部分卸载报 `CUDA_Host buffer` 分配失败 | 系统内存也不足（CPU 侧需要 pinned buffer）；关闭虚拟机/浏览器等占内存程序，或直接用 3B |
 | OpenCode 下拉没有本地模型 | 配置后未重启，或启动终端没设 `POLYCHAT_TOKEN` |
 | Hermes 401 | `api_key` 字面量优先于 `key_env`；两处令牌都要更新并重启 |
 | Open WebUI 启动报 `/tmp` 不存在 | Windows 0.13.5 硬编码 `/tmp`，按 §7.1 打补丁 |
