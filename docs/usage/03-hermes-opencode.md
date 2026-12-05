@@ -174,7 +174,11 @@ opencode web --port 41730 --hostname 127.0.0.1
 
 ## 4 · 令牌轮换与客户端重启
 
-聚言 `账号与同步 → MCP 服务 → 轮换` 之后，旧令牌立即 401。按序执行：
+聚言 `账号与同步 → MCP 服务 → 轮换` 之后，旧令牌立即 401。令牌的显示 / 复制 / 轮换都在这一层：
+
+![账号与同步 · MCP 服务：令牌显示、复制与轮换](img/polychat-acct-mcp.png)
+
+按序执行：
 
 1. 聚言弹层 `显示` → `复制` 新令牌。
 2. Hermes：更新 `config.yaml` 的 `model.api_key` 与 `mcp_servers.polychat.headers.Authorization` 两处。
