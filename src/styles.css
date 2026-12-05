@@ -695,11 +695,13 @@ body {
 /* ---- 账号与同步中心 ---- */
 .acct-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; transition: background .2s, box-shadow .2s; }
 .acct-dot.on { background: var(--ok); box-shadow: 0 0 7px var(--ok); }
-.tuner.acct { width: min(620px, 94vw); max-height: 88vh; overflow-y: auto; }
-/* 长弹层滚动时标题常驻：sticky 头 + 头部关闭，免滚到底找「关闭」 */
+.tuner.acct { width: min(620px, 94vw); max-height: 88vh; overflow-y: auto; padding-top: 0; }
+/* 长弹层滚动时标题常驻：sticky 头 + 头部关闭，免滚到底找「关闭」。
+   滚动口顶部留白由 h3 自己承担（padding-top），否则 sticky 会被内容盒推下 24px，
+   滚动时露出被裁一半的正文、顶部正文也会钻到标题下面。 */
 .tuner.acct h3 {
   position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px;
-  margin: -24px -26px 14px; padding: 16px 20px 12px 26px;
+  margin: 0 -26px 14px; padding: 24px 20px 12px 26px;
   background: var(--surface); border-bottom: 1px solid var(--line-soft); border-radius: 18px 18px 0 0;
 }
 .acct-x {

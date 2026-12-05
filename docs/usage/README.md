@@ -49,6 +49,7 @@
 3. 打开「账号与同步 → MCP 服务」，复制端点与令牌 → [01 · 作为 MCP 使用](01-polychat.md#作为-mcp-server-使用重点).
 4. 想完全离线 / 不消耗网页额度：装 Ollama 并拉取两套基座（Qwen3 8B 主力对话、Qwen2.5-Coder 7B 写代码）→ [02](02-ollama.md)；配好后可直接用「本地大脑」标签对话，零站点发送也会自动交给它 → [01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)。
 5. 把聚言挂进 Hermes 或 OpenCode → [03](03-hermes-opencode.md).
+6. 所有平台一起跑：双击仓库根目录 `启动本地服务.bat`，然后打开 Ollama 图形界面 <http://127.0.0.1:3000>、Hermes <http://127.0.0.1:9119>、OpenCode <http://127.0.0.1:41730> → [03 · 多平台联动](03-hermes-opencode.md#6--本机多平台联动一键启动)。
 
 ## 全局安全约定（所有文档通用）
 

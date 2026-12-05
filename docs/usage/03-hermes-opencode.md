@@ -169,8 +169,8 @@ opencode web --port 41730 --hostname 127.0.0.1
 | 聚言 → OpenCode | 模型池 `polychat-web` | `opencode.json · provider.polychat` | ✓ 下拉搜索命中 |
 | Ollama → 聚言 | 大脑后端 openai 模式 | 账号与同步 · 基地址 `11434/v1` | ✓ Harness `[tool, final]`（qwen3:8b） |
 | Hermes proxy → 聚言 | 大脑后端 openai 模式 | 基地址 `8645/v1` | ✓ 探测灯绿 |
-| Ollama → OpenCode | 本地基座 `qwen3:8b` / `qwen2.5-coder:7b` | `opencode.json · provider.ollama` | ✓ `opencode models` 已列出两项；网页端重启后可选 |
-| Ollama → Hermes | 本地基座 | `config.yaml · model` | 配置示例（本机未装该配置文件） |
+| Ollama → OpenCode | 本地基座 `qwen3:8b` / `qwen2.5-coder:7b` | `opencode.json · provider.ollama` | ✓ 网页端重启后下拉可选 |
+| Ollama → Hermes | 本地基座（失败回退） | `config.yaml · fallback_providers` | ✓ `hermes fallback list` 显示 qwen3:8b |
 
 ## 4 · 令牌轮换与客户端重启
 
@@ -179,8 +179,9 @@ opencode web --port 41730 --hostname 127.0.0.1
 1. 聚言弹层 `显示` → `复制` 新令牌。
 2. Hermes：更新 `config.yaml` 的 `model.api_key` 与 `mcp_servers.polychat.headers.Authorization` 两处。
 3. OpenCode：更新 `opencode.json · mcp.polychat.headers.Authorization`；启动终端更新 `POLYCHAT_TOKEN` 环境变量。
-4. **重启两个服务**（不热加载）：结束旧 `hermes dashboard` / `opencode web` 进程后按 §1.1 / §2.1 重起。
-5. 验证：`hermes mcp test polychat` Connected；`curl -s http://127.0.0.1:17322/mcp -H "Authorization: Bearer <新令牌>" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` 返回 5 工具；旧令牌同请求 401。
+4. Open WebUI：若用 `启动本地服务.bat` 启动，它会从 OpenCode 配置读取新令牌；手动启动则更新 `OPENAI_API_KEYS` 环境变量。
+5. **重启相关服务**（不热加载）：结束旧 `hermes dashboard` / `opencode web` / `open-webui serve` 进程后按 §1.1 / §2.1 / §6 重起。
+6. 验证：`hermes mcp test polychat` Connected；`curl -s http://127.0.0.1:17322/mcp -H "Authorization: Bearer <新令牌>" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` 返回 5 工具；旧令牌同请求 401。
 
 ## 5 · 常见坑
 
@@ -193,6 +194,34 @@ opencode web --port 41730 --hostname 127.0.0.1
 | 自动化点不开 OpenCode 模型下拉 | 按钮渲染晚需等待；合成 `.click()` 无效，需真实鼠标事件（CDP `Input.dispatchMouseEvent`） |
 | 一对话就消耗网页额度 | 默认模型是 `polychat-web`（真实发送）；演练切 Ollama 模型或只用只读 MCP 工具 |
 | 站点被禁言后调用失败 | 聚言硬拦截受限站（治理看板有取证画像）；等到期自动解除，勿绕过 |
+
+## 6 · 本机多平台联动（一键启动）
+
+仓库根目录提供两个等价入口，按需任选：
+
+```bat
+启动本地服务.bat
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
+```
+
+脚本会检测端口并补齐未启动的服务（Ollama / Open WebUI / Hermes / OpenCode），同时把聚言当前令牌注入 OpenCode 与 Open WebUI 的 PolyChat 连接；已有服务不会重复启动。
+
+启动后的访问地址：
+
+| 平台 | 地址 | 说明 |
+| --- | --- | --- |
+| 聚言 PolyChat | 桌面窗口（`启动聚言.bat`） | 本体；MCP / `/v1` 端口随本体启动 |
+| Ollama Chat UI（Open WebUI） | <http://127.0.0.1:3000> | 图形化聊天；首次打开创建本地管理员 |
+| Hermes Dashboard | <http://127.0.0.1:9119> | 主模型走聚言 `polychat-web`，失败回退本机 `qwen3:8b` |
+| OpenCode Web | <http://127.0.0.1:41730> | 模型下拉同时有 `polychat/polychat-web` 与两个 `ollama/*` |
+| Ollama API | <http://127.0.0.1:11434> | 原生 API；`ollama ps` 可看驻留模型 |
+| 聚言 MCP | <http://127.0.0.1:17322/mcp> | 5 个工具；Hermes / OpenCode 已挂载 |
+| 聚言 OpenAI 供给 | <http://127.0.0.1:17322/v1> | 模型名 `polychat-web`；Open WebUI 已作为 OpenAI 连接接入 |
+
+联动关系：聚言是中枢（MCP 工具 + 网页模型池供给）；Hermes 主用聚言、Ollama 兜底；OpenCode 同时挂了聚言与 Ollama；Open WebUI 里既能直接聊 Ollama 的 `qwen3:8b` / `qwen2.5-coder:7b`，也能选 `polychat-web`。聚言令牌轮换后，按 §4 同步三处（Hermes、OpenCode、Open WebUI 启动环境），再重启对应服务。
 
 ## 返回
 
