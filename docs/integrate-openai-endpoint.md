@@ -73,7 +73,7 @@ hermes -z "你好，用一句话回答：2+2等于几？不要使用任何工具
 以上在 **hermes-agent 0.19.0** 实盘跑通（回答来自真实网页站点）。注意：官方文档的
 `key_env` + `.env` 方式在 0.19.0（config version 0→33 待迁移）实测未生效、仍报 401，
 `model.api_key` 直写 config.yaml 可用；**面板轮换令牌后需重新执行**
-`hermes config set model.api_key <新令牌>`。Hermes 的网关（8642）/dashboard 属完整 agent 形态，
+`hermes config set model.api_key <新令牌>`。Hermes 的 proxy（8645，需 OAuth）/dashboard（9119）属完整 agent 形态，
 把 PolyChat 当低成本上游时建议在其路由层配 fallback，网页池失败即回退本地/付费模型。
 
 ## 治理语义（务必了解）

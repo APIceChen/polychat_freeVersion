@@ -4,7 +4,7 @@ PolyChat 的 Harness 循环需要一个「推理大脑」来决定每一步工�
 网页端模型按 JSON 协议输出决策）；开启本功能后，可换成**原生 tool-calling 的 OpenAI 兼容后端**：
 
 - **Ollama**（本地）—— 装好后默认 `http://127.0.0.1:11434/v1`
-- **Hermes 网关** —— `hermes serve` 后默认 `http://127.0.0.1:8642/v1`
+- **Hermes 网关** —— `hermes proxy start` 后默认 `http://127.0.0.1:8645/v1`
 - **任意 OpenAI 兼容端点** —— 填 baseURL + 模型名，按需填 Key
 
 ## 配置（PolyChat 内）

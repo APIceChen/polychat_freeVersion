@@ -559,7 +559,7 @@
 
     <div class="acct-sec">
       <div class="acct-sec-head"><b>Harness 大脑后端（模型后端）</b><span class="pill info" id="brainPill">网页协议</span></div>
-      <p class="tuner-sub">编排大脑可用本地/网关模型走原生 tool-calling（不再依赖网页协议）：Ollama 11434 / Hermes 网关 8642 / 任意 OpenAI 兼容端点。不可达时本轮自动回退网页协议模式（Harness 开关不变）。Key 存本机加密保险箱，不进 localStorage。</p>
+      <p class="tuner-sub">编排大脑可用本地/网关模型走原生 tool-calling（不再依赖网页协议）：Ollama 11434 / Hermes proxy 8645 / 任意 OpenAI 兼容端点。不可达时本轮自动回退网页协议模式（Harness 开关不变）。Key 存本机加密保险箱，不进 localStorage。</p>
       <div class="oauth-redirect">
         <span>模式</span>
         <select id="brainModeSel" class="mono" style="flex:1">
@@ -585,12 +585,12 @@
         <span>探测</span>
         <span class="brain-probe" id="brainProbeRes" title="点击可用项直接填入基地址">
           <i class="brain-dot" id="brainDotOllama"></i>Ollama·11434
-          <i class="brain-dot" id="brainDotHermes"></i>Hermes·8642
+          <i class="brain-dot" id="brainDotHermes"></i>Hermes·8645
         </span>
         <span class="flex-sp"></span>
         <button class="btn ghost small" id="brainProbe">重新探测</button>
       </div>
-      <p class="acct-path">未安装增强不报错：Ollama 装好后默认 11434 提供 OpenAI 兼容接口；Hermes 用 `hermes serve` 起 8642 网关。当前后端实时显示在合成栏「大脑」胶囊与回复卡步骤轨。</p>
+      <p class="acct-path">未安装增强不报错：Ollama 装好后默认 11434 提供 OpenAI 兼容接口；Hermes 用 `hermes proxy start` 起 8645 OpenAI 兼容代理（需 Nous/xAI OAuth 登录；9119 是 dashboard）。当前后端实时显示在合成栏「大脑」胶囊与回复卡步骤轨。</p>
     </div>
 
     <div class="acct-sec">

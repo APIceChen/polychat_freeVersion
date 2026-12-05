@@ -88,11 +88,16 @@ check('演示站点已连接就绪', await waitFor(`window.PolyChatDebug.getSite
 await sleep(1200);
 
 // ---------- A. 静态面：注册表/基类/归一化/UI 就位 ----------
-const A = JSON.parse(await ev(`(()=>{const D=window.PolyChatDebug;return JSON.stringify({
+const A = JSON.parse(await ev(`(()=>{const D=window.PolyChatDebug;
+const curRaw=localStorage.getItem('pc.brain');
+localStorage.removeItem('pc.brain');
+const defId=D.activeBrainBackend().id;
+if(curRaw===null)localStorage.removeItem('pc.brain');else localStorage.setItem('pc.brain',curRaw);
+return JSON.stringify({
 registry:D.getBrainBackends(), norm1:D.brainNormBase('127.0.0.1:11434'), norm2:D.brainNormBase('http://x/v1/'), norm3:D.brainNormBase(''),
-cfg:D.brainCfg(), inst:D.activeBrainBackend() instanceof D.ModelBackend, instId:D.activeBrainBackend().id,
+cfg:D.brainCfg(), inst:D.activeBrainBackend() instanceof D.ModelBackend, instId:D.activeBrainBackend().id, defId,
 schemas:D.brainToolSchemas().map(t=>t.function.name), ui:!!document.querySelector('#brainModeSel')&&!!document.querySelector('#brainChip')&&!!document.querySelector('#brainDotOllama')&&!!document.querySelector('#brainPill')})})()`));
-check('后端注册表含 web/openai，基类继承成立，默认 web', A.registry.join(',') === 'web,openai' && A.inst === true && A.instId === 'web' && A.cfg.mode === 'web', JSON.stringify({ r: A.registry, id: A.instId }));
+check('后端注册表含 web/openai，基类继承成立，缺省回退 web（尊重用户当前配置）', A.registry.join(',') === 'web,openai' && A.inst === true && A.defId === 'web' && A.instId === A.cfg.mode, JSON.stringify({ r: A.registry, id: A.instId, def: A.defId, mode: A.cfg.mode }));
 check('baseURL 归一化（补 scheme / 补 /v1 / 空串）', A.norm1 === 'http://127.0.0.1:11434/v1' && A.norm2 === 'http://x/v1' && A.norm3 === '', JSON.stringify([A.norm1, A.norm2]));
 check('工具 schema 五件套（fs_list/fs_read/fs_write/shell_exec/sys_info）', A.schemas.join(',') === 'sys_info,fs_list,fs_read,fs_write,shell_exec', A.schemas.join(','));
 check('大脑后端 UI 就位（模式选择/胶囊/探测灯/pill）', A.ui === true);

@@ -3,7 +3,7 @@
  * classic script：与其余 src/*.js 共享全局词法作用域；Key 只进主进程 safeStorage 保险箱（brain.vault），不进 localStorage。 */
 'use strict';
   const BRAIN_MODES = ['web', 'openai'];
-  const BRAIN_PROBE_PORT = { ollama: 11434, hermes: 8642 };
+  const BRAIN_PROBE_PORT = { ollama: 11434, hermes: 8645 };   // 0.19.0 实测：OAI 兼容面是 hermes proxy（默认 8645）；9119 是 dashboard 网关
   /* OpenAI tools 的函数名不允许点号（fs.list），这里做双向映射 */
   const BRAIN_TOOL_MAP = { fs_list: 'fs.list', fs_read: 'fs.read', fs_write: 'fs.write', shell_exec: 'shell.exec', sys_info: 'sys.info' };
   const BRAIN_TOOL_BACK = Object.fromEntries(Object.entries(BRAIN_TOOL_MAP).map(([k, v]) => [v, k]));
