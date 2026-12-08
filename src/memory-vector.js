@@ -50,12 +50,16 @@ class MemoryVectorIndex {
     this.statsCache = null;
     this.ready = false;
     this.syncing = null;
+    this.syncAgain = false;
     this.lastError = '';
     this.lastBuildMs = 0;
     this.lastSyncAt = 0;
+    this.lastReason = '';
   }
 
-  async init() {
+  async init(reason) {
+    const why = reason || 'startup';
+    this.lastReason = why;
     const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     const cfg = this.getCfg();
     if (!cfg.enabled) { this.ready = true; this.backend = cfg.backend; return; }
@@ -68,7 +72,7 @@ class MemoryVectorIndex {
           this.ready = true;
           this.lastError = '';
           this.lastBuildMs = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0);
-          this.sync().catch(() => {});
+          await this.sync(why).catch(() => {});
           return;
         }
         this.lastError = (r && r.error) || 'LanceDB 未就绪';
@@ -81,7 +85,7 @@ class MemoryVectorIndex {
     await this._jsonInit();
     this.lastBuildMs = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0);
     this.ready = true;
-    this.sync().catch(() => {});
+    await this.sync(why).catch(() => {});
   }
 
   async _jsonInit() {
@@ -95,9 +99,21 @@ class MemoryVectorIndex {
     }
   }
 
-  async sync() {
-    if (this.syncing) return this.syncing;
-    this.syncing = this._sync().catch((e) => { this.lastError = (e && e.message) || String(e); return this.stats(); }).finally(() => { this.syncing = null; });
+  async sync(reason) {
+    if (reason) this.lastReason = String(reason);
+    if (this.syncing) { this.syncAgain = true; return this.syncing; }
+    this.syncing = (async () => {
+      let last = null;
+      do {
+        this.syncAgain = false;
+        last = await this._sync().catch((e) => { this.lastError = (e && e.message) || String(e); return this.stats(); });
+      } while (this.syncAgain);
+      return last || this.stats();
+    })().finally(() => {
+      this.syncing = null;
+      // 覆盖“同步刚结束、finally 尚未执行时又来了新变更”的窄窗口。
+      if (this.syncAgain) { this.syncAgain = false; this.sync().catch(() => {}); }
+    });
     return this.syncing;
   }
 
@@ -220,7 +236,7 @@ class MemoryVectorIndex {
     return { ok: true, total: hits.length, items: hits.slice(0, limit) };
   }
 
-  async reset() {
+  async reset(reason) {
     if (this.backend === 'lancedb') {
       try { await window.polychat.memoryVectorClear(); } catch (_) {}
     }
@@ -228,13 +244,13 @@ class MemoryVectorIndex {
     this.statsCache = null;
     this.ready = false;
     this.lastError = '';
-    return this.init();
+    return this.init(reason || 'config');
   }
 
   stats() {
     const cfg = this.getCfg();
     const first = this.items.values().next().value;
-    const base = { enabled: cfg.enabled, backend: this.backend, model: cfg.model, ready: this.ready, count: this.items.size, dim: first && first.vec ? first.vec.length : 0, last_error: this.lastError, last_build_ms: this.lastBuildMs, last_sync_at: this.lastSyncAt };
+    const base = { enabled: cfg.enabled, backend: this.backend, model: cfg.model, ready: this.ready, count: this.items.size, dim: first && first.vec ? first.vec.length : 0, last_error: this.lastError, last_build_ms: this.lastBuildMs, last_sync_at: this.lastSyncAt, last_reason: this.lastReason };
     if (this.backend !== 'lancedb') return base;
     const st = Object.assign(base, this.statsCache || {});
     st.model = st.model || cfg.model;

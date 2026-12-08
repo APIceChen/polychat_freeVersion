@@ -3,7 +3,7 @@
 > 状态：评审完成；LanceDB 已定为本地向量存储原型，待 011 实施。日期：2026-12-07。
 > 目的：在继续扩写 PolyChat 记忆/RAG 前，先确认哪些轮子应该复用，避免把 JSON 向量文件、手写混合排序和文档切块长期做成自研基础设施。
 > 决策：PolyChat 保持独立本地应用；不引入外部 RAG 服务；LanceDB 作为嵌入式向量库原型，JSON 保留为回退。详见 [06-lancedb-vector-store.md](06-lancedb-vector-store.md)。
-> 关联：[01-memory.md](01-memory.md) · [03-roadmap.md](03-roadmap.md) · [008 todo](../todo/008-agent-memory-rag.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
+> 关联：[01-memory.md](01-memory.md) · [03-roadmap.md](03-roadmap.md) · [07-vector-testing.md](07-vector-testing.md) · [008 todo](../todo/008-agent-memory-rag.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
 
 ## 1 · 当前 PolyChat 实现的位置
 
@@ -144,7 +144,7 @@ S2–S4 已经有：
 - [ ] LanceDB 安装包 `asarUnpack` / 代码签名 / 升级 POC；
 - [x] 单机游客目录 + JSON → LanceDB 迁移；OAuth 只绑定身份、不切数据/令牌（套件 40）；
 - [ ] nomic vs bge-m3 的 50 条中文记忆评测；
-- [ ] 当前 JSON 向量文件在 5k/10k 条下的文件大小、重建/查询延迟；
+- [x] 1k/5k/20k 基准（关键词 + LanceDB）：套件 41；多次运行 20k 关键词 p95 11–87ms、LanceDB p95 33–115ms，目录 1.8MB；
 - [x] 产品边界：记忆库与文档知识库分开；不引入外部 RAG 服务。
 
 ## 5 · 参考

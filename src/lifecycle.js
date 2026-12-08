@@ -270,6 +270,7 @@
       hxCtx: hxOn ? {} : undefined,
       memLine: mem.line || '',
       memTitles: mem.titles || [],
+      memMode: mem.mode || '',
       brain: hxOn ? (aiCfg ? { mode: 'openai', baseURL: aiCfg.baseURL, model: aiCfg.model } : { mode: 'web' }) : undefined,
       atts: atts.map((a) => ({ name: a.name, kind: a.kind, size: a.size, dataUrl: a.kind === 'image' && a.dataUrl && a.dataUrl.length < 400000 ? a.dataUrl : undefined })),
       replies: {}

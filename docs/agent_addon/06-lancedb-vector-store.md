@@ -2,7 +2,7 @@
 
 > 状态：设计定稿；Electron 45 / Node 24 / LanceDB 0.42.1 已接入；单机游客账户数据固定 `accounts/local/`，OAuth 只绑定身份；打包与共享策略待完成。
 > 日期：2026-12-07。
-> 关联：[04-rag-stack-review.md](04-rag-stack-review.md) · [05-multi-account-isolation.md](05-multi-account-isolation.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
+> 关联：[04-rag-stack-review.md](04-rag-stack-review.md) · [05-multi-account-isolation.md](05-multi-account-isolation.md) · [07-vector-testing.md](07-vector-testing.md) · [08-vector-round-timing.md](08-vector-round-timing.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
 
 ## 0 · 结论先行
 
@@ -90,10 +90,11 @@ LanceDB 适合 PolyChat 的点：
 schemaVersion: 2
 id, title, body, tags, sid, ts, updatedAt, source, hash   // 现有
 tenantId: 'local'                 // 当前安装的本地空间；未来团队/组织 id
-accountId: 'local' | 'a_<hash>'   // 归属账号；匿名本地为 local
-ownerId: 同 accountId             // 原始创建者，导入/共享后不变
+accountId: 'local'                // 单机游客；OAuth 身份不进入数据分区
+ownerId: 'local'                  // 原始创建者；未来导入/共享再变
 visibility: 'private' | 'tenant' | 'shared'   // 当前只用 private
 sharedWith: []                    // 预留：可读 accountId 列表
+autoInject: true                  // 是否参与自动关联；false 仅手动
 createdBy: 'ui' | 'agent' | 'mcp' | 'import'
 schemaVersion: 2
 ```
@@ -258,10 +259,14 @@ Electron 45.6.1 自带 Node 24.23.0，满足最新 LanceDB 的 Node >= 22 要求
 | 会话隔离 | 同账号 A/B 会话 | 只返回当前会话 + 全局 |
 | 过滤 | `accountId`/`scope`/`tags` | 结果集严格符合条件 |
 | 迁移 | JSON → Lance | 条数/hash/topK 一致；可回滚 |
-| 降级 | 删除/改名原生模块、锁目录 | 自动回 JSON/关键词，不崩 |
-| 删除 | 删除/编辑记忆 | 向量同步删除/更新 |
+| 降级 | 原生模块禁用、目录被文件占用、JSON 损坏、embedding 失败 | 自动回 JSON/关键词，不崩（套件 42） |
+| 删除 | 删除/编辑记忆 | 向量同步删除/更新（套件 43） |
+| 生命周期 | UI 开关/重载/关闭 | 状态栏条数正确；重载恢复；关闭回退 keyword（套件 43） |
+| 每轮时机 | 发送前查询向量化、轮后不自动写库 | 轮次元数据/活动栏/书签按钮/MCP 返回可见（套件 44） |
+| 可选注入 | 每条记忆自动/手动 | 手动态不进入自动关联；手动搜索仍可见（套件 45） |
+| 流水线 | `npm run test:vector` | 9 个 suite、133 项断言；独立 profile；游客绑定在向量链路后执行 |
 | 并发 | 连续保存、重建 | 无损坏；单写者 |
-| 性能 | 1k/5k/20k 条 | 记录启动、同步、p95；不劣化现有 1k 场景 |
+| 性能 | 1k/5k/20k 条 | 20k 关键词重建 108–507ms、p95 11–87ms；LanceDB p95 33–115ms；目录 1.8MB |
 | 打包 | 安装包 asarUnpack | 安装后可加载；卸载/升级不丢数据 |
 | 安全 | 伪造 accountId/tenantId | 主进程忽略并拒绝越权 |
 

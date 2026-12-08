@@ -259,12 +259,13 @@
           const st = steps[Number(b.dataset.hxmem)];
           const text = st && st.k === 'final' ? String(st.text || '') : '';
           if (!text) return;
-          const r = memoryWriteResult({ text, title: String(round.prompt || 'Harness 终答').replace(/\s+/g, ' ').slice(0, 30), tags: ['harness'], scope: 'session' }, 'agent-final');
+          const r = await memoryWriteResult({ text, title: String(round.prompt || 'Harness 终答').replace(/\s+/g, ' ').slice(0, 30), tags: ['harness'], scope: 'session' }, 'agent-final');
           if (r.ok) {
             st.memSaved = true;
-            steps.push({ k: 'mem', text: '已存入记忆库：' + r.title });
+            st.memVector = r.vector || null;
+            steps.push({ k: 'mem', text: '已存入记忆库：' + r.title + (r.vector ? ' · ' + (r.vector.synced ? '向量已同步' : (r.vector.pending ? '向量同步中' : '回退关键词')) : '') });
             persistHistory(); renderHxSteps(round, pid);
-            toast('已存入记忆库：' + r.title, 'ok');
+            toast('已存入记忆库：' + r.title + (r.vector && r.vector.synced ? ' · 向量已同步' : ' · 向量未同步'), 'ok');
           } else toast('存入记忆库失败：' + r.error, 'err');
           return;
         }
@@ -321,7 +322,7 @@
         (s.obs.undoId ? '<button class="btn ghost small" data-hxundo="' + esc(s.obs.undoId) + '"' + (s.obs.undone ? ' disabled' : '') + '>' + (s.obs.undone ? '已撤销' : '撤销写入') + '</button>' : '') +
         '</div>';
       if (s.k === 'final') c += '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' +
-        (s.memSaved ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库</span></div>' : '<div class="hx-mem-actions"><button class="btn ghost small" data-hxmem="' + i + '">存入记忆库</button></div>');
+        (s.memSaved ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库' + (s.memVector ? ' · ' + (s.memVector.synced ? '向量已同步' : (s.memVector.pending ? '向量同步中' : '回退关键词')) : '') + '</span></div>' : '<div class="hx-mem-actions"><button class="btn ghost small" data-hxmem="' + i + '">存入记忆库</button></div>');
       if (s.k === 'error' || s.k === 'cap' || s.k === 'stop' || s.k === 'plain') c += '<div class="ag-final err">' + esc(s.text || '') + '</div>';
       return c + '</div>';
     });
@@ -359,7 +360,7 @@
       // 首轮记录本轮注入的记忆清单，让用户能在步骤轨看到实际带了哪些条目。
       if (!round.memLine && memAutoOn()) {
         const m = await memorySemanticLine(round.prompt);
-        round.memLine = m.line; round.memTitles = m.titles;
+        round.memLine = m.line; round.memTitles = m.titles; round.memMode = m.mode || '';
       }
       round.hxMem = round.memLine || '';
       const memTitles = round.memTitles || (round.hxMem ? agentMemTitles(round.prompt) : []);

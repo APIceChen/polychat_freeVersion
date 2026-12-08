@@ -79,6 +79,7 @@ accountId: 'local'                // 单机游客；OAuth 身份不进入数据�
 ownerId: 'local'                  // 原始创建者；未来导入/共享再变
 visibility: 'private' | 'tenant' | 'shared'   // 当前只用 private
 sharedWith: []                    // 预留：可读 accountId 列表
+autoInject: true                  // 是否参与聚合/Agent/Harness 自动关联；false=仅手动
 createdBy: 'ui' | 'agent' | 'mcp' | 'import'
 ```
 

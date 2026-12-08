@@ -1,11 +1,11 @@
 # 01 · 记忆库实现审计：保存、检索与注入
 
 > 审计对象：`src/memory.js`、`src/core.js`、`src/agent.js`、`src/harness.js`、`src/mcp-bridge.js`、`main.js`、`src/sessions.js`。
-> 结论口径：以当前工作区代码为准；未做行为改动。文末列出已验证的缺口与建议。
+> 面向用户的操作手册见 [../usage/06-memory.md](../usage/06-memory.md)。
 
 ## 0 · 一句话结论
 
-**当前记忆库是“手工维护的本地便签 + 关键词检索 + 提示词拼接”，不是向量记忆，也不是自动记忆。**
+**当前记忆库是“手工维护的本地条目 + 关键词检索 + 可选向量混合”，不是自动记忆。** 记忆写入需要 UI 保存、回复卡书签、Agent 工具或 MCP 显式触发；每轮对话只做查询检索，不自动把整轮写入向量库。
 它能把人工写的结论/约定/偏好持久化到本机，并在 Agent 启动时把最多 6 条相关条目拼进首轮提示词；但它不会自动从对话里提取记忆，不会做语义检索，也不会在每一轮重新检索。
 
 ## 1 · 界面与数据模型
@@ -243,16 +243,19 @@ const vr = await memoryVector.search(q, { ...opts, limit: 20 });
 - 单机游客模型下 `accountId` 恒为 local；套件 40 验证登录/解绑不切游客数据。
 - 删除/撤销删除同样会重建；测试套件 34 验证 records 999 → 1000。
 
+> 每轮对话的向量化时机：发送前会做“查询向量化”，轮次完成后不会自动写向量库；只有显式存入记忆、工具写入或记忆编辑才触发索引向量化。详见 [08-vector-round-timing.md](08-vector-round-timing.md)。
+
 ### 3.4 性能基线（1k 条，本机测试机）
 
-| 指标 | 实测 |
+| 指标 | 多次运行范围（1k / 5k / 20k） |
 | --- | --- |
-| 索引重建 | 约 7–15ms |
-| 30 次混合检索 avg | 约 0.3–0.6ms |
-| p95 | 约 0.7–1.9ms |
-| postings | 约 15k |
+| 关键词索引重建 | 7–21 / 23–62 / 108–507ms |
+| 关键词检索 p95 | 0.8–2.5 / 3.2–8.4 / 11–87ms |
+| LanceDB 检索 p95 | 10–17 / 15–37 / 33–115ms |
+| LanceDB 目录体积 | 108KB / 483KB / 1.8MB（mock 16 维） |
+| 启动可交互（含测试连接开销） | 约 2.0–2.4s |
 
-这些是测试 profile 的实测值，硬件不同会变化；S2-5 的验收阈值是“重建 <1000ms、p95 <50ms”。
+`test/cdp-test41-memory-bench.mjs` 14/14；自动化阈值为重建 <5000ms、启动 <30000ms、关键词 p95 <250ms、LanceDB p95 <1000ms。测试用 mock embedding，真实 Ollama 768 维体积/耗时更高。
 
 ### 3.5 向量补充检索（S4）
 
@@ -348,6 +351,7 @@ function agentMemLine(goal) {
 | 全局/会话 | 全局记忆对所有会话可见；会话记忆只在对应会话可见 |
 
 > S1 已修复“最早 6 条”问题：新记忆不会再因为数组顺序被旧条目挤掉；手动注入与自动注入也不会重复。
+> 每条记忆新增 `autoInject`（默认 true）：只有 `autoInject !== false` 的条目参与聚合/Agent/Harness 自动检索；列表可用 `自动/手动` 胶囊逐条切换，或批量全选/全不选。关闭不影响手动搜索与「注入 Agent 目标」。
 
 ### 4.2.1 聚合自动关联（S2.6，按提问检索）
 
@@ -527,8 +531,14 @@ S3 起，记忆成为 Agent 可主动调用的工具，而不是只能靠首轮�
 | `test/cdp-test36-memory-tools.mjs` | **S3 新增 14/14**：工具声明、memory_search 自动、memory_write 批准、落库、索引命中、终答存入按钮 |
 | `test/cdp-test37-memory-vector.mjs` | **S4/S5-4 新增 11/11**：mock embedding 建索引、hash 缓存、无关键词重叠语义命中、聚合注入、MCP `memory_search` 返回 hybrid/vector 命中、不写 localStorage |
 | `test/cdp-test40-account-isolation.mjs` | **S2/S6 单机游客 27/27**：登录/解绑不切 profile/目录、不换 MCP 令牌、不清记忆、`/v1` 缓存不失效 |
+| `test/cdp-test41-memory-bench.mjs` | **S8-5 基准 14/14**：1k/5k/20k 关键词重建/检索 p95、LanceDB 检索 p95、目录体积、启动可交互 |
+| `test/cdp-test42-fault-injection.mjs` | **S8-6 故障注入 9/9**：原生模块禁用/目录被文件占用/JSON 损坏/embedding 失败均回退不崩 |
+| `test/cdp-test43-vector-lifecycle.mjs` | **向量化可用性 19/19**：UI 开关、CRUD 同步、编辑替换旧向量、重载恢复、关闭回退 |
+| `test/cdp-test44-vector-timing.mjs` | **每轮时机 15/15**：发送前查询向量化、轮后不自动写库、显式保存后同步、MCP 写入返回向量状态 |
+| `test/cdp-test45-memory-optin.mjs` | **可选注入 16/16**：自动/手动胶囊、批量全选/全不选、编辑器保存、重载保持 |
+| `test/vector-suite.mjs` | `npm run test:vector`：9 个 suite、133 项断言；向量链路后执行游客 OAuth 绑定 |
 
-这些用例验证了“同源读写”“会话过滤”“AI 首轮注入”“最近优先”“配额失败可见”和“注入清单”，但**尚未覆盖**：孤儿记忆、提示词注入、Agent 工具主动检索。
+这些用例验证了“同源读写”“会话过滤”“AI 首轮注入”“最近优先”“配额失败可见”“注入清单”和“向量生命周期”，但**尚未覆盖**：孤儿记忆、提示词注入、真实 768 维模型召回质量。
 
 ## 7 · 缺口与改造建议
 

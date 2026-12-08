@@ -1148,6 +1148,7 @@ ipcMain.handle('memory-embed', (event, p) => embedTexts(p));
 let lanceLib = null, lanceLoadError = '';
 function loadLanceLib() {
   if (lanceLib) return lanceLib;
+  if (process.env.POLYCHAT_DISABLE_LANCEDB === '1') { lanceLoadError = 'LanceDB 已通过 POLYCHAT_DISABLE_LANCEDB=1 禁用（故障注入）'; lanceLib = null; return null; }
   try { lanceLib = require('@lancedb/lancedb'); }
   catch (e) { lanceLoadError = e.message || String(e); lanceLib = null; }
   return lanceLib;

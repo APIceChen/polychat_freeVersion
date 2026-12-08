@@ -50,6 +50,7 @@ function memNormalize(m) {
     ownerId: String(raw.ownerId || raw.accountId || 'local'),
     visibility: String(raw.visibility || 'private'),
     sharedWith: Array.isArray(raw.sharedWith) ? raw.sharedWith.map(String) : [],
+    autoInject: raw.autoInject !== false,
     schemaVersion: 2
   };
 }

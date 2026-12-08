@@ -212,9 +212,9 @@
     const { ok, ...data } = r;
     return { ok: true, data };
   }
-  function mcpMemoryWrite(args, ctx) {
+  async function mcpMemoryWrite(args, ctx) {
     if (typeof memories === 'undefined' || typeof memoryWriteResult !== 'function') return { ok: false, error: '记忆模块未加载' };
-    const r = memoryWriteResult(args || {}, 'mcp', ctx);
+    const r = await memoryWriteResult(args || {}, 'mcp', ctx);
     if (!r.ok) return r;
     const { ok, ...data } = r;
     return { ok: true, data };
@@ -230,7 +230,7 @@
       else if (task.tool === 'site_image_gen') out = await mcpSiteImageGen(task.args || {});
       else if (task.tool === 'openai_completion') out = await mcpOpenAICompletion(task.args || {});
       else if (task.tool === 'memory_search') out = await mcpMemorySearch(task.args || {}, task.accessContext);
-      else if (task.tool === 'memory_write') out = mcpMemoryWrite(task.args || {}, task.accessContext);
+      else if (task.tool === 'memory_write') out = await mcpMemoryWrite(task.args || {}, task.accessContext);
       else out = { ok: false, error: '未知工具：' + task.tool };
     } catch (e) {
       out = { ok: false, error: (e && e.message) || String(e) };

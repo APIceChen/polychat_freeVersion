@@ -782,6 +782,11 @@
         <div class="rail-sec">
           <h4>记忆条目 <span class="rail-count" id="memCount">0</span></h4>
           <input class="mem-search" id="memSearch" placeholder="搜索标题 / 正文 / 标签…">
+          <div class="mem-auto-bulk">
+            <span>自动关联</span>
+            <button class="pbtn" id="memAutoNone" title="全部改为仅手动：不参与聚合/Agent 自动注入">全不选</button>
+            <button class="pbtn" id="memAutoAll" title="全部参与聚合/Agent 自动注入">全选</button>
+          </div>
           <button class="btn primary small mem-new" id="memNew">＋ 新建记忆</button>
           <div class="mem-list" id="memList"></div>
         </div>
@@ -798,6 +803,12 @@
             <label class="relay-fld">标签<input id="memTags" placeholder="逗号分隔，如：架构,约定"></label>
             <label class="relay-fld">关联会话（二级选择）<select id="memSession"></select></label>
           </div>
+          <div class="mem-auto-row">
+            <label class="switch" title="关闭后不参与聚合/Agent 的自动关联；仍可手动搜索或注入">
+              <input type="checkbox" id="memAutoInject"><i></i><span>参与自动关联</span>
+            </label>
+            <span class="mem-auto-hint">关闭后只保留在记忆库，不进入后续对话上下文；手动「注入 Agent 目标」不受影响。</span>
+          </div>
           <div class="relay-actions">
             <button class="pbtn" id="memCopy">复制</button>
             <button class="pbtn" id="memInject">注入 Agent 目标</button>
@@ -812,7 +823,7 @@
             <input id="memVecModel" placeholder="nomic-embed-text" title="Ollama embedding 模型名">
             <span id="memVecStatus" class="mem-vec-status">未启用</span>
           </div>
-          <p class="relay-note" id="memNote">保存后条目写入本机加密档案。「注入 Agent 目标」只把正文追加到工作台目标框；聚合栏「关联记忆」开启后会按当前提问检索本机记忆，并注入所有站点/大脑；Agent 运行控制的「注入关联记忆」控制单次 Agent 循环。</p>
+          <p class="relay-note" id="memNote">保存后条目写入本机加密档案。只有「参与自动关联」的条目会进入聚合/Agent/Harness 的自动上下文；关闭后仍保留在记忆库，可手动搜索或「注入 Agent 目标」。聚合栏「关联记忆」控制本轮是否自动检索。</p>
         </div>
       </div>
     </div>

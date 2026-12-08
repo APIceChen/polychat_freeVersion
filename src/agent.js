@@ -271,7 +271,7 @@
         '<pre class="mono">' + esc(truncStr(s.obs.preview, 2400)) + '</pre>' +
         (s.obs.undoId ? '<button class="btn ghost small" data-undo="' + s.obs.undoId + '"' + (s.obs.undone ? ' disabled' : '') + '>' + (s.obs.undone ? '已撤销' : '撤销写入') + '</button>' : '') +
         '</div>';
-      if (s.k === 'final') c += '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' + (s.memSaved ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库</span></div>' : '<div class="hx-mem-actions"><button class="btn ghost small" data-agmem="' + i + '">存入记忆库</button></div>');
+      if (s.k === 'final') c += '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' + (s.memSaved ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库' + (s.memVector ? ' · ' + (s.memVector.synced ? '向量已同步' : (s.memVector.pending ? '向量同步中' : '回退关键词')) : '') + '</span></div>' : '<div class="hx-mem-actions"><button class="btn ghost small" data-agmem="' + i + '">存入记忆库</button></div>');
       if (s.k === 'error') c += '<div class="ag-final err">' + esc(s.text || '') + '</div>';
       return c + '</div>';
     });
@@ -670,8 +670,8 @@
         const st = agRun.steps[Number(mb.dataset.agmem)];
         const text = st && st.k === 'final' ? String(st.text || '') : '';
         if (text) {
-          const r = memoryWriteResult({ text, title: String(agRun.goal || 'Agent 终答').replace(/\s+/g, ' ').slice(0, 30), tags: ['agent'], scope: 'session' }, 'agent-final');
-          if (r.ok) { st.memSaved = true; agPersist(); renderAgTimeline(); toast('已存入记忆库：' + r.title, 'ok'); }
+          const r = await memoryWriteResult({ text, title: String(agRun.goal || 'Agent 终答').replace(/\s+/g, ' ').slice(0, 30), tags: ['agent'], scope: 'session' }, 'agent-final');
+          if (r.ok) { st.memSaved = true; st.memVector = r.vector || null; agPersist(); renderAgTimeline(); toast('已存入记忆库：' + r.title + (r.vector && r.vector.synced ? ' · 向量已同步' : ' · 向量未同步'), 'ok'); }
           else toast('存入记忆库失败：' + r.error, 'err');
         }
         return;

@@ -13,6 +13,8 @@
 | [04-rag-stack-review.md](04-rag-stack-review.md) | 开源向量化/RAG 技术路线评审：Open WebUI / AnythingLLM / Mem0 / LanceDB / sqlite-vec 对比；LanceDB 已选为原型 |
 | [05-multi-account-isolation.md](05-multi-account-isolation.md) | 单机游客账户：数据固定 `accounts/local/`、OAuth 只绑定身份、字段为未来服务端多租户预留；不引入 RAGFlow/Hermes/OpenCode |
 | [06-lancedb-vector-store.md](06-lancedb-vector-store.md) | LanceDB 本地向量存储设计：Electron 45 / Node 24 / LanceDB 0.42.1 实测、主进程 IPC、JSON 回退、单机游客目录与 Milvus 未来边界 |
+| [07-vector-testing.md](07-vector-testing.md) | 向量化可用性自动化：`npm run test:vector`、9 个 suite/133 项断言、基准阈值、故障注入、隔离与本轮修复 |
+| [08-vector-round-timing.md](08-vector-round-timing.md) | 每轮对话与向量化时机：发送前查询向量化、轮后不自动写库、显式保存后同步、逐条自动/手动，以及 UI/活动栏/MCP 的体现 |
 
 ![记忆库界面](img/memory-library.png)
 

@@ -19,20 +19,91 @@
   let memEditing = null;
   let memoryIndex = (typeof MemoryIndex === 'function') ? new MemoryIndex(memories.filter((m) => !m.draft)) : null;
   let memoryVector = (typeof MemoryVectorIndex === 'function') ? new MemoryVectorIndex({ getRecords: () => memories, getCfg: memoryVecCfg }) : null;
-  if (memoryVector) Promise.resolve().then(() => memoryVector.init()).catch(() => {});
-  const persistMemory = () => {
+  let lastMemVecSync = Promise.resolve(null);
+  /* 向量活动统一出口：同步/检索都写入监控轨与状态栏，便于看出“何时发生、结果如何”。 */
+  function memVecAct(state, detail) {
+    if (typeof setActivity !== 'function') return;
+    const icon = (typeof ICONS !== 'undefined' && ICONS.memory) ? ICONS.memory : ((typeof ICONS !== 'undefined' && ICONS.agent) ? ICONS.agent : '');
+    setActivity('memory-vector', { icon, label: '记忆向量', detail, state, target: { tab: 'aggregate' } });
+  }
+  function syncMemVec(reason) {
+    const why = String(reason || 'memory-sync');
+    if (!memoryVector) { lastMemVecSync = Promise.resolve(null); return lastMemVecSync; }
+    memVecAct('run', why + ' · 同步中');
+    lastMemVecSync = memoryVector.sync(why).then((st) => {
+      paintMemVec();
+      memVecAct(st && st.last_error ? 'bad' : 'ok', why + ' · ' + (st ? st.count : 0) + ' 条 · ' + (st ? st.backend : 'unknown') + (st && st.last_error ? ' · 回退' : ''));
+      return st;
+    }).catch((e) => {
+      paintMemVec();
+      memVecAct('bad', why + ' · ' + ((e && e.message) || String(e)));
+      return memoryVector ? memoryVector.stats() : null;
+    });
+    return lastMemVecSync;
+  }
+  async function searchMemVec(query, opts, reason) {
+    if (!memoryVector) return null;
+    const why = String(reason || '检索');
+    memVecAct('run', why + ' · 查询向量化中');
+    try {
+      const r = await memoryVector.search(query, opts);
+      const n = r && r.ok ? (r.items || []).length : 0;
+      memVecAct(r && r.ok ? 'ok' : 'bad', why + ' · ' + n + ' 条向量命中' + (r && !r.ok ? ' · 回退关键词' : ''));
+      return r;
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      memVecAct('bad', why + ' · ' + msg + ' · 回退关键词');
+      return { ok: false, reason: 'vector-search-failed', error: msg, total: 0, items: [] };
+    }
+  }
+  async function awaitMemVec(timeoutMs) {
+    const p = lastMemVecSync;
+    if (!p) return null;
+    let timer = null;
+    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), Number(timeoutMs) || 12000); });
+    const st = await Promise.race([p, timeout]);
+    if (timer) clearTimeout(timer);
+    return st;
+  }
+  function memVecSummary(st) {
+    if (!st) return { pending: true, enabled: !!(memoryVector && memoryVector.stats().enabled), synced: false, backend: memoryVector ? memoryVector.backend : '', count: 0, model: '', error: '', reason: '' };
+    return { pending: false, enabled: !!st.enabled, synced: !!st.enabled && !!st.ready && !st.last_error, backend: st.backend || '', count: Number(st.count || 0), model: st.model || '', error: st.last_error || '', reason: st.last_reason || '' };
+  }
+  if (memoryVector) Promise.resolve().then(() => memoryVector.init('startup')).then((st) => { paintMemVec(); memVecAct(st && st.last_error ? 'bad' : 'ok', 'startup · ' + (st ? st.count : 0) + ' 条 · ' + (st ? st.backend : 'unknown')); }).catch(() => {});
+  const persistMemory = (reason) => {
     const saved = memories.filter((m) => !m.draft).map((m) => memStamp(m));
     const ok = store.set('memory', saved);
     if (ok && memoryIndex) memoryIndex.rebuild(saved);
-    if (ok && memoryVector) memoryVector.sync().then(() => paintMemVec()).catch(() => {});
+    if (ok && memoryVector) syncMemVec(reason || 'memory-save');
     return ok;
   };
+  /* 自动关联开关只改元数据：落库并重建关键词索引，不需要重写向量。 */
+  const persistMemoryMeta = () => {
+    const saved = memories.filter((m) => !m.draft).map((m) => memStamp(m));
+    const ok = store.set('memory', saved);
+    if (ok && memoryIndex) memoryIndex.rebuild(saved);
+    return ok;
+  };
+  function setMemAuto(ids, value) {
+    const set = ids === true ? null : new Set(ids || []);
+    let n = 0;
+    memories.forEach((m) => {
+      if (!m || m.draft) return;
+      if (set && !set.has(m.id)) return;
+      m.autoInject = !!value;
+      n++;
+    });
+    if (!n) return;
+    if (!persistMemoryMeta()) { toast('自动关联设置未保存：本机存储写入失败', 'err'); return; }
+    loadMemEditor(); paintMemoryList();
+    toast(value ? '已设置 ' + n + ' 条参与自动关联' : '已设置 ' + n + ' 条仅手动使用', 'ok');
+  }
   const pruneMemDrafts = () => {
     const before = memories.length;
     memories = memories.filter((m) => !m.draft || (m.title || '').trim() || (m.body || '').trim());
     if (memories.length !== before) {
       if (!memories.some((m) => m.id === memEditing)) memEditing = memories.length ? memories[memories.length - 1].id : null;
-      persistMemory(); loadMemEditor(); paintMemoryList();
+      persistMemory('draft-prune'); loadMemEditor(); paintMemoryList();
     }
   };
   const memSessionName = (sid) => (sessions.find((s) => s.id === sid) || {}).name || '';
@@ -51,12 +122,15 @@
       list = memories.slice().reverse().filter((m) => !q || ((m.title || '') + ' ' + (m.body || '') + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q));
     }
     $('#memCount').textContent = memories.length;
-    $('#memList').innerHTML = list.length ? list.map((m) =>
-      '<button class="mem-item' + (m.id === memEditing ? ' on' : '') + '" data-mem="' + m.id + '">' +
+    $('#memList').innerHTML = list.length ? list.map((m) => {
+      const auto = m.autoInject !== false;
+      return '<button class="mem-item' + (m.id === memEditing ? ' on' : '') + (auto ? '' : ' auto-off') + '" data-mem="' + m.id + '">' +
       '<b>' + esc(m.title || (m.draft ? '新记忆 · 未保存' : '(无标题)')) + '</b>' +
       '<span class="mem-item-meta">' + (m.draft ? '草稿 · ' : '') + (m.sid ? esc(memSessionName(m.sid)) : '未关联') + ' · ' + fmtTime(m.updatedAt || m.ts) + '</span>' +
+      (m.draft ? '' : '<span class="mem-auto' + (auto ? ' on' : '') + '" data-memauto="' + m.id + '" role="switch" aria-checked="' + (auto ? 'true' : 'false') + '" title="' + (auto ? '参与聚合/Agent 自动关联；点击改为仅手动' : '仅手动：不进入自动关联；点击改为自动') + '">' + (auto ? '自动' : '手动') + '</span>') +
       ((m.tags || []).length ? '<span class="mem-tags">' + m.tags.map((t) => '<i>' + esc(t) + '</i>').join('') + '</span>' : '') +
-      '</button>').join('') : '<p class="sess-none">没有匹配的记忆</p>';
+      '</button>';
+    }).join('') : '<p class="sess-none">没有匹配的记忆</p>';
   }
   function loadMemEditor() {
     const m = memories.find((x) => x.id === memEditing);
@@ -67,6 +141,7 @@
     $('#memBody').value = m.body || '';
     $('#memTags').value = (m.tags || []).join(', ');
     $('#memSession').value = m.sid || '';
+    if ($('#memAutoInject')) $('#memAutoInject').checked = m.autoInject !== false;
   }
   function openMemory() {
     pruneMemDrafts();
@@ -76,9 +151,9 @@
     $('#memoryScrim').hidden = false;
   }
   function memNew() {
-    const m = { id: 'm' + Date.now() + Math.random().toString(36).slice(2, 6), title: '', body: '', tags: [], sid: activeSid, ts: Date.now(), updatedAt: Date.now(), source: 'manual', draft: true };
+    const m = { id: 'm' + Date.now() + Math.random().toString(36).slice(2, 6), title: '', body: '', tags: [], sid: activeSid, ts: Date.now(), updatedAt: Date.now(), source: 'manual', autoInject: true, draft: true };
     memories.push(m); memEditing = m.id;
-    persistMemory(); fillMemSessionSel(); loadMemEditor(); paintMemoryList();
+    persistMemory('draft'); fillMemSessionSel(); loadMemEditor(); paintMemoryList();
     $('#memTitle').focus();
   }
   function memSave() {
@@ -90,8 +165,10 @@
     const prev = { ...m, tags: (m.tags || []).slice() };
     m.title = title || '(无标题)'; m.body = body; delete m.draft;
     m.tags = $('#memTags').value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-    m.sid = $('#memSession').value || ''; m.ts = Date.now(); m.updatedAt = m.ts; m.source = m.source || 'manual'; memStamp(m); m.hash = memHash(m);
-    if (!persistMemory()) {
+    m.sid = $('#memSession').value || ''; m.ts = Date.now(); m.updatedAt = m.ts; m.source = m.source || 'manual';
+    m.autoInject = $('#memAutoInject') ? !!$('#memAutoInject').checked : (m.autoInject !== false);
+    memStamp(m); m.hash = memHash(m);
+    if (!persistMemory('memory-edit')) {
       // 写入失败：草稿保留新内容；已保存条目回滚，避免界面显示“已保存”的假象。
       if (wasDraft) m.draft = true; else Object.assign(m, prev);
       loadMemEditor(); paintMemoryList();
@@ -107,7 +184,7 @@
     const removed = memories[idx];
     memories.splice(idx, 1);
     memEditing = memories.length ? memories[memories.length - 1].id : null;
-    if (!persistMemory()) {
+    if (!persistMemory('memory-delete')) {
       memories.splice(Math.min(idx, memories.length), 0, removed);
       memEditing = removed.id; loadMemEditor(); paintMemoryList();
       toast('删除未保存：本机存储写入失败', 'err');
@@ -115,7 +192,7 @@
     }
     loadMemEditor(); paintMemoryList();
     toast('已删除记忆：' + removed.title, 'warn', {
-      label: '撤销', fn: () => { memories.splice(Math.min(idx, memories.length), 0, removed); memEditing = removed.id; if (!persistMemory()) { toast('撤销未保存：本机存储写入失败', 'err'); loadMemEditor(); paintMemoryList(); return; } loadMemEditor(); paintMemoryList(); toast('已恢复记忆', 'ok'); }
+      label: '撤销', fn: () => { memories.splice(Math.min(idx, memories.length), 0, removed); memEditing = removed.id; if (!persistMemory('memory-restore')) { toast('撤销未保存：本机存储写入失败', 'err'); loadMemEditor(); paintMemoryList(); return; } loadMemEditor(); paintMemoryList(); toast('已恢复记忆', 'ok'); }
     });
   }
   function agentMemLine(goal) {
@@ -124,7 +201,7 @@
     const manualCount = (g.match(/【记忆 · /g) || []).length;
     const limit = Math.max(0, 6 - manualCount);
     const rel = memories
-      .filter((m) => !m.draft && m.body && (m.sid === activeSid || !m.sid))
+      .filter((m) => !m.draft && m.body && m.autoInject !== false && (m.sid === activeSid || !m.sid))
       .filter((m) => !g || !g.includes('【记忆 · ' + (m.title || '') + '】'))
       .sort((a, b) => memUpdatedAt(b) - memUpdatedAt(a));   // 最近保存优先，避免旧条目占满 6 个名额
     return rel.length && limit ? '【记忆库 · 关联记忆】\n' + rel.slice(0, limit).map((m) => '- ' + m.title + '：' + truncStr(m.body, 600)).join('\n') + '\n' : '';
@@ -137,6 +214,17 @@
     const el = $('#memToggle');
     return el ? el.checked : store.get('memAuto', true);
   };
+  function memVecReasonLabel(r) {
+    const s = String(r || '');
+    if (!s) return '';
+    if (s === 'startup') return '启动';
+    if (s === 'config') return '配置';
+    if (s === 'memory-edit') return '编辑';
+    if (s === 'memory-delete') return '删除';
+    if (s === 'memory-restore') return '恢复';
+    if (s.startsWith('write:')) return '写入';
+    return s;
+  }
   function paintMemVec() {
     const el = $('#memVecToggle'), mi = $('#memVecModel'), stEl = $('#memVecStatus');
     if (!el || !stEl) return;
@@ -144,13 +232,14 @@
     el.checked = cfg.enabled;
     if (mi && document.activeElement !== mi) mi.value = cfg.model;
     const st = memoryVector ? memoryVector.stats() : null;
-    stEl.textContent = !cfg.enabled ? '未启用' : (!st || !st.ready ? '索引加载中' : (st.count + ' 条 · ' + (st.backend === 'lancedb' ? 'LanceDB' : 'JSON') + ' · ' + st.model + (st.last_error ? ' · 回退关键词' : '')));
+    const when = st && st.last_sync_at ? ' · 最近 ' + new Date(st.last_sync_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + (st.last_reason ? '（' + memVecReasonLabel(st.last_reason) + '）' : '') : '';
+    stEl.textContent = !cfg.enabled ? '未启用' : (!st || !st.ready ? '索引加载中' : (st.count + ' 条 · ' + (st.backend === 'lancedb' ? 'LanceDB' : 'JSON') + ' · ' + st.model + when + (st.last_error ? ' · 回退关键词' : '')));
   }
   function applyMemVecCfg() {
     const enabled = !!($('#memVecToggle') && $('#memVecToggle').checked);
     const model = String(($('#memVecModel') && $('#memVecModel').value) || '').trim() || 'nomic-embed-text';
     store.set('memoryEmbed', Object.assign(memoryVecCfg(), { enabled, model }));
-    if (memoryVector) memoryVector.reset().catch(() => {});
+    if (memoryVector) memoryVector.reset('config').then((st) => { paintMemVec(); memVecAct(st && st.last_error ? 'bad' : 'ok', 'config · ' + (st ? st.count : 0) + ' 条 · ' + (st ? st.backend : 'unknown')); }).catch(() => paintMemVec());
     paintMemVec();
   }
   /* 按当前提问检索记忆：优先命中当前会话 + 全局；无命中时按 opts.fallback 决定是否回退到最近记忆。 */
@@ -164,11 +253,11 @@
       return { line, titles: agentMemTitles(g), mode: 'fallback' };
     }
     let res = memoryIndex.search(g, { limit: 24, scope: 'session', sid: activeSid, includeGlobal: true });
-    let items = res.items.filter((m) => !g.includes('【记忆 · ' + (m.title || '') + '】'));
+    let items = res.items.filter((m) => m.autoInject !== false && !g.includes('【记忆 · ' + (m.title || '') + '】'));
     let mode = 'search';
     if (!items.length && o.fallback) {
       res = memoryIndex.search('', { limit: 24, scope: 'session', sid: activeSid, includeGlobal: true });
-      items = res.items.filter((m) => !g.includes('【记忆 · ' + (m.title || '') + '】'));
+      items = res.items.filter((m) => m.autoInject !== false && !g.includes('【记忆 · ' + (m.title || '') + '】'));
       mode = 'recent';
     }
     const use = limit ? items.slice(0, limit) : [];
@@ -184,7 +273,7 @@
     const scopeOpts = { limit: 24, scope: 'session', sid: activeSid, includeGlobal: true };
     const kw = memoryIndex ? memoryIndex.search(g, scopeOpts) : { items: [] };
     let vr = null;
-    try { vr = await memoryVector.search(g, scopeOpts); } catch (_) { vr = null; }
+    try { vr = await searchMemVec(g, scopeOpts, 'round-query'); } catch (_) { vr = null; }
     if (!vr || !vr.ok || !vr.items.length) return memoryQueryLine(g, o);
     const score = new Map(), recs = new Map();
     kw.items.forEach((m, i) => {
@@ -197,7 +286,7 @@
       score.set(m.id, (score.get(m.id) || 0) + 0.5 * Math.max(0, h.score));
     });
     const list = [...recs.values()]
-      .filter((m) => !g.includes('【记忆 · ' + (m.title || '') + '】'))
+      .filter((m) => m.autoInject !== false && !g.includes('【记忆 · ' + (m.title || '') + '】'))
       .sort((a, b) => (score.get(b.id) - score.get(a.id)) || (memUpdatedAt(b) - memUpdatedAt(a)));
     const use = limit ? list.slice(0, limit) : [];
     if (!use.length) return memoryQueryLine(g, o);
@@ -234,7 +323,7 @@
     let vector = { enabled: !!cfg.enabled, ready: !!(memoryVector && memoryVector.ready), used: false, backend: memoryVector ? memoryVector.backend : '', total: 0 };
     if (q && cfg.enabled && memoryVector && memoryVector.ready) {
       let vr = null;
-      try { vr = await memoryVector.search(q, Object.assign({}, opts, { limit: 20 })); } catch (e) { vector.error = (e && e.message) || String(e); }
+      try { vr = await searchMemVec(q, Object.assign({}, opts, { limit: 20 }), 'memory-search'); } catch (e) { vector.error = (e && e.message) || String(e); }
       if (vr && vr.ok) {
         vector.total = vr.total || 0;
         vr.items.forEach((h) => {
@@ -255,7 +344,7 @@
       source: m.source, score: Number((score.get(m.id) || 0).toFixed(4)),
       match: (vecIds.has(m.id) ? (kwIds.has(m.id) ? 'hybrid' : 'vector') : 'keyword'),
       tenantId: m.tenantId || 'local', accountId: m.accountId || 'local', ownerId: m.ownerId || m.accountId || 'local',
-      visibility: m.visibility || 'private', sharedWith: m.sharedWith || []
+      visibility: m.visibility || 'private', sharedWith: m.sharedWith || [], autoInject: m.autoInject !== false
     }));
     return {
       ok: true,
@@ -264,7 +353,7 @@
       total: recs.size, returned: items.length, items
     };
   }
-  function memoryWriteResult(args, source, ctx) {
+  async function memoryWriteResult(args, source, ctx) {
     const a = args || {};
     if (ctx && Array.isArray(ctx.scopes) && !ctx.scopes.includes('memory:write')) return { ok: false, code: 'forbidden', error: '当前令牌无 memory:write 权限' };
     const text = String(a.text == null ? '' : a.text).trim();
@@ -278,12 +367,14 @@
     const m = memStamp({ id: 'm' + now + Math.random().toString(36).slice(2, 6), title, body: text, tags, sid, ts: now, updatedAt: now, source: source || 'agent' }, ctx);
     m.hash = memHash(m);
     memories.push(m);
-    if (!persistMemory()) {
+    if (!persistMemory('write:' + (source || 'agent'))) {
       memories.pop();
       return { ok: false, error: '本机存储写入失败（可能空间不足）' };
     }
     try { if (document.querySelector('#memList') && !document.querySelector('#memoryScrim').hidden) paintMemoryList(); } catch (_) {}
-    return { ok: true, id: m.id, title: m.title, tags: m.tags, sid: m.sid, scope, tenantId: m.tenantId, accountId: m.accountId, ownerId: m.ownerId, total: memories.filter((x) => !x.draft).length };
+    // 写入已落库；向量同步最多等待 12s，超时仍返回成功并标记 pending，不阻塞 MCP/Agent。
+    const vector = memVecSummary(await awaitMemVec(12000));
+    return { ok: true, id: m.id, title: m.title, tags: m.tags, sid: m.sid, scope, tenantId: m.tenantId, accountId: m.accountId, ownerId: m.ownerId, total: memories.filter((x) => !x.draft).length, vector };
   }
   function memInject() {
     const m = memories.find((x) => x.id === memEditing);
@@ -313,6 +404,8 @@
   $('#memoryScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) { $('#memoryScrim').hidden = true; pruneMemDrafts(); } });
   $('#memSearch').addEventListener('input', paintMemoryList);
   $('#memNew').addEventListener('click', memNew);
+  $('#memAutoAll').addEventListener('click', () => setMemAuto(true, true));
+  $('#memAutoNone').addEventListener('click', () => setMemAuto(true, false));
   $('#memSave').addEventListener('click', memSave);
   $('#memDelete').addEventListener('click', memDelete);
   $('#memInject').addEventListener('click', memInject);
@@ -323,6 +416,13 @@
     catch (_) { toast('复制失败：系统剪贴板被占用', 'warn'); }
   });
   $('#memList').addEventListener('click', (e) => {
+    const auto = e.target.closest('[data-memauto]');
+    if (auto) {
+      e.preventDefault(); e.stopPropagation();
+      const m = memories.find((x) => x.id === auto.dataset.memauto);
+      if (m) setMemAuto([m.id], m.autoInject === false);
+      return;
+    }
     const it = e.target.closest('[data-mem]');
     if (it) { memEditing = it.dataset.mem; loadMemEditor(); paintMemoryList(); }
   });

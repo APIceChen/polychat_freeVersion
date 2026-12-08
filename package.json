@@ -8,7 +8,8 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "test:vector": "node test/vector-suite.mjs"
   },
   "devDependencies": {
     "electron": "45.6.1"
