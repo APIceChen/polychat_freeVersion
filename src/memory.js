@@ -3,8 +3,30 @@
 'use strict';
   /* ---------------- 记忆库：本机记忆条目 存储 / 检索 / 关联会话 / 注入 Agent ---------------- */
   let memories = store.get('memory', []);
+  /* 单机游客模型：每个安装只有 accounts/local 一份数据；历史版本可能留下 OAuth hash
+     的 accountId，这里一次性归一到 local，避免 MCP/AccessContext 过滤后“记忆消失”。 */
+  (function migrateLocalGuestMemories() {
+    let changed = false;
+    memories.forEach((m) => {
+      if (!m || m.draft) return;
+      if (m.tenantId !== 'local' || m.accountId !== 'local' || m.ownerId !== 'local') {
+        m.tenantId = 'local'; m.accountId = 'local'; m.ownerId = 'local'; m.schemaVersion = 2;
+        changed = true;
+      }
+    });
+    if (changed) store.set('memory', memories.filter((m) => !m.draft).map((m) => memStamp(m, { tenantId: 'local', accountId: 'local' })));
+  })();
   let memEditing = null;
-  const persistMemory = () => store.set('memory', memories.filter((m) => !m.draft));
+  let memoryIndex = (typeof MemoryIndex === 'function') ? new MemoryIndex(memories.filter((m) => !m.draft)) : null;
+  let memoryVector = (typeof MemoryVectorIndex === 'function') ? new MemoryVectorIndex({ getRecords: () => memories, getCfg: memoryVecCfg }) : null;
+  if (memoryVector) Promise.resolve().then(() => memoryVector.init()).catch(() => {});
+  const persistMemory = () => {
+    const saved = memories.filter((m) => !m.draft).map((m) => memStamp(m));
+    const ok = store.set('memory', saved);
+    if (ok && memoryIndex) memoryIndex.rebuild(saved);
+    if (ok && memoryVector) memoryVector.sync().then(() => paintMemVec()).catch(() => {});
+    return ok;
+  };
   const pruneMemDrafts = () => {
     const before = memories.length;
     memories = memories.filter((m) => !m.draft || (m.title || '').trim() || (m.body || '').trim());
@@ -19,12 +41,20 @@
   }
   function paintMemoryList() {
     const q = ($('#memSearch').value || '').trim().toLowerCase();
-    const list = memories.slice().reverse().filter((m) => !q || ((m.title || '') + ' ' + (m.body || '') + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q));
+    let list;
+    if (memoryIndex) {
+      // 索引只含已保存条目；草稿单独补齐，保持“新建即可见”。
+      const saved = memoryIndex.search(q, { limit: Math.max(memories.length, 1), scope: 'all' }).items;
+      const drafts = memories.filter((m) => m.draft && (!q || ((m.title || '') + ' ' + (m.body || '') + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q)));
+      list = drafts.concat(saved);
+    } else {
+      list = memories.slice().reverse().filter((m) => !q || ((m.title || '') + ' ' + (m.body || '') + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q));
+    }
     $('#memCount').textContent = memories.length;
     $('#memList').innerHTML = list.length ? list.map((m) =>
       '<button class="mem-item' + (m.id === memEditing ? ' on' : '') + '" data-mem="' + m.id + '">' +
       '<b>' + esc(m.title || (m.draft ? '新记忆 · 未保存' : '(无标题)')) + '</b>' +
-      '<span class="mem-item-meta">' + (m.draft ? '草稿 · ' : '') + (m.sid ? esc(memSessionName(m.sid)) : '未关联') + ' · ' + fmtTime(m.ts) + '</span>' +
+      '<span class="mem-item-meta">' + (m.draft ? '草稿 · ' : '') + (m.sid ? esc(memSessionName(m.sid)) : '未关联') + ' · ' + fmtTime(m.updatedAt || m.ts) + '</span>' +
       ((m.tags || []).length ? '<span class="mem-tags">' + m.tags.map((t) => '<i>' + esc(t) + '</i>').join('') + '</span>' : '') +
       '</button>').join('') : '<p class="sess-none">没有匹配的记忆</p>';
   }
@@ -42,11 +72,11 @@
     pruneMemDrafts();
     fillMemSessionSel();
     if (!memEditing || !memories.some((m) => m.id === memEditing)) memEditing = memories.length ? memories[memories.length - 1].id : null;
-    loadMemEditor(); paintMemoryList();
+    loadMemEditor(); paintMemoryList(); paintMemVec();
     $('#memoryScrim').hidden = false;
   }
   function memNew() {
-    const m = { id: 'm' + Date.now() + Math.random().toString(36).slice(2, 6), title: '', body: '', tags: [], sid: activeSid, ts: Date.now(), draft: true };
+    const m = { id: 'm' + Date.now() + Math.random().toString(36).slice(2, 6), title: '', body: '', tags: [], sid: activeSid, ts: Date.now(), updatedAt: Date.now(), source: 'manual', draft: true };
     memories.push(m); memEditing = m.id;
     persistMemory(); fillMemSessionSel(); loadMemEditor(); paintMemoryList();
     $('#memTitle').focus();
@@ -56,10 +86,19 @@
     if (!m) { toast('先选择或新建一条记忆', 'warn'); return; }
     const title = $('#memTitle').value.trim(), body = $('#memBody').value.trim();
     if (!title && !body) { toast('标题与正文至少填一项', 'warn'); return; }
+    const wasDraft = !!m.draft;
+    const prev = { ...m, tags: (m.tags || []).slice() };
     m.title = title || '(无标题)'; m.body = body; delete m.draft;
     m.tags = $('#memTags').value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-    m.sid = $('#memSession').value || ''; m.ts = Date.now();
-    persistMemory(); paintMemoryList();
+    m.sid = $('#memSession').value || ''; m.ts = Date.now(); m.updatedAt = m.ts; m.source = m.source || 'manual'; memStamp(m); m.hash = memHash(m);
+    if (!persistMemory()) {
+      // 写入失败：草稿保留新内容；已保存条目回滚，避免界面显示“已保存”的假象。
+      if (wasDraft) m.draft = true; else Object.assign(m, prev);
+      loadMemEditor(); paintMemoryList();
+      toast('记忆未保存：本机存储写入失败（可能空间不足）', 'err');
+      return;
+    }
+    paintMemoryList();
     toast('记忆已保存：' + m.title, 'ok');
   }
   function memDelete() {
@@ -68,14 +107,183 @@
     const removed = memories[idx];
     memories.splice(idx, 1);
     memEditing = memories.length ? memories[memories.length - 1].id : null;
-    persistMemory(); loadMemEditor(); paintMemoryList();
+    if (!persistMemory()) {
+      memories.splice(Math.min(idx, memories.length), 0, removed);
+      memEditing = removed.id; loadMemEditor(); paintMemoryList();
+      toast('删除未保存：本机存储写入失败', 'err');
+      return;
+    }
+    loadMemEditor(); paintMemoryList();
     toast('已删除记忆：' + removed.title, 'warn', {
-      label: '撤销', fn: () => { memories.splice(Math.min(idx, memories.length), 0, removed); memEditing = removed.id; persistMemory(); loadMemEditor(); paintMemoryList(); toast('已恢复记忆', 'ok'); }
+      label: '撤销', fn: () => { memories.splice(Math.min(idx, memories.length), 0, removed); memEditing = removed.id; if (!persistMemory()) { toast('撤销未保存：本机存储写入失败', 'err'); loadMemEditor(); paintMemoryList(); return; } loadMemEditor(); paintMemoryList(); toast('已恢复记忆', 'ok'); }
     });
   }
-  function agentMemLine() {
-    const rel = memories.filter((m) => !m.draft && m.body && (m.sid === activeSid || !m.sid));
-    return rel.length ? '【记忆库 · 关联记忆】\n' + rel.slice(0, 6).map((m) => '- ' + m.title + '：' + truncStr(m.body, 600)).join('\n') + '\n' : '';
+  function agentMemLine(goal) {
+    const g = String(goal || '');
+    // 手动「注入 Agent 目标」会写入【记忆 · 标题】；自动注入跳过同一条，并把手动条目计入 6 条总预算。
+    const manualCount = (g.match(/【记忆 · /g) || []).length;
+    const limit = Math.max(0, 6 - manualCount);
+    const rel = memories
+      .filter((m) => !m.draft && m.body && (m.sid === activeSid || !m.sid))
+      .filter((m) => !g || !g.includes('【记忆 · ' + (m.title || '') + '】'))
+      .sort((a, b) => memUpdatedAt(b) - memUpdatedAt(a));   // 最近保存优先，避免旧条目占满 6 个名额
+    return rel.length && limit ? '【记忆库 · 关联记忆】\n' + rel.slice(0, limit).map((m) => '- ' + m.title + '：' + truncStr(m.body, 600)).join('\n') + '\n' : '';
+  }
+  function agentMemTitles(goal) {
+    const line = agentMemLine(goal);
+    return line ? line.split('\n').slice(1).map((l) => l.replace(/^- /, '').split('：')[0].trim()).filter(Boolean) : [];
+  }
+  const memAutoOn = () => {
+    const el = $('#memToggle');
+    return el ? el.checked : store.get('memAuto', true);
+  };
+  function paintMemVec() {
+    const el = $('#memVecToggle'), mi = $('#memVecModel'), stEl = $('#memVecStatus');
+    if (!el || !stEl) return;
+    const cfg = memoryVecCfg();
+    el.checked = cfg.enabled;
+    if (mi && document.activeElement !== mi) mi.value = cfg.model;
+    const st = memoryVector ? memoryVector.stats() : null;
+    stEl.textContent = !cfg.enabled ? '未启用' : (!st || !st.ready ? '索引加载中' : (st.count + ' 条 · ' + (st.backend === 'lancedb' ? 'LanceDB' : 'JSON') + ' · ' + st.model + (st.last_error ? ' · 回退关键词' : '')));
+  }
+  function applyMemVecCfg() {
+    const enabled = !!($('#memVecToggle') && $('#memVecToggle').checked);
+    const model = String(($('#memVecModel') && $('#memVecModel').value) || '').trim() || 'nomic-embed-text';
+    store.set('memoryEmbed', Object.assign(memoryVecCfg(), { enabled, model }));
+    if (memoryVector) memoryVector.reset().catch(() => {});
+    paintMemVec();
+  }
+  /* 按当前提问检索记忆：优先命中当前会话 + 全局；无命中时按 opts.fallback 决定是否回退到最近记忆。 */
+  function memoryQueryLine(prompt, opts) {
+    const o = opts || {};
+    const g = String(prompt || '');
+    const manualCount = (g.match(/【记忆 · /g) || []).length;
+    const limit = Math.max(0, 6 - manualCount);
+    if (!memoryIndex) {
+      const line = agentMemLine(g);
+      return { line, titles: agentMemTitles(g), mode: 'fallback' };
+    }
+    let res = memoryIndex.search(g, { limit: 24, scope: 'session', sid: activeSid, includeGlobal: true });
+    let items = res.items.filter((m) => !g.includes('【记忆 · ' + (m.title || '') + '】'));
+    let mode = 'search';
+    if (!items.length && o.fallback) {
+      res = memoryIndex.search('', { limit: 24, scope: 'session', sid: activeSid, includeGlobal: true });
+      items = res.items.filter((m) => !g.includes('【记忆 · ' + (m.title || '') + '】'));
+      mode = 'recent';
+    }
+    const use = limit ? items.slice(0, limit) : [];
+    const line = use.length ? '【记忆库 · 关联记忆】\n' + use.map((m) => '- ' + m.title + '：' + truncStr(m.body, 600)).join('\n') + '\n' : '';
+    return { line, titles: use.map((m) => m.title), mode };
+  }
+  async function memorySemanticLine(prompt, opts) {
+    const o = opts || {}, g = String(prompt || '');
+    const cfg = memoryVecCfg();
+    if (!memoryVector || !memoryVector.ready || !cfg.enabled || !g.trim()) return memoryQueryLine(g, o);
+    const manualCount = (g.match(/【记忆 · /g) || []).length;
+    const limit = Math.max(0, 6 - manualCount);
+    const scopeOpts = { limit: 24, scope: 'session', sid: activeSid, includeGlobal: true };
+    const kw = memoryIndex ? memoryIndex.search(g, scopeOpts) : { items: [] };
+    let vr = null;
+    try { vr = await memoryVector.search(g, scopeOpts); } catch (_) { vr = null; }
+    if (!vr || !vr.ok || !vr.items.length) return memoryQueryLine(g, o);
+    const score = new Map(), recs = new Map();
+    kw.items.forEach((m, i) => {
+      recs.set(m.id, m);
+      score.set(m.id, 0.5 * (1 - (i / Math.max(1, kw.items.length))));
+    });
+    vr.items.forEach((h) => {
+      const m = h.record;
+      recs.set(m.id, m);
+      score.set(m.id, (score.get(m.id) || 0) + 0.5 * Math.max(0, h.score));
+    });
+    const list = [...recs.values()]
+      .filter((m) => !g.includes('【记忆 · ' + (m.title || '') + '】'))
+      .sort((a, b) => (score.get(b.id) - score.get(a.id)) || (memUpdatedAt(b) - memUpdatedAt(a)));
+    const use = limit ? list.slice(0, limit) : [];
+    if (!use.length) return memoryQueryLine(g, o);
+    const line = '【记忆库 · 关联记忆】\n' + use.map((m) => '- ' + m.title + '：' + truncStr(m.body, 600)).join('\n') + '\n';
+    return { line, titles: use.map((m) => m.title), mode: 'hybrid', total: list.length };
+  }
+  /* Agent/MCP 共用的记忆工具实现：关键词 + 可选向量混合；写入由调用方走批准闸门。
+     ctx 来自主进程（单机游客恒 local）。向量不可用时自动退回关键词，不阻塞工具调用。 */
+  async function memorySearchResult(args, defaults, ctx) {
+    const a = args || {}, d = defaults || {};
+    if (ctx && Array.isArray(ctx.scopes) && !ctx.scopes.includes('memory:read')) return { ok: false, code: 'forbidden', error: '当前令牌无 memory:read 权限' };
+    const q = String(a.query == null ? '' : a.query).trim();
+    const lim = Math.max(1, Math.min(20, Number(a.limit || d.limit || 8) || 8));
+    const scope = String(a.scope || d.scope || 'current');
+    const sid = a.sid != null ? String(a.sid) : (d.sid != null ? String(d.sid) : activeSid);
+    const opts = { limit: lim, tags: Array.isArray(a.tags) ? a.tags : undefined };
+    if (scope === 'all') { opts.scope = 'all'; }
+    else if (scope === 'global') { opts.scope = 'global'; }
+    else if (scope === 'session') { opts.scope = 'session'; opts.sid = sid; }
+    else { opts.scope = 'session'; opts.sid = sid; opts.includeGlobal = true; } // current
+    const aid = ctx && ctx.accountId ? String(ctx.accountId) : '';
+    const allowed = (m) => !aid || String((m && m.accountId) || 'local') === aid;
+    const pool = memories.filter((m) => !m.draft && allowed(m));
+    // 关键词候选：有 ctx 时只用当前账号的池，避免其他记录占 topK。
+    const idx = aid ? new MemoryIndex(pool) : memoryIndex;
+    const kw = idx ? idx.search(q, opts) : { total: 0, items: [] };
+    const kwIds = new Set(), vecIds = new Set();
+    const recs = new Map(), score = new Map();
+    kw.items.filter(allowed).forEach((m, i) => {
+      recs.set(m.id, m); kwIds.add(m.id);
+      score.set(m.id, 0.5 * (1 - (i / Math.max(1, kw.items.length))));
+    });
+    const cfg = memoryVecCfg();
+    let vector = { enabled: !!cfg.enabled, ready: !!(memoryVector && memoryVector.ready), used: false, backend: memoryVector ? memoryVector.backend : '', total: 0 };
+    if (q && cfg.enabled && memoryVector && memoryVector.ready) {
+      let vr = null;
+      try { vr = await memoryVector.search(q, Object.assign({}, opts, { limit: 20 })); } catch (e) { vector.error = (e && e.message) || String(e); }
+      if (vr && vr.ok) {
+        vector.total = vr.total || 0;
+        vr.items.forEach((h) => {
+          const m = h.record;
+          if (!m || !allowed(m)) return;
+          vector.used = true;
+          recs.set(m.id, m); vecIds.add(m.id);
+          score.set(m.id, (score.get(m.id) || 0) + 0.5 * Math.max(0, Number(h.score) || 0));
+        });
+      } else if (vr) vector.error = vr.error || vr.reason || '向量检索不可用';
+    }
+    const list = [...recs.values()]
+      .sort((x, y) => (score.get(y.id) - score.get(x.id)) || (memUpdatedAt(y) - memUpdatedAt(x)))
+      .slice(0, lim);
+    const items = list.map((m) => ({
+      id: m.id, title: m.title || '', body: String(m.body || '').slice(0, 800),
+      tags: m.tags || [], sid: m.sid || '', ts: m.ts, updated_at: m.updatedAt,
+      source: m.source, score: Number((score.get(m.id) || 0).toFixed(4)),
+      match: (vecIds.has(m.id) ? (kwIds.has(m.id) ? 'hybrid' : 'vector') : 'keyword'),
+      tenantId: m.tenantId || 'local', accountId: m.accountId || 'local', ownerId: m.ownerId || m.accountId || 'local',
+      visibility: m.visibility || 'private', sharedWith: m.sharedWith || []
+    }));
+    return {
+      ok: true,
+      context: ctx ? { tenantId: ctx.tenantId, accountId: ctx.accountId, tokenId: ctx.tokenId || null, source: ctx.source || 'ui' } : undefined,
+      query: q, scope, mode: vector.used ? 'hybrid' : (q ? 'keyword' : 'recent'), vector,
+      total: recs.size, returned: items.length, items
+    };
+  }
+  function memoryWriteResult(args, source, ctx) {
+    const a = args || {};
+    if (ctx && Array.isArray(ctx.scopes) && !ctx.scopes.includes('memory:write')) return { ok: false, code: 'forbidden', error: '当前令牌无 memory:write 权限' };
+    const text = String(a.text == null ? '' : a.text).trim();
+    if (!text) return { ok: false, error: '缺少 text 参数' };
+    if (text.length > 8000) return { ok: false, error: 'text 过长（' + text.length + ' > 8000 字）' };
+    const title = String(a.title == null ? '' : a.title).trim() || text.replace(/\s+/g, ' ').slice(0, 30);
+    const tags = Array.isArray(a.tags) ? a.tags.map(String).filter(Boolean).slice(0, 10) : [];
+    const scope = a.scope === 'session' ? 'session' : 'global';
+    const sid = scope === 'session' ? String(a.sid || activeSid || '') : '';
+    const now = Date.now();
+    const m = memStamp({ id: 'm' + now + Math.random().toString(36).slice(2, 6), title, body: text, tags, sid, ts: now, updatedAt: now, source: source || 'agent' }, ctx);
+    m.hash = memHash(m);
+    memories.push(m);
+    if (!persistMemory()) {
+      memories.pop();
+      return { ok: false, error: '本机存储写入失败（可能空间不足）' };
+    }
+    try { if (document.querySelector('#memList') && !document.querySelector('#memoryScrim').hidden) paintMemoryList(); } catch (_) {}
+    return { ok: true, id: m.id, title: m.title, tags: m.tags, sid: m.sid, scope, tenantId: m.tenantId, accountId: m.accountId, ownerId: m.ownerId, total: memories.filter((x) => !x.draft).length };
   }
   function memInject() {
     const m = memories.find((x) => x.id === memEditing);
@@ -87,6 +295,18 @@
     switchTab('agent'); g.focus();
     toast('已注入 Agent 目标：' + m.title, 'ok');
   }
+  (function initMemAuto() {
+    const el = $('#memToggle');
+    if (!el) return;
+    el.checked = store.get('memAuto', true);
+    el.addEventListener('change', () => store.set('memAuto', el.checked));
+  })();
+  (function initMemVec() {
+    const t = $('#memVecToggle'), m = $('#memVecModel');
+    if (t) t.addEventListener('change', applyMemVecCfg);
+    if (m) m.addEventListener('change', applyMemVecCfg);
+    paintMemVec();
+  })();
   $('#memoryBtn').addEventListener('click', openMemory);
   $('#agMemory').addEventListener('click', openMemory);
   $('#memoryClose').addEventListener('click', () => { $('#memoryScrim').hidden = true; pruneMemDrafts(); });

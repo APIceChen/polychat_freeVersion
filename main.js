@@ -12,10 +12,16 @@ let win = null;
 /* ================= 持久化档案（主进程加密保险箱） =================
    渲染进程 localStorage 易被清空/受配额限制；这里以 userData 下的加密文件
    作为配置与历史的真正来源，启动时回灌，保证"每次打开都在"。 */
-const profileFile = () => path.join(app.getPath('userData'), 'profile.vault');
+/* 011 S2：账号命名空间。profile、MCP、向量都落在 accounts/<accountId>/；
+   匿名未登录使用 local。旧根目录文件在启动时做一次只读迁移。 */
+const accountRootOf = (accountId) => path.join(app.getPath('userData'), 'accounts', accountId || 'local');
+const profileFileFor = (accountId) => path.join(accountRootOf(accountId), 'profile.vault');
+const profileFile = () => profileFileFor(currentAccountId());
+const legacyProfileFile = () => path.join(app.getPath('userData'), 'profile.vault');
 const tokenFile = () => path.join(app.getPath('userData'), 'oauth.vault');
 
 function vaultWrite(file, obj) {
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch (_) {}
   const json = JSON.stringify(obj);
   let buf;
   try {
@@ -109,17 +115,11 @@ ipcMain.handle('oauth-start', async (event, cfg) => {
       scope: tok.scope || cfg.scope || '', obtainedAt: Date.now(), ...tok
     };
     record.user = await fetchGiteaUser(issuer, tok.access_token);
-    // 账号切换：旧账号配置先归档；新账号若有历史存档则恢复其个人配置记录
-    const newSub = record.user && record.user.login;
-    let profileSwitched = false;
-    if (newSub) {
-      const prev = vaultRead(profileFile());
-      if (prev && prev.account && prev.account.sub && prev.account.sub !== newSub) archiveCurrentProfile();
-      const arc = vaultRead(archiveFile(newSub));
-      if (arc && arc.data) { vaultWrite(profileFile(), arc); profileSwitched = true; }
-    }
+    const beforeIdentity = identityAccountId();
     vaultWrite(tokenFile(), record);
-    return { ok: true, account: describeToken(record), profileSwitched };
+    syncProfileAccountStamp();
+    // 单机游客模型：数据不搬目录、不切 MCP 令牌；登录只把身份绑定到本地账户。
+    return { ok: true, account: describeToken(record), accountChanged: identityAccountId() !== beforeIdentity };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
@@ -130,13 +130,13 @@ async function fetchGiteaUser(issuer, accessToken) {
     const r = await fetch(issuer + '/login/oauth/userinfo', { headers: hdr });
     if (r.ok) {
       const j = await r.json();
-      u = { login: j.preferred_username || j.sub || '', name: j.name || j.preferred_username || j.sub || '', email: j.email || '', avatar: j.picture || '' };
+      u = { id: j.id != null ? j.id : (/^\d+$/.test(String(j.sub || '')) ? j.sub : ''), login: j.preferred_username || j.sub || '', name: j.name || j.preferred_username || j.sub || '', email: j.email || '', avatar: j.picture || '' };
     }
   } catch (_) {}
   if (!u) {
     try {
       const r = await fetch(issuer + '/api/v1/user', { headers: hdr });
-      if (r.ok) { const j = await r.json(); u = { login: j.login, name: j.name || j.login, email: j.email || '', avatar: j.avatar_url || '' }; }
+      if (r.ok) { const j = await r.json(); u = { id: j.id != null ? j.id : '', login: j.login, name: j.name || j.login, email: j.email || '', avatar: j.avatar_url || '' }; }
     } catch (_) {}
   }
   if (u && u.avatar && /^https?:\/\//i.test(u.avatar)) u.avatar = await avatarDataUrl(u.avatar);
@@ -153,13 +153,79 @@ async function avatarDataUrl(url) {
   } catch (_) { return ''; }
 }
 
+function accountIdOf(rec) {
+  if (!rec) return 'local';
+  const issuer = String(rec.issuer || '').replace(/\/+$/, '');
+  const uid = rec.user && rec.user.id != null ? String(rec.user.id) : '';
+  const sub = uid || String((rec.user && (rec.user.login || rec.user.sub)) || '');
+  if (!issuer || !sub) return 'local';
+  return 'a_' + crypto.createHash('sha256').update(issuer + ':' + sub).digest('hex').slice(0, 24);
+}
+/* 单机程序：每个安装只有一个本地游客账户，数据永远落 accounts/local/；
+   OAuth 只负责身份绑定与展示，不再切换数据目录。多租户字段继续保留，供未来服务端化。 */
+function identityAccountId() { return accountIdOf(vaultRead(tokenFile())); }
+function currentAccountId() { return 'local'; }
+/* 旧版本留下三种布局：userData 根 profile.vault、账号 hash 目录、旧 profile-<sub>.vault。
+   升级时把当前绑定身份（或 root）的档案归并到 local；只复制，不删除旧文件。 */
+function migrateLegacyProfile() {
+  try {
+    let moved = false;
+    const dst = profileFileFor('local');
+    if (!vaultRead(dst)) {
+      const root = legacyProfileFile();
+      let p = fs.existsSync(root) ? vaultRead(root) : null;
+      if (!p) {
+        const id = identityAccountId();
+        if (id !== 'local') p = vaultRead(profileFileFor(id));
+      }
+      if (p && p.data) { vaultWrite(dst, p); moved = true; }
+    }
+    const root = legacyProfileFile();
+    if (fs.existsSync(root)) {
+      try { fs.renameSync(root, root + '.migrated'); } catch (_) {}
+      moved = true;
+    }
+    return moved;
+  } catch (_) { return false; }
+}
+/* 旧账号目录里的 MCP 令牌 / JSON 向量也归并到 local；令牌值保持不变，外部客户端无需换 Key。 */
+function migrateAccountArtifactsToLocal() {
+  try {
+    const id = identityAccountId();
+    if (id === 'local') return false;
+    let moved = false;
+    const localMcp = mcpFileFor('local');
+    if (!vaultRead(localMcp)) {
+      const prev = vaultRead(mcpFileFor(id));
+      if (prev) { vaultWrite(localMcp, prev); moved = true; }
+    }
+    const srcJson = path.join(accountRootOf(id), 'memory-vectors.json');
+    const dstJson = path.join(accountRootOf('local'), 'memory-vectors.json');
+    if (!fs.existsSync(dstJson) && fs.existsSync(srcJson)) { fs.mkdirSync(path.dirname(dstJson), { recursive: true }); fs.copyFileSync(srcJson, dstJson); moved = true; }
+    return moved;
+  } catch (_) { return false; }
+}
+/* 011 S1-3/S6：主进程统一访问上下文。单机游客固定 accountId=local；
+   OAuth 身份只用于展示/署名；渲染进程不能指定 accountId。 */
+function accessContext(source, extra) {
+  const e = extra || {};
+  return {
+    tenantId: String(e.tenantId || 'local'),
+    accountId: String(e.accountId || currentAccountId()),
+    tokenId: e.tokenId ? String(e.tokenId) : null,
+    scopes: Array.isArray(e.scopes) ? e.scopes.map(String) : ['memory:read', 'memory:write'],
+    source: source || 'ui'
+  };
+}
+
 function describeToken(rec) {
   let sub = (rec.user && rec.user.login) || '';
   if (!sub && rec.id_token) {
     try { sub = JSON.parse(Buffer.from(rec.id_token.split('.')[1], 'base64').toString('utf8')).sub || ''; } catch (_) {}
   }
   return {
-    issuer: rec.issuer, sub,
+    issuer: rec.issuer, sub, id: (rec.user && rec.user.id) || '',
+    accountId: accountIdOf(rec),
     name: (rec.user && rec.user.name) || sub,
     email: (rec.user && rec.user.email) || '',
     avatar: (rec.user && rec.user.avatar) || '',
@@ -173,11 +239,12 @@ ipcMain.handle('oauth-status', () => {
   const rec = vaultRead(tokenFile());
   return rec ? { linked: true, ...describeToken(rec) } : { linked: false };
 });
-ipcMain.handle('oauth-signout', () => {
-  archiveCurrentProfile();
+ipcMain.handle('oauth-signout', async () => {
+  const before = identityAccountId();
   try { fs.unlinkSync(tokenFile()); } catch (_) {}
   stopOAuthServer();
-  return { ok: true };
+  syncProfileAccountStamp();
+  return { ok: true, accountId: 'local', accountChanged: before !== 'local' };
 });
 ipcMain.handle('oauth-cancel', () => { stopOAuthServer(); return { ok: true }; });
 
@@ -215,7 +282,14 @@ function currentStamp() {
   if (!rec) return null;
   const d = describeToken(rec);
   if (!d.sub) return null;
-  return { issuer: d.issuer, sub: d.sub, name: d.name, email: d.email, stampedAt: Date.now() };
+  return { issuer: d.issuer, sub: d.sub, accountId: d.accountId, name: d.name, email: d.email, stampedAt: Date.now() };
+}
+/* 单机游客档案的署名随 OAuth 绑定/解绑更新，但数据目录仍是 accounts/local。 */
+function syncProfileAccountStamp() {
+  try {
+    const p = vaultRead(profileFile());
+    if (p && p.data) { p.account = currentStamp(); vaultWrite(profileFile(), p); }
+  } catch (_) {}
 }
 function archiveCurrentProfile() {
   const p = vaultRead(profileFile());
@@ -247,6 +321,15 @@ ipcMain.handle('profile-archives', () => {
 ipcMain.handle('profile-archive-restore', (event, sub) => {
   const p = vaultRead(archiveFile(sub));
   if (!p || !p.data) return { ok: false, error: '该账号存档不存在' };
+  const aid = currentAccountId();
+  const identity = identityAccountId();
+  const arcAid = p.account && p.account.accountId;
+  if (arcAid && arcAid !== aid && arcAid !== identity) return { ok: false, error: '该存档不属于当前绑定身份；请先登录对应账号再恢复' };
+  if (!arcAid && p.account && p.account.sub) {
+    const rec = vaultRead(tokenFile());
+    const login = rec && rec.user && rec.user.login;
+    if (!login || login !== p.account.sub) return { ok: false, error: '该存档不属于当前绑定身份；请先登录对应账号再恢复' };
+  }
   archiveCurrentProfile();
   vaultWrite(profileFile(), p);
   return { ok: true, savedAt: p.savedAt };
@@ -523,8 +606,26 @@ function createWindow() {
    Bearer 令牌存 mcp.vault（safeStorage 加密），UI 可显示/复制/轮换。
    工具的真正执行在渲染进程（只有它能触达 webview）；主进程负责协议、鉴权、
    callId→渲染进程的 pending 映射与超时。日额度只记账不封顶（#36 决议）。 */
-const mcpFile = () => path.join(app.getPath('userData'), 'mcp.vault');
 const brainFile = () => path.join(app.getPath('userData'), 'brain.vault');   // FR-3：大脑后端 Key 保险箱
+/* 011 S6：MCP 令牌与向量按账号落位；profile 也已在 S2 迁入同一命名空间。 */
+const accountRoot = () => accountRootOf(currentAccountId());
+function ensureAccountDir() { const d = accountRoot(); fs.mkdirSync(d, { recursive: true }); return d; }
+const mcpFileFor = (accountId) => path.join(accountRootOf(accountId), 'mcp.vault');
+const legacyMcpFile = () => path.join(app.getPath('userData'), 'mcp.vault');
+const legacyMemoryVecFile = () => path.join(app.getPath('userData'), 'memory-vectors.json');
+const memoryVecFile = () => path.join(accountRoot(), 'memory-vectors.json');   // S4：记忆向量派生索引（不进 profile / localStorage）
+const memoryLanceDir = () => path.join(accountRoot(), 'private.lance');
+function migrateLegacyVectorFile() {
+  try {
+    // 旧根目录向量没有 accountId，不能安全判断归属；只迁给匿名 local，登录账号从 pc.memory 重建。
+    if (currentAccountId() !== 'local') return false;
+    const dst = memoryVecFile();
+    if (fs.existsSync(dst) || !fs.existsSync(legacyMemoryVecFile())) return false;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(legacyMemoryVecFile(), dst);
+    return true;
+  } catch (_) { return false; }
+}
 const MCP_PORTS = [17322, 17323, 17324, 17325, 17326];   // 17321 已被 OAuth 回调占用
 const MCP_PROTOCOL = '2025-06-18';
 const MCP_SERVER_INFO = { name: 'polychat', title: '聚言 PolyChat', version: '1.0.0' };
@@ -567,7 +668,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'memory_search',
-    description: '检索 PolyChat 本地记忆库（标题/正文/标签子串匹配，最多返回 20 条、正文截 800 字）。记忆仅存本机，经此工具对外提供调用。',
+    description: '检索 PolyChat 本地记忆库（关键词 + 可选向量语义混合，最多返回 20 条、正文截 800 字）。向量不可用时自动回退关键词。记忆仅存本机，经此工具对外提供调用。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -595,19 +696,60 @@ const MCP_TOOLS = [
     timeout: 15000
   }
 ];
-let mcpCfg = null;                    // { enabled, token, port }（mcp.vault）
+let mcpCfg = null;                    // 本机游客账户的 { enabled, supply, token, tokenId, accountId, scopes, port }
 let mcpServer = null;
 let mcpSeq = 0;
 const mcpPending = new Map();         // callId -> {resolve,reject}
 const mcpStats = { calls: 0, errors: 0, lastAt: null, perTool: {} };
 
+function mcpTokenId(token) {
+  return 't_' + crypto.createHash('sha256').update(String(token || '')).digest('hex').slice(0, 16);
+}
+/* 旧版本把令牌放在 userData 根目录；升级后归并到 accounts/local/mcp.vault。
+   单机游客模型下没有 A/B 账号令牌，旧全局令牌只迁移一次。 */
+function mcpMigrateLegacy(accountId) {
+  try {
+    const dst = mcpFileFor(accountId), src = legacyMcpFile();
+    if (fs.existsSync(dst) || !fs.existsSync(src)) return false;
+    const cfg = vaultRead(src);
+    if (!cfg) return false;
+    cfg.accountId = 'local';
+    cfg.tenantId = 'local';
+    cfg.scopes = Array.isArray(cfg.scopes) ? cfg.scopes : ['memory:read', 'memory:write', 'supply'];
+    cfg.tokenId = cfg.token ? mcpTokenId(cfg.token) : '';
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    vaultWrite(dst, cfg);
+    try { fs.renameSync(src, src + '.migrated'); } catch (_) { try { fs.unlinkSync(src); } catch (_) {} }
+    return true;
+  } catch (_) { return false; }
+}
 function mcpEnsureCfg() {
-  if (!mcpCfg) mcpCfg = vaultRead(mcpFile()) || {};
-  if (!mcpCfg.token) {
-    mcpCfg.token = crypto.randomBytes(24).toString('hex');
-    try { vaultWrite(mcpFile(), mcpCfg); } catch (_) {}
+  if (mcpCfg) return mcpCfg;
+  mcpMigrateLegacy('local');
+  migrateAccountArtifactsToLocal();
+  const cfg = vaultRead(mcpFileFor('local')) || {};
+  let dirty = false;
+  if (cfg.accountId !== 'local') { cfg.accountId = 'local'; dirty = true; }
+  if (cfg.tenantId !== 'local') { cfg.tenantId = 'local'; dirty = true; }
+  if (!Array.isArray(cfg.scopes) || !cfg.scopes.length) {
+    cfg.scopes = ['memory:read', 'memory:write', 'supply']; dirty = true;
   }
-  return mcpCfg;
+  if (!cfg.token) { cfg.token = crypto.randomBytes(24).toString('hex'); dirty = true; }
+  const tid = mcpTokenId(cfg.token);
+  if (cfg.tokenId !== tid) { cfg.tokenId = tid; dirty = true; }
+  if (dirty) { try { fs.mkdirSync(path.dirname(mcpFileFor('local')), { recursive: true }); vaultWrite(mcpFileFor('local'), cfg); } catch (_) {} }
+  mcpCfg = cfg;
+  return cfg;
+}
+function mcpAuthorize(req) {
+  const cfg = mcpEnsureCfg();
+  const m = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''));
+  if (!m) return { ok: false, status: 401, reason: 'missing' };
+  const tok = m[1].trim();
+  if (tok === cfg.token) {
+    return { ok: true, cfg, ctx: accessContext('mcp', { tenantId: 'local', accountId: 'local', tokenId: cfg.tokenId, scopes: cfg.scopes }) };
+  }
+  return { ok: false, status: 401, reason: 'invalid_token' };
 }
 
 function mcpJson(res, code, obj, extraHeaders) {
@@ -623,7 +765,7 @@ function mcpToolResult(ok, data, error) {
 /* 渲染进程应答超时 = 工具 timeout + 站点自身等待余量；聚合最坏 600s + 排队 120s。
  * resolve 的是渲染进程完整应答 payload {ok,data,error,status?,retry_after?}（业务失败不 reject，
  * 由调用方按语义映射：MCP→isError，供给端点→HTTP 状态码）；仅传输级失败（超时/窗口没了）reject。 */
-function mcpCallRenderer(tool, args, timeoutMs) {
+function mcpCallRenderer(tool, args, timeoutMs, ctx) {
   return new Promise((resolve, reject) => {
     if (!win || win.isDestroyed()) { reject(new Error('应用窗口未就绪，无法执行 MCP 工具')); return; }
     const callId = 'c' + (++mcpSeq);
@@ -631,11 +773,11 @@ function mcpCallRenderer(tool, args, timeoutMs) {
     const fail = (e) => done(reject, e);
     const timer = setTimeout(() => fail(new Error('渲染进程应答超时（' + Math.round(timeoutMs / 1000) + 's）')), timeoutMs + 20000);
     mcpPending.set(callId, { resolve: (v) => done(resolve, v), reject: fail });
-    try { win.webContents.send('mcp-task', { callId, tool, args }); } catch (e) { fail(e); }
+    try { win.webContents.send('mcp-task', { callId, tool, args, accessContext: ctx ? { ...ctx } : null }); } catch (e) { fail(e); }
   });
 }
 
-async function mcpRpc(body) {
+async function mcpRpc(body, ctx) {
   const id = body.id === undefined ? null : body.id;
   const method = String(body.method || '');
   const params = body.params || {};
@@ -655,7 +797,7 @@ async function mcpRpc(body) {
     mcpStats.calls++; mcpStats.lastAt = Date.now();
     mcpStats.perTool[name] = (mcpStats.perTool[name] || 0) + 1;
     try {
-      const pl = await mcpCallRenderer(name, args, tms);
+      const pl = await mcpCallRenderer(name, args, tms, ctx);
       if (pl && pl.ok) return { id, result: mcpToolResult(true, pl.data) };
       mcpStats.errors++;
       return { id, result: mcpToolResult(false, null, (pl && pl.error) || '渲染进程返回未知错误') };
@@ -667,21 +809,21 @@ async function mcpRpc(body) {
   return { id, error: { code: -32601, message: '不支持的方法：' + method } };
 }
 
-async function mcpRpcOne(b) {
-  const r = await mcpRpc(b && typeof b === 'object' ? b : {});
+async function mcpRpcOne(b, ctx) {
+  const r = await mcpRpc(b && typeof b === 'object' ? b : {}, ctx);
   if (r.notify) return null;
   return { jsonrpc: '2.0', id: r.id, ...(r.result !== undefined ? { result: r.result } : { error: r.error }) };
 }
 
 /* ---- 供给端点（FR-2）：OpenAI 兼容 /v1，与 MCP 同端口同令牌 ---- */
-const oaCache = new Map();            // sha256(model+prompt) -> {ts, body, site}
-function oaCacheTtl() { return Number(mcpCfg && mcpCfg.cacheTtlMs) || 24 * 3600 * 1000; }
+const oaCache = new Map();            // sha256(accountId+model+prompt) -> {ts, body, site}
+function oaCacheTtl(cfg) { return Number((cfg || mcpCfg) && (cfg || mcpCfg).cacheTtlMs) || 24 * 3600 * 1000; }
 /* FR-5 治理可视化：供给运行期统计（内存累计，重启清零，与 oaCache 同生命周期） */
 const oaStats = { hit: 0, miss: 0, queue_sum: 0, queue_n: 0, queue_max: 0 };
-function oaCacheGet(key) {
+function oaCacheGet(key, cfg) {
   const e = oaCache.get(key);
   if (!e) return null;
-  if (Date.now() - e.ts > oaCacheTtl()) { oaCache.delete(key); return null; }
+  if (Date.now() - e.ts > oaCacheTtl(cfg)) { oaCache.delete(key); return null; }
   return e;
 }
 function oaError(res, code, message, type, extraHeaders) {
@@ -720,9 +862,10 @@ function oaStream(res, out, headers, includeUsage) {
   };
   tick();
 }
-async function mcpSupplyHttp(res, u, body) {
-  const cfg = mcpCfg || {};
-  if (!cfg.supply) { oaError(res, 503, 'OpenAI 供给端点未启用：请在 PolyChat「账号与同步 → 生态接入」开启', 'service_unavailable'); return; }
+async function mcpSupplyHttp(res, u, body, cfg, ctx) {
+  const c = cfg || mcpEnsureCfg();
+  const actx = ctx || accessContext('ui');
+  if (!c.supply) { oaError(res, 503, 'OpenAI 供给端点未启用：请在 PolyChat「账号与同步 → 生态接入」开启', 'service_unavailable'); return; }
   if (u === '/v1/models') {
     mcpJson(res, 200, { object: 'list', data: [{ id: 'polychat-web', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'polychat-web-pool' }] });
     return;
@@ -736,14 +879,14 @@ async function mcpSupplyHttp(res, u, body) {
   const prompt = String(lastUserText(body.messages) || '').trim();
   if (!prompt) { oaError(res, 400, 'messages 中没有 user 文本内容', 'invalid_request_error'); return; }
   if (prompt.length > 4000) { oaError(res, 400, 'prompt 过长（' + prompt.length + ' > 4000 字）', 'invalid_request_error'); return; }
-  const key = crypto.createHash('sha256').update(model + ' ' + prompt).digest('hex');
-  const hit = oaCacheGet(key);
+  const key = crypto.createHash('sha256').update(actx.accountId + '\n' + model + ' ' + prompt).digest('hex');
+  const hit = oaCacheGet(key, c);
   if (hit) { oaStats.hit++; if (wantStream) oaStream(res, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }, wantUsage); else mcpJson(res, 200, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }); return; }
   mcpStats.calls++; mcpStats.lastAt = Date.now();
   mcpStats.perTool['supply'] = (mcpStats.perTool['supply'] || 0) + 1;
   let pl;
   try {
-    pl = await mcpCallRenderer('openai_completion', { prompt, timeout_ms: Number(body.timeout_ms) || undefined }, 660000);
+    pl = await mcpCallRenderer('openai_completion', { prompt, timeout_ms: Number(body.timeout_ms) || undefined }, 660000, actx);
   } catch (e) {
     mcpStats.errors++;
     oaError(res, 504, '聚合台应答超时：' + e.message, 'timeout_error');
@@ -776,17 +919,18 @@ async function mcpSupplyHttp(res, u, body) {
 }
 
 function mcpHttp(req, res) {
-  const cfg = mcpCfg || {};
   const u = String(req.url || '').split('?')[0];
   if (u !== '/mcp' && u !== '/v1/models' && u !== '/v1/chat/completions') {
     mcpJson(res, 404, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '已知路由：/mcp（MCP JSON-RPC）、/v1/models、/v1/chat/completions（OpenAI 供给）' } });
     return;
   }
-  if (String(req.headers.authorization || '') !== 'Bearer ' + cfg.token) {
+  const auth = mcpAuthorize(req);
+  if (!auth.ok) {
     res.writeHead(401, { 'WWW-Authenticate': 'Bearer error="invalid_token"', 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: { message: '缺少或错误的 Bearer 令牌（PolyChat「生态接入」面板可复制/轮换）', type: 'authentication_error', param: null, code: 'invalid_api_key' } }));
     return;
   }
+  const cfg = auth.cfg, ctx = auth.ctx;
   const isV1 = u.startsWith('/v1');
   if (isV1 ? req.method !== 'GET' && req.method !== 'POST' : req.method !== 'POST') {
     mcpJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '方法不允许（/mcp 仅 POST；/v1/models GET、/v1/chat/completions POST；不实现 SSE）' } });
@@ -804,15 +948,15 @@ function mcpHttp(req, res) {
     let body;
     try { body = buf ? JSON.parse(buf) : {}; }
     catch (_) { mcpJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON 解析失败' } }); return; }
-    if (isV1) { await mcpSupplyHttp(res, u, req.method === 'GET' ? {} : body); return; }
+    if (isV1) { await mcpSupplyHttp(res, u, req.method === 'GET' ? {} : body, cfg, ctx); return; }
     if (u === '/mcp' && !cfg.enabled) { mcpJson(res, 503, { jsonrpc: '2.0', id: body.id ?? null, error: { code: -32000, message: 'MCP 工具未启用：请在「生态接入」面板开启 MCP 服务' } }); return; }
     if (Array.isArray(body)) {
-      const rs = (await Promise.all(body.map(mcpRpcOne))).filter((x) => x !== null);
+      const rs = (await Promise.all(body.map((b) => mcpRpcOne(b, ctx)))).filter((x) => x !== null);
       if (!rs.length) { res.writeHead(202); res.end(); return; }
       mcpJson(res, 200, rs);
       return;
     }
-    const r = await mcpRpcOne(body);
+    const r = await mcpRpcOne(body, ctx);
     if (!r) { res.writeHead(202); res.end(); return; }
     mcpJson(res, 200, r);
   });
@@ -821,7 +965,13 @@ function mcpHttp(req, res) {
 function mcpStop() {
   if (mcpServer) { try { mcpServer.close(); } catch (_) {} mcpServer = null; }
   for (const [, p] of [...mcpPending]) p.reject(new Error('MCP 服务已停止'));
-  if (mcpCfg && mcpCfg.port) { mcpCfg.port = 0; try { vaultWrite(mcpFile(), mcpCfg); } catch (_) {} }
+  if (mcpCfg && mcpCfg.port) {
+    mcpCfg.port = 0;
+    try { vaultWrite(mcpFileFor('local'), mcpCfg); } catch (_) {}
+  }
+}
+function mcpServerPort() {
+  try { const a = mcpServer && mcpServer.address(); return a && a.port ? a.port : 0; } catch (_) { return 0; }
 }
 
 function mcpStart() {
@@ -831,7 +981,7 @@ function mcpStart() {
     let i = 0;
     const attempt = () => {
       if (i >= MCP_PORTS.length) {
-        cfg.port = 0; try { vaultWrite(mcpFile(), cfg); } catch (_) {}
+        cfg.port = 0; try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
         resolve({ ok: false, error: '候选端口均被占用：' + MCP_PORTS.join(', ') });
         return;
       }
@@ -842,7 +992,7 @@ function mcpStart() {
         srv.removeAllListeners('error');
         srv.on('error', () => {});          // 运行期 socket 错误不引发进程崩溃
         mcpServer = srv; cfg.port = port;
-        try { vaultWrite(mcpFile(), cfg); } catch (_) {}
+        try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
         resolve({ ok: true, port });
       });
     };
@@ -850,23 +1000,35 @@ function mcpStart() {
   });
 }
 
-ipcMain.handle('mcp-status', () => {
+ipcMain.handle('mcp-status', async () => {
   const cfg = mcpEnsureCfg();
+  // 单机游客账户：服务端口随本机配置恢复；开关都关则释放。
+  if (mcpServer) {
+    const p = mcpServerPort();
+    if (p) { if (cfg.port !== p) { cfg.port = p; try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {} } }
+    else mcpStop();
+    if (!cfg.enabled && !cfg.supply) mcpStop();
+  } else if (cfg.enabled || cfg.supply) {
+    await mcpStart();
+  } else if (cfg.port) {
+    cfg.port = 0; try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
+  }
   return {
     enabled: !!cfg.enabled, supply: !!cfg.supply, running: !!mcpServer, port: cfg.port || 0, token: cfg.token,
+    accountId: cfg.accountId || currentAccountId(), tenantId: cfg.tenantId || 'local', tokenId: cfg.tokenId || '', scopes: cfg.scopes || [],
     url: cfg.port ? 'http://127.0.0.1:' + cfg.port + '/mcp' : '',
     v1_url: cfg.port ? 'http://127.0.0.1:' + cfg.port + '/v1' : '',
-    supply_stats: { hit: oaStats.hit, miss: oaStats.miss, queue_avg_ms: oaStats.queue_n ? Math.round(oaStats.queue_sum / oaStats.queue_n) : 0, queue_max_ms: oaStats.queue_max, cache_size: oaCache.size, cache_ttl_ms: oaCacheTtl() },
+    supply_stats: { hit: oaStats.hit, miss: oaStats.miss, queue_avg_ms: oaStats.queue_n ? Math.round(oaStats.queue_sum / oaStats.queue_n) : 0, queue_max_ms: oaStats.queue_max, cache_size: oaCache.size, cache_ttl_ms: oaCacheTtl(cfg) },
     stats: { calls: mcpStats.calls, errors: mcpStats.errors, lastAt: mcpStats.lastAt, perTool: { ...mcpStats.perTool } }
   };
 });
 /* 两开关任一开启即持有监听；都关闭才释放端口 */
 function mcpApplySwitches() {
   const cfg = mcpEnsureCfg();
-  try { vaultWrite(mcpFile(), cfg); } catch (_) {}
-  if (cfg.enabled || cfg.supply) return mcpStart().then((r) => r.ok ? { ok: true, running: true, port: cfg.port } : { ok: false, running: false, error: r.error });
+  try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
+  if (cfg.enabled || cfg.supply) return mcpStart().then((r) => r.ok ? { ok: true, running: true, port: cfg.port, accountId: cfg.accountId, tokenId: cfg.tokenId } : { ok: false, running: false, error: r.error });
   mcpStop();
-  return Promise.resolve({ ok: true, running: false, port: 0 });
+  return Promise.resolve({ ok: true, running: false, port: 0, accountId: cfg.accountId, tokenId: cfg.tokenId });
 }
 ipcMain.handle('mcp-enable', async (event, on) => {
   const cfg = mcpEnsureCfg();
@@ -881,8 +1043,9 @@ ipcMain.handle('mcp-supply', async (event, on) => {
 ipcMain.handle('mcp-rotate', () => {
   const cfg = mcpEnsureCfg();
   cfg.token = crypto.randomBytes(24).toString('hex');
-  try { vaultWrite(mcpFile(), cfg); } catch (_) {}
-  return { ok: true, token: cfg.token };   // 鉴权按请求头逐次比对，无需重启服务
+  cfg.tokenId = mcpTokenId(cfg.token);
+  try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
+  return { ok: true, token: cfg.token, tokenId: cfg.tokenId, accountId: cfg.accountId };   // 鉴权按请求头逐次比对，无需重启服务
 });
 ipcMain.handle('mcp-reply', (event, msg) => {
   const p = msg && mcpPending.get(msg.callId);
@@ -949,6 +1112,198 @@ ipcMain.handle('brain-chat', async (event, p) => {
   });
   return { ok: true, text: String(msg.content || ''), toolCalls: calls, ms: r.ms };
 });
+/* S4：JSON 向量文件保留为回退；011 新增 LanceDB（主进程原生加载）。 */
+ipcMain.handle('memory-vector-load', () => {
+  try {
+    migrateLegacyVectorFile();
+    if (!fs.existsSync(memoryVecFile())) return { ok: true, data: null };
+    return { ok: true, data: JSON.parse(fs.readFileSync(memoryVecFile(), 'utf8')) };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('memory-vector-save', (event, data) => {
+  try { ensureAccountDir(); fs.writeFileSync(memoryVecFile(), JSON.stringify(data || {}), 'utf8'); return { ok: true, path: memoryVecFile() }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+/* 主进程代理 embedding：渲染进程 file:// 不能直连 127.0.0.1；返回 OpenAI/ Ollama 两种形状。 */
+async function embedTexts(p) {
+  const base = brainBaseOf(p);
+  if (!base) return { ok: false, error: '未配置 embedding 基地址', ms: 0 };
+  const input = Array.isArray(p && p.input) ? p.input.map(String) : [String((p && p.input) || '')];
+  if (!input.length || input.some((x) => !x.trim())) return { ok: false, error: 'embedding 输入为空', ms: 0 };
+  const model = String((p && p.model) || 'nomic-embed-text');
+  const r = await brainHttp(base, '/embeddings', { body: { model, input }, timeoutMs: Number(p && p.timeoutMs) || 60000 });
+  if (r.error) return { ok: false, error: r.error, ms: r.ms };
+  if (!r.ok) return { ok: false, status: r.status, error: ((r.json || {}).error || {}).message || ('HTTP ' + r.status), ms: r.ms };
+  const data = (r.json && (r.json.data || r.json.embeddings)) || [];
+  const vectors = data.map((x) => Array.isArray(x) ? x : (x && x.embedding)).filter((v) => Array.isArray(v));
+  if (vectors.length !== input.length) return { ok: false, error: 'embedding 返回数量不匹配（' + vectors.length + '/' + input.length + '）', ms: r.ms };
+  return { ok: true, model, vectors, ms: r.ms };
+}
+ipcMain.handle('memory-embed', (event, p) => embedTexts(p));
+
+/* ---------------- 011：LanceDB 适配器（主进程） ----------------
+   不把原生模块暴露给渲染进程；账号目录由主进程决定，渲染进程只传记录和查询。
+   tags/sharedWith 用 JSON 字符串存，避免 LanceDB 对空 list 推断失败。 */
+let lanceLib = null, lanceLoadError = '';
+function loadLanceLib() {
+  if (lanceLib) return lanceLib;
+  try { lanceLib = require('@lancedb/lancedb'); }
+  catch (e) { lanceLoadError = e.message || String(e); lanceLib = null; }
+  return lanceLib;
+}
+function vecSqlLit(v) { return String(v == null ? '' : v).replace(/'/g, "''"); }
+function vecParseList(s) { try { const v = JSON.parse(String(s || '[]')); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
+function vecRowOf(r, vec, meta) {
+  const tags = Array.isArray(r.tags) ? r.tags.map(String).filter(Boolean) : [];
+  const sharedWith = Array.isArray(r.sharedWith) ? r.sharedWith.map(String).filter(Boolean) : [];
+  return {
+    id: String(r.id || ''), hash: String(r.hash || ''), tenantId: String(r.tenantId || 'local'),
+    accountId: String(r.accountId || currentAccountId()), ownerId: String(r.ownerId || currentAccountId()),
+    scope: r.sid ? 'session' : 'global', sid: String(r.sid || ''), visibility: String(r.visibility || 'private'),
+    sharedWith: JSON.stringify(sharedWith), tags: JSON.stringify(tags),
+    title: String(r.title || ''), model: String(meta.model || ''), dim: vec.length,
+    updatedAt: Number(r.updatedAt || r.ts || Date.now()), vector: vec.map(Number)
+  };
+}
+class LanceVectorStore {
+  constructor() { this.db = null; this.table = null; this.dir = ''; this.accountId = ''; this.meta = {}; }
+  async open() {
+    const dir = memoryLanceDir(), aid = currentAccountId();
+    if (this.db && this.dir === dir && this.accountId === aid) return this;
+    await this.close();
+    const lance = loadLanceLib();
+    if (!lance) throw new Error(lanceLoadError || 'LanceDB 原生模块未安装');
+    ensureAccountDir();
+    fs.mkdirSync(dir, { recursive: true });
+    this.db = await lance.connect(dir);
+    this.dir = dir; this.accountId = aid;
+    try { this.meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')) || {}; } catch (_) { this.meta = {}; }
+    try { this.table = await this.db.openTable('memories'); } catch (_) { this.table = null; }
+    return this;
+  }
+  async close() {
+    if (this.db) { try { await this.db.close(); } catch (_) {} }
+    this.db = null; this.table = null; this.dir = ''; this.accountId = '';
+  }
+  async saveMeta() { try { fs.writeFileSync(path.join(this.dir, 'meta.json'), JSON.stringify(this.meta || {}), 'utf8'); } catch (_) {} }
+  async hashes(accountId) {
+    await this.open();
+    if (!this.table) return new Set();
+    const rows = await this.table.query().select(['hash', 'accountId']).toArray();
+    const aid = String(accountId || '');
+    return new Set(rows.filter((r) => !aid || String(r.accountId || '') === aid).map((r) => String(r.hash || '')));
+  }
+  async upsert(rows, meta) {
+    if (!rows.length) return;
+    await this.open();
+    if (!this.table) this.table = await this.db.createTable('memories', rows);
+    else await this.table.add(rows);
+    this.meta = { model: String(meta && meta.model || ''), dim: Number(meta && meta.dim || 0) };
+    await this.saveMeta();
+  }
+  async remove(hashes) {
+    if (!hashes.length) return;
+    await this.open();
+    if (!this.table) return;
+    const where = hashes.map((h) => "hash = '" + vecSqlLit(h) + "'").join(' OR ');
+    await this.table.delete(where);
+  }
+  async purgeOtherAccounts(accountId) {
+    await this.open();
+    if (!this.table) return;
+    try { await this.table.delete("accountId <> '" + vecSqlLit(accountId) + "'"); } catch (_) {}
+  }
+  async clearTable() {
+    await this.open();
+    if (this.table) { try { await this.db.dropTable('memories'); } catch (_) {} }
+    this.table = null; this.meta = {}; await this.saveMeta();
+  }
+  async search(qvec, filter, opts) {
+    await this.open();
+    if (!this.table) return { total: 0, items: [] };
+    const o = opts || {};
+    const limit = Math.max(1, Math.min(20, Number(o.limit) || 8));
+    const rows = await this.table.vectorSearch(qvec).distanceType('cosine').where(filter).limit(Math.max(limit * 4, 24)).toArray();
+    const wantTags = Array.isArray(o.tags) ? o.tags.map((t) => String(t).toLowerCase()) : [];
+    const hits = [];
+    for (const r of rows) {
+      const tags = vecParseList(r.tags);
+      if (wantTags.length && !wantTags.every((t) => tags.some((x) => String(x).toLowerCase() === t))) continue;
+      if (o.since && Number(r.updatedAt || 0) < Number(o.since)) continue;
+      if (o.until && Number(r.updatedAt || 0) > Number(o.until)) continue;
+      const score = Math.max(0, 1 - Number(r._distance || 0));
+      if (score > 0) hits.push({ hash: String(r.hash || ''), id: String(r.id || ''), score, title: String(r.title || ''), updatedAt: Number(r.updatedAt || 0) });
+    }
+    return { total: hits.length, items: hits.slice(0, limit) };
+  }
+  async stats() {
+    await this.open();
+    const count = this.table ? await this.table.countRows() : 0;
+    return { backend: 'lancedb', ready: true, count, model: String(this.meta.model || ''), dim: Number(this.meta.dim || 0), path: this.dir };
+  }
+}
+const lanceStore = new LanceVectorStore();
+function vecFilter(accountId, opts) {
+  const o = opts || {};
+  const c = ["accountId = '" + vecSqlLit(accountId) + "'", "tenantId = 'local'", "visibility = 'private'"];
+  if (o.scope === 'global') c.push("scope = 'global'");
+  else if (o.scope === 'session') {
+    if (o.sid) c.push("(scope = 'global' OR (scope = 'session' AND sid = '" + vecSqlLit(o.sid) + "'))");
+    else c.push("scope = 'session'");
+  }
+  return c.join(' AND ');
+}
+async function lanceSync(payload) {
+  const p = payload || {}, cfg = p.cfg || {}, ctx = accessContext('ui');
+  const records = (Array.isArray(p.records) ? p.records : [])
+    .filter((r) => r && r.hash && !r.draft)
+    .map((r) => Object.assign({}, r, { accountId: ctx.accountId, tenantId: ctx.tenantId, ownerId: r.ownerId || ctx.accountId, visibility: r.visibility || 'private' }));
+  try {
+    await lanceStore.open();
+    if (cfg.model && lanceStore.meta.model && lanceStore.meta.model !== String(cfg.model)) await lanceStore.clearTable();
+    await lanceStore.purgeOtherAccounts(ctx.accountId);
+    const existing = await lanceStore.hashes(ctx.accountId);
+    const wanted = new Set(records.map((r) => r.hash));
+    const stale = [...existing].filter((h) => !wanted.has(h));
+    if (stale.length) await lanceStore.remove(stale);
+    const missing = records.filter((r) => !existing.has(r.hash));
+    if (missing.length) {
+      const texts = missing.map((r) => [r.title, (r.tags || []).join(' '), String(r.body || '').slice(0, 1200)].filter(Boolean).join('\n'));
+      const emb = await embedTexts({ baseURL: cfg.baseURL, model: cfg.model, input: texts, timeoutMs: 60000 });
+      if (!emb.ok) return { ok: false, reason: 'embedding-failed', error: emb.error || 'embedding 失败', stats: await lanceStore.stats() };
+      const rows = missing.map((r, i) => vecRowOf(r, emb.vectors[i], { model: cfg.model }));
+      await lanceStore.upsert(rows, { model: cfg.model, dim: emb.vectors[0] ? emb.vectors[0].length : 0 });
+    }
+    return { ok: true, stats: await lanceStore.stats() };
+  } catch (e) {
+    return { ok: false, reason: 'lancedb-unavailable', error: e.message || String(e) };
+  }
+}
+async function lanceSearch(payload) {
+  const p = payload || {}, cfg = p.cfg || {}, o = p.opts || {}, ctx = accessContext('ui');
+  try {
+    await lanceStore.open();
+    if (!lanceStore.table) return { ok: true, total: 0, items: [], stats: await lanceStore.stats() };
+    const emb = await embedTexts({ baseURL: cfg.baseURL, model: cfg.model, input: [String(p.query || '')], timeoutMs: 60000 });
+    if (!emb.ok) return { ok: false, reason: 'embedding-failed', error: emb.error || 'embedding 失败' };
+    const res = await lanceStore.search(emb.vectors[0], vecFilter(ctx.accountId, o), o);
+    return { ok: true, total: res.total, items: res.items, stats: await lanceStore.stats() };
+  } catch (e) {
+    return { ok: false, reason: 'lancedb-unavailable', error: e.message || String(e) };
+  }
+}
+ipcMain.handle('memory-vector-sync', (event, payload) => lanceSync(payload));
+ipcMain.handle('memory-vector-search', (event, payload) => lanceSearch(payload));
+ipcMain.handle('memory-vector-stats', async () => {
+  try { return { ok: true, stats: await lanceStore.stats() }; }
+  catch (e) { return { ok: false, reason: 'lancedb-unavailable', error: e.message || String(e) }; }
+});
+ipcMain.handle('memory-vector-clear', async () => {
+  try { await lanceStore.clearTable(); return { ok: true }; }
+  catch (e) { return { ok: false, reason: 'lancedb-unavailable', error: e.message || String(e) }; }
+});
+ipcMain.on('account-id-sync', (event) => { event.returnValue = currentAccountId(); });
 
 // Permissions inside provider sessions (clipboard paste of images, media, notifications).
 app.whenReady().then(() => {
@@ -1097,12 +1452,18 @@ app.whenReady().then(() => {
     try {
       const data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
       if (!data || typeof data !== 'object' || !data.data) return { ok: false, error: '档案格式不正确' };
+      const aid = currentAccountId();
+      const identity = identityAccountId();
+      const srcAid = data.account && data.account.accountId;
+      if (srcAid && srcAid !== aid && srcAid !== identity) return { ok: false, error: '档案不属于当前绑定身份；请先登录对应账号再导入' };
       vaultWrite(profileFile(), { ...data, account: currentStamp() });
       return { ok: true, data };
     } catch (e) { return { ok: false, error: e.message }; }
   });
   ipcMain.handle('restart-app', () => { app.relaunch(); app.exit(0); });
 
+  // 011 S2：先把旧根 profile.vault / profile-<sub>.vault 迁入账号目录，再创建窗口。
+  migrateLegacyProfile();
   createWindow();
   // MCP/供给任一处于开启态，启动即恢复监听（端口候选重探）
   mcpEnsureCfg();

@@ -191,6 +191,9 @@
               <input type="checkbox" id="ctxToggle" checked><i></i><span>共享上下文</span>
             </label>
             <span class="ctx-source" id="ctxSource" data-state="idle" title="下一轮共享上下文的采纳来源。在回复卡点 ★ 选定主回复，或在链接窗口的站点卡设定默认采用"></span>
+            <label class="switch" title="按当前提问检索本机记忆库，注入本轮所有站点/大脑；未命中时回退到最近记忆。关闭后不影响单次「注入 Agent 目标」">
+              <input type="checkbox" id="memToggle" checked><i></i><span>关联记忆</span>
+            </label>
             <label class="switch hx-switch" title="开启后提问附带本机环境感知与工具协议：LLM 返回查询命令 → 本机沙箱执行（只读自动、写入/执行需批准）→ 观察回灌 → 终答。回复不守协议会自动提醒重输出（2 次）；每阶段 4 步，用尽自动压缩上下文续跑，共 3 阶段 / 12 步">
               <input type="checkbox" id="hxToggle"><i></i><span>Harness 执行</span>
             </label>
@@ -577,6 +580,10 @@
           <button class="btn ghost small" id="mcpUrlCopy" title="复制 MCP 端点地址">复制</button>
         </div>
         <div class="oauth-redirect">
+          <span>账号作用域</span>
+          <code class="mono" id="mcpScope">—</code>
+        </div>
+        <div class="oauth-redirect">
           <span>令牌</span>
           <code class="mono" id="mcpTokenVal">••••••••••••</code>
           <button class="btn ghost small" id="mcpTokenShow">显示</button>
@@ -617,11 +624,14 @@
           </select>
         </div>
         <div class="brain-presets">
-          <button class="brain-preset brain-preset-card" data-bmodel="qwen3:8b" title="日常问答、写作、翻译、资料整理（Ollama · RTX 5060 实测全显存）">
+          <button class="brain-preset brain-preset-card" data-bmodel="qwen3:8b" data-bbase="http://127.0.0.1:11434/v1" title="日常问答、写作、翻译、资料整理（Ollama · RTX 5060 实测全显存）">
             <b>Qwen3 8B</b><span>主力对话 · 本地 Ollama</span>
           </button>
-          <button class="brain-preset brain-preset-card" data-bmodel="qwen2.5-coder:7b" title="代码生成、审查与重构（切换后本机按需换载，不常驻双模型）">
+          <button class="brain-preset brain-preset-card" data-bmodel="qwen2.5-coder:7b" data-bbase="http://127.0.0.1:11434/v1" title="代码生成、审查与重构（切换后本机按需换载，不常驻双模型）">
             <b>Coder 7B</b><span>写代码 · 本地 Ollama</span>
+          </button>
+          <button class="brain-preset brain-preset-card brain-preset-wide" data-bmodel="qwen4-35b-a3b-custom-qwen4-compact" data-bbase="http://127.0.0.1:8080/v1" title="Qwen4-35B Compact · Strata 本地服务（需先启动 8080；约占 7.6GB 显存，启动前关闭 Ollama 8B）">
+            <b>Qwen4 35B</b><span>MoE · Strata 本地 · 需 8080 服务</span>
           </button>
         </div>
         <div class="brain-now">
@@ -640,10 +650,11 @@
             </div>
             <div class="brain-row">
               <span class="brain-lbl">模型</span>
-              <input id="brainModel" class="mono" placeholder="如 qwen3:8b / qwen2.5-coder:7b / 网关默认模型" list="brainModelPresets">
+              <input id="brainModel" class="mono" placeholder="如 qwen3:8b / qwen2.5-coder:7b / qwen4-35b-a3b-custom-qwen4-compact" list="brainModelPresets">
               <datalist id="brainModelPresets">
                 <option value="qwen3:8b">主力对话</option>
                 <option value="qwen2.5-coder:7b">写代码专用</option>
+                <option value="qwen4-35b-a3b-custom-qwen4-compact">Qwen4-35B Compact（Strata）</option>
               </datalist>
             </div>
             <div class="brain-row">
@@ -794,7 +805,14 @@
             <span class="flex-sp"></span>
             <button class="btn primary" id="memSave">保存记忆</button>
           </div>
-          <p class="relay-note" id="memNote">保存后条目立即写入本机加密档案。「注入 Agent 目标」会把正文追加到工作台目标框；开启运行控制里的「注入关联记忆」后，循环会自动携带与当前会话关联的条目。</p>
+          <div class="mem-vec">
+            <label class="switch" title="启用后使用本地 Ollama embedding 做语义补充检索；失败自动回退关键词">
+              <input type="checkbox" id="memVecToggle"><i></i><span>向量检索</span>
+            </label>
+            <input id="memVecModel" placeholder="nomic-embed-text" title="Ollama embedding 模型名">
+            <span id="memVecStatus" class="mem-vec-status">未启用</span>
+          </div>
+          <p class="relay-note" id="memNote">保存后条目写入本机加密档案。「注入 Agent 目标」只把正文追加到工作台目标框；聚合栏「关联记忆」开启后会按当前提问检索本机记忆，并注入所有站点/大脑；Agent 运行控制的「注入关联记忆」控制单次 Agent 循环。</p>
         </div>
       </div>
     </div>
@@ -915,6 +933,8 @@
 <script src="cards.js"></script>
 <script src="lifecycle.js"></script>
 <script src="relay.js"></script>
+<script src="memory-index.js"></script>
+<script src="memory-vector.js"></script>
 <script src="memory.js"></script>
 <script src="backend.js"></script>
 <script src="brainwin.js"></script>

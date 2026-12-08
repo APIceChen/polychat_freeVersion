@@ -8,13 +8,14 @@ import path from 'node:path';
 import http from 'node:http';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CDP_PORT = Number(process.env.CDP_PORT || 9222);
 let ws = null, mid = 0; const pending = new Map(); const errs = [];
 const send = (method, params = {}) => new Promise((res, rej) => { const id = ++mid; pending.set(id, (m) => m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result)); ws.send(JSON.stringify({ id, method, params })); });
 const ev = async (expr, tries = 3) => { for (let i = 0; ; i++) { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (!r.exceptionDetails) return r.result.value; if (i >= tries - 1) throw new Error(expr.slice(0, 70) + ' => ' + JSON.stringify(r.exceptionDetails).slice(0, 300)); await sleep(600); } };
 async function connectCDP() {
   let page = null;
   for (let i = 0; i < 25 && !page; i++) {
-    try { const t = await (await fetch('http://127.0.0.1:9222/json')).json(); page = t.find((x) => x.type === 'page' && x.url.includes('index.html')); } catch (_) {}
+    try { const t = await (await fetch('http://127.0.0.1:' + CDP_PORT + '/json')).json(); page = t.find((x) => x.type === 'page' && x.url.includes('index.html')); } catch (_) {}
     if (!page) await sleep(700);
   }
   if (!page) throw new Error('找不到 PolyChat 页面 target');
@@ -79,6 +80,9 @@ await connectCDP();
 await send('Page.reload', { ignoreCache: true }); await sleep(5000);
 try { ws.close(); } catch (_) {} await connectCDP();
 await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions === 'function'`, 25000);
+// 独立新 profile 首次运行时 pc.joined 可能尚不存在；补一个空数组，避免还原后 hydrate
+// 把测试期间写穿的 profile.vault 又灌回 localStorage，导致还原断言假失败。
+await ev(`if(localStorage.getItem('pc.joined')===null)localStorage.setItem('pc.joined',JSON.stringify([]));true`);
 const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('pc.'))o[k]=localStorage.getItem(k);}return o})()`);
 fs.writeFileSync(path.resolve('test/.pre-31-backup.json'), JSON.stringify(S));
 const st0 = JSON.parse(await ev(`window.polychat.mcpStatus().then(s=>JSON.stringify(s))`));
@@ -99,7 +103,7 @@ cfg:D.brainCfg(), inst:D.activeBrainBackend() instanceof D.ModelBackend, instId:
 schemas:D.brainToolSchemas().map(t=>t.function.name), ui:!!document.querySelector('#brainModeSel')&&!!document.querySelector('#brainChip')&&!!document.querySelector('#brainDotOllama')&&!!document.querySelector('#brainPill')})})()`));
 check('后端注册表含 web/openai，基类继承成立，缺省回退 web（尊重用户当前配置）', A.registry.join(',') === 'web,openai' && A.inst === true && A.defId === 'web' && A.instId === A.cfg.mode, JSON.stringify({ r: A.registry, id: A.instId, def: A.defId, mode: A.cfg.mode }));
 check('baseURL 归一化（补 scheme / 补 /v1 / 空串）', A.norm1 === 'http://127.0.0.1:11434/v1' && A.norm2 === 'http://x/v1' && A.norm3 === '', JSON.stringify([A.norm1, A.norm2]));
-check('工具 schema 五件套（fs_list/fs_read/fs_write/shell_exec/sys_info）', A.schemas.join(',') === 'sys_info,fs_list,fs_read,fs_write,shell_exec', A.schemas.join(','));
+check('工具 schema 七件套（fs 四项 + sys.info + memory 两工具）', A.schemas.join(',') === 'sys_info,fs_list,fs_read,fs_write,shell_exec,memory_search,memory_write', A.schemas.join(','));
 check('大脑后端 UI 就位（模式选择/胶囊/探测灯/pill）', A.ui === true);
 
 // ---------- B. 探测：只测本机 Ollama；mock 可用=绿，失败不报错 ----------
@@ -124,6 +128,8 @@ check('清除后回读为空', (await ev(`window.polychat.brainKeyGet().then(r=>
 await ev(`document.querySelector('#acctScrim').hidden=true`);   // 关弹窗，后续要真实点击合成栏
 
 // ---------- D. 原生 tool_calls 全链路（mock 脚本） ----------
+// 记忆注入由套件 33 专项覆盖；这里关闭记忆开关，保持后端步序断言不受其它套件状态影响。
+await ev(`(()=>{const m=document.querySelector('#agMem');if(m.checked){m.checked=false;m.dispatchEvent(new Event('change',{bubbles:true}));}return true})()`);
 await ev(`(()=>{const c=document.querySelector('#hxToggle');if(!c.checked)c.click();return c.checked})()`);
 await ev(`(()=>{const s=document.querySelector('#brainModeSel');s.value='openai';s.dispatchEvent(new Event('change'));const b=document.querySelector('#brainBase');b.value='http://127.0.0.1:${mockPort}/v1';b.dispatchEvent(new Event('change'));const m=document.querySelector('#brainModel');m.value='mock-brain';m.dispatchEvent(new Event('change'));return true})()`);
 check('AI 后端配置已写入 store 且胶囊明示', await ev(`(()=>{const c=window.PolyChatDebug.brainCfg();return c.mode==='openai'&&c.baseURL.includes(':${mockPort}')&&c.model==='mock-brain'&&document.querySelector('#brainChipLabel').textContent==='mock-brain'})()`));

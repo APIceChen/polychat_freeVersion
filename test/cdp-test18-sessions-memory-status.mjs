@@ -47,7 +47,7 @@ const clean0 = await ev(`window.polychat.harness.exec({cmd:"node -e \\"require('
 check('沙箱内清理残留运行脚本', clean0.ok === true, clean0.error);
 const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('pc.'))o[k]=localStorage.getItem(k);}return o})()`);
 fs.writeFileSync(path.resolve('test/.pre-18-backup.json'), JSON.stringify(S));
-const joined0 = S['pc.joined'], focused0 = S['pc.focused'];
+const joined0 = S['pc.joined'] ?? null, focused0 = S['pc.focused'] ?? null;
 const hist0 = (() => { const ss = JSON.parse(S['pc.sessions'] || '[]'); const act = JSON.parse(S['pc.activeSession'] || 'null'); const a = ss.find((s) => s.id === act) || ss[0]; return a ? (a.rounds || []).length : JSON.parse(S['pc.history'] || '[]').length; })(); // 以当前会话 rounds 为准（pc.history 只是镜像，可能滞后）
 console.log('snapshot: rounds=' + hist0 + ' joined=' + joined0 + ' keys=' + Object.keys(S).length);
 await reload();
@@ -239,6 +239,8 @@ await shot('81-statusbar-agent-wait');
 check('批准第一步', await waitFor(`!!document.querySelector('#agTimeline .ag-step.pending .ag-perm')`, 20000) && await realClick('#agTimeline .ag-step.pending .ag-perm [data-perm="yes"]'));
 check('批准第二步', await waitFor(`!!document.querySelector('#agTimeline .ag-step.pending .ag-perm')`, 30000) && await realClick('#agTimeline .ag-step.pending .ag-perm [data-perm="yes"]'));
 check('循环完成转 ok chip', await waitFor(`(()=>{const c=[...document.querySelectorAll('#sbChipsAg .sb-chip')].find(x=>x.textContent.includes('Agent'));return !!c&&c.classList.contains('ok')})()`, 40000));
+const ar = JSON.parse(await ev(`(()=>{const r=window.PolyChatDebug.getAgentRuns()[0];return JSON.stringify({k:r&&r.steps&&r.steps[0]?r.steps[0].k:'',text:r&&r.steps&&r.steps[0]?r.steps[0].text:''})})()`));
+check('Agent 工作台步骤轨显示记忆注入清单', ar.k === 'mem' && /注入记忆/.test(ar.text), JSON.stringify(ar));
 check('注入关联记忆开关持久化', await ev(`JSON.parse(localStorage.getItem('pc.agOpts')||'{}').mem===true`));
 check('清除已完成 chip 回到空闲', await realClick('#sbClearAg'));
 await sleep(400);

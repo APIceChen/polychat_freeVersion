@@ -2,7 +2,7 @@
 
 > 免费 Web 端 AI 聚合对话台 · 无需 API Key · 本机运行
 > 本目录文档面向**人类读者与 AI 审阅者**：每篇按「前置 → 步骤 → 验证 → 常见坑」组织，截图与文字一一对应。
-> 文档版本：2026-12-05 · 实测环境：Windows 11 (x64) · Electron 33 · Hermes 0.19.0 · OpenCode 1.19.6 · Ollama 0.33.3 · Open WebUI 0.13.5
+> 文档版本：2026-12-07 · 实测环境：Windows 11 (x64) · Electron 45.6.1（Node 24.23.0）· Hermes 0.19.0 · OpenCode 1.19.6 · Ollama 0.33.3 · Open WebUI 0.13.5 · Strata 0.2.28（q4-lite 0.1.75.1）
 
 ## 聚言是什么
 
@@ -17,14 +17,17 @@
 
 两个接口**共用同一枚 Bearer 令牌**，令牌只在本机生成与校验，不出本机。
 
+> 另外，Qwen4-35B 由独立的 Strata 服务提供，地址是 `http://127.0.0.1:8080/v1`，模型名 `qwen4-35b-a3b-custom-qwen4-compact`；它不是聚言 `/v1` 的一部分，也不占聚言令牌。安装与启动见 [05](05-qwen4-strata.md)。
+
 ## 文档地图
 
 | 文档 | 内容 | 适合谁 |
 | --- | --- | --- |
 | [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、本地大脑独立窗口（零站点对话 / 自动接管）、右键快捷菜单、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
 | [02-ollama.md](02-ollama.md) | Ollama 本地部署：安装、启动、拉取两套基座（Qwen3 8B 主力 / Qwen2.5-Coder 7B 写代码）、GPU 验证；接入聚言"本地大脑"与 Hermes / OpenCode | 想零成本离线推理的用户 |
-| [03-hermes-opencode.md](03-hermes-opencode.md) | Hermes 与 OpenCode 基础操作；两者与聚言 MCP / 模型池、Ollama 本地模型的对接配置与验证 | 想把聚言挂进 Agent 平台的用户 |
+| [03-hermes-opencode.md](03-hermes-opencode.md) | Hermes 与 OpenCode 基础操作；两者与聚言 MCP / 模型池、Ollama 本地模型、Qwen4 fallback / provider 的对接配置与验证 | 想把聚言挂进 Agent 平台的用户 |
 | [04-local-models.md](04-local-models.md) | **本地模型配置总览**：Ollama ↔ 聚言 / Hermes / OpenCode 的字段与配置片段；Open WebUI 图形界面的安装、启动、环境变量与 Windows 坑；令牌轮换、验证清单与地址表 | 要把本地模型接入所有平台的用户 |
+| [05-qwen4-strata.md](05-qwen4-strata.md) | **Qwen4-35B 本地部署**：Strata / q4-lite 安装、Compact + PLE + MTP 模型文件、项目内路径与 ASCII 联接、8K 启动与测速、暂停释放显存、聚言 / Hermes / OpenCode / Open WebUI 对接、24GB 内存下的降级与常见坑 | 想在 8GB 显存上跑 35B MoE 的用户 |
 
 截图索引（均位于 [img/](img/)，已脱敏：令牌、账号邮箱等一律掩码）：
 
@@ -35,6 +38,7 @@
 | `img/polychat-ctx-menu.png` | 回复卡右键快捷菜单 |
 | `img/polychat-acct-mcp.png` | 账号与同步 · 运行状态 + 本机服务卡片（MCP/供给开关、端点、令牌、示例） |
 | `img/polychat-acct-brain.png` | 账号与同步 · 运行状态 + 模型后端卡片（预设、测试连接、高级折叠） |
+| `img/polychat-acct-qwen4.png` | 模型后端卡片新增 Qwen4 35B 预设（Strata 8080、当前大脑摘要） |
 | `img/polychat-gov.png` | 治理看板（三桶账本、供给统计、站点健康、封禁复盘） |
 | `img/polychat-harness.png` | Agent 工作台（Harness 循环 timeline） |
 | `img/hermes-chat.png` | Hermes Dashboard · Chat 页 |
@@ -52,12 +56,18 @@
 3. 打开「账号与同步 → 本机服务」，复制端点与令牌 → [01 · 作为 MCP 使用](01-polychat.md#作为-mcp-server-使用重点).
 4. 想完全离线 / 不消耗网页额度：装 Ollama 并拉取两套基座（Qwen3 8B 主力对话、Qwen2.5-Coder 7B 写代码）→ [02](02-ollama.md)；配好后可直接用「本地大脑」标签对话，零站点发送也会自动交给它 → [01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)。
 5. 把聚言挂进 Hermes 或 OpenCode → [03](03-hermes-opencode.md).
-6. 所有平台一起跑：双击仓库根目录 `启动本地服务.bat`，然后打开 Ollama 图形界面 <http://127.0.0.1:3000>、Hermes <http://127.0.0.1:9119>、OpenCode <http://127.0.0.1:41730>；Open WebUI 的模型下拉应同时有 `polychat-web` 与本地 Ollama 模型，缺失时按 [04 · §7.3](04-local-models.md#73-模型来源与-polychat-web-缺失排查) 排查。
+6. 可选：在 8GB 显存上跑 Qwen4-35B MoE → [05](05-qwen4-strata.md)；先停 Ollama 8B，再启动 Strata，模型名 `qwen4-35b-a3b-custom-qwen4-compact`。
+7. 所有平台一起跑：双击仓库根目录 `启动本地服务.bat`，然后打开 Ollama 图形界面 <http://127.0.0.1:3000>、Hermes <http://127.0.0.1:9119>、OpenCode <http://127.0.0.1:41730>；Open WebUI 的模型下拉默认有 `polychat-web` 与本地 Ollama 模型，Qwen4 启动后还会多出 `qwen4-35b-a3b-custom-qwen4-compact`。缺失时按 [04 · §7.3](04-local-models.md#73-模型来源与-polychat-web-缺失排查) 排查。
 
 ## 全局安全约定（所有文档通用）
 
 - **真实发送警告**：聚言的 `polychat-web` 模型与 `aggregate_ask` / `site_image_gen` 工具会**真实发送**到已接入的免费网页端站点，消耗该站点当日额度并可能触发风控。演练 / 测试请只使用 `demo`（演示站点）或 Ollama 本地模型；`site_status`、`memory_search`、`memory_write` 不发送任何站点请求，可放心调用。
+- **本地显存冲突**：Qwen4-35B（Strata 8080）与 Ollama 8B / Coder 7B 不能同时驻留。启动 Qwen4 前先 `ollama stop`（或让 `ollama ps` 为空）；切回 Ollama 前先 `strata launch --stop`。详见 [05](05-qwen4-strata.md)。
 - **令牌即钥匙**：MCP / `/v1` 的 Bearer 令牌等同于本机模型池的使用权。配置示例中一律写作 `<你的令牌>`；复制真实令牌后勿粘贴到公开仓库、聊天群或截图。
 - **轮换即重启**：在聚言里轮换令牌后，所有已配置的客户端（Hermes / OpenCode / Open WebUI / curl 脚本）都需更新令牌并**重启进程**才生效——都不热加载配置。Open WebUI 的 Key 还存在 `webui.db` 里，需在管理设置或数据库中更新，光改启动环境变量不够。流程见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启).
 - **禁言遵守**：站点横幅出现禁言 / 限制提示时，聚言会硬拦截该站发送并记录取证画像；请勿绕过。
 - 本文档所有命令均在 **Git Bash / PowerShell** 下实测；路径中的 `<用户>` 请替换为本机用户名。
+## 相关开发文档
+
+- [Agent 扩展：记忆库与本地数据访问](../agent_addon/README.md)
+- [Qoder RAG：本地部署经验底稿](../qoder_rag/README.md)

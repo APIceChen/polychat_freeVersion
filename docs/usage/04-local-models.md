@@ -1,8 +1,8 @@
-# 04 · 本地模型配置总览（Ollama · Open WebUI · 聚言 / Hermes / OpenCode）
+# 04 · 本地模型配置总览（Ollama / Qwen4 · Open WebUI · 聚言 / Hermes / OpenCode）
 
 > 前置：已按 [02 · Ollama](02-ollama.md) 安装 Ollama，并拉取 `qwen3:8b`、`qwen2.5-coder:7b`。
-> 本篇讲**配置与联动**：谁连谁、字段填什么、怎么验证、令牌轮换后改哪里。安装与显存验证见 [02](02-ollama.md)。
-> 实测环境：Ollama 0.33.3 · Open WebUI 0.13.5 · 聚言 brain=openai/11434 · Hermes 0.19.0 · OpenCode 1.19.6 · RTX 5060 8GB。
+> 本篇讲 **Ollama 系**的配置与联动：谁连谁、字段填什么、怎么验证、令牌轮换后改哪里。安装与显存验证见 [02](02-ollama.md)；Qwen4-35B（Strata 8080）是另一条独立链路，安装、启动与对接见 [05](05-qwen4-strata.md)。
+> 实测环境：Ollama 0.33.3 · Open WebUI 0.13.5 · 聚言 brain=openai/11434 · Hermes 0.19.0 · OpenCode 1.19.6 · Strata 0.2.28 · RTX 5060 8GB。
 
 ## 1 · 链路总览
 
@@ -20,7 +20,13 @@
       └──── OpenCode 41730：provider = polychat + ollama
 ```
 
-一句话：**Ollama 提供本地 GPU 推理；聚言是中枢（本地大脑 + MCP / OpenAI 供给）；Hermes、OpenCode、Open WebUI 都是消费方。**
+另一条独立链路（可选，需先停 Ollama 8B）：
+
+```text
+Qwen4-35B / Strata 8080 ──► 聚言（Qwen4 预设）· Hermes（fallback 首位）· OpenCode（strata）· Open WebUI（第二个 OpenAI 连接）
+```
+
+一句话：**Ollama 提供本地 GPU 推理；聚言是中枢（本地大脑 + MCP / OpenAI 供给）；Hermes、OpenCode、Open WebUI 都是消费方。** Qwen4-35B 不在 Ollama 池里，而是由 Strata 在 8080 单独供给。
 
 ## 2 · 两套本地基座
 
@@ -33,6 +39,8 @@
 8GB 显存**一次只驻留一个 8B 级模型**：切换基座后 Ollama 会卸载旧模型、加载新模型。冷启动 Qwen3 短问实测约 40 秒（加载 + 思考），温热后约 4 秒；Harness 一轮工具循环约 13 秒；Coder 代码短答约 7 秒。用 `ollama ps` 看当前驻留模型与剩余驻留时间。
 
 > 8GB 是总显存，桌面合成器、浏览器、壁纸引擎等会先占用。若 `nvidia-smi` 只剩约 4GB，Qwen3 8B 需要一次分配约 4.6GiB，会直接 OOM（`cudaMalloc failed: out of memory`）；Coder 7B 约需 4.1GiB，也可能差一点。关闭占显存程序后重试，或临时改用 `qwen2.5:3b`。
+
+> Qwen4-35B 不在这张表里：它由 Strata 独立服务提供（`8080/v1`），启动后约占 7.6GB 显存，不能再同时驻留 Ollama 8B/Coder。切换方法见 [05](05-qwen4-strata.md)。
 
 ## 3 · 启动顺序与访问地址
 
@@ -55,7 +63,8 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 | Ollama API | <http://127.0.0.1:11434> | 原生 API；OpenAI 兼容面为 `/v1` |
 | Open WebUI（Ollama 图形界面） | <http://127.0.0.1:3000> | 首次打开需创建本地管理员 |
 | Hermes Dashboard | <http://127.0.0.1:9119> | Chat / Models / MCP 页 |
-| OpenCode Web | <http://127.0.0.1:41730> | 模型下拉含聚言与 Ollama |
+| OpenCode Web | <http://127.0.0.1:41730> | 模型下拉含聚言、Ollama 与 Qwen4 |
+| Qwen4 Strata（可选） | <http://127.0.0.1:8080/v1> | 独立进程，不随一键脚本启动；见 [05](05-qwen4-strata.md) |
 | 聚言 MCP | <http://127.0.0.1:17322/mcp> | Bearer 令牌鉴权；5 工具 |
 | 聚言 OpenAI 供给 | <http://127.0.0.1:17322/v1> | 模型名 `polychat-web` |
 
@@ -71,9 +80,9 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 | --- | --- |
 | 运行状态 | 四块：MCP 服务、OpenAI 供给、本地模型、当前大脑；点块展开对应卡片 |
 | 模式 | `OpenAI 兼容（本地 / 网关 / 自备 Key）` |
-| 预设 | 点 `Qwen3 8B`（主力）或 `Coder 7B`（写代码）自动填模型与本机地址 |
+| 预设 | 点 `Qwen3 8B`（主力）、`Coder 7B`（写代码）或 `Qwen4 35B`（Strata）自动填模型与本机地址 |
 | 测试连接 | 请求当前 `baseURL/models`，显示模型列表与耗时；Ollama 正常约几毫秒 |
-| 高级 | 基地址 `http://127.0.0.1:11434/v1`、模型名、Key；Key 本地可留空 |
+| 高级 | Ollama 基地址 `http://127.0.0.1:11434/v1`；Qwen4 为 `http://127.0.0.1:8080/v1`；Key 本地可留空 |
 
 快捷操作：
 
@@ -118,6 +127,17 @@ mcp_servers:
     skip_preflight: true
 ```
 
+> 已装 Qwen4 时，可把下面这条放在 `fallback_providers` **首位**，形成「Qwen4 → qwen3:8b」两级回退；未启动 8080 时该项会先超时，不想等就放第二位或暂时删掉：
+>
+> ```yaml
+> - provider: custom
+>   model: qwen4-35b-a3b-custom-qwen4-compact
+>   base_url: http://127.0.0.1:8080/v1
+>   api_key: local
+> ```
+>
+> 完整示例与显存冲突见 [05 · Hermes 对接](05-qwen4-strata.md#5--hermes-对接)。
+
 MCP 页应显示 `polychat` 已连接、工具数为 5：
 
 ![Hermes MCP 页：polychat 已连接 5 tools](img/hermes-mcp.png)
@@ -138,7 +158,7 @@ hermes fallback list         # 主 polychat-web；回退 qwen3:8b @ 11434/v1
 
 如果想让 Hermes **完全本地**（不走网页模型池），把 `model.base_url` 改成 `http://127.0.0.1:11434/v1`、`default` 改成 `qwen3:8b`、`api_key` 改成 `ollama`，再重启；MCP 挂载不受影响。
 
-## 6 · OpenCode：聚言 + Ollama 双 provider
+## 6 · OpenCode：聚言 + Ollama（+ 可选 Qwen4）
 
 配置：`~/.config/opencode/opencode.json`（Windows 为 `C:\Users\<用户>\.config\opencode\opencode.json`）。
 
@@ -176,20 +196,33 @@ $env:POLYCHAT_TOKEN = '<聚言令牌>'
 opencode web --port 41730 --hostname 127.0.0.1
 ```
 
+如果同时接了 Qwen4，在 `provider` 下再追加一份（与上面两个并列，不要覆盖）：
+
+```json
+"strata": {
+  "npm": "@ai-sdk/openai-compatible",
+  "name": "Qwen4-35B (Strata)",
+  "options": { "baseURL": "http://127.0.0.1:8080/v1", "apiKey": "local" },
+  "models": {
+    "qwen4-35b-a3b-custom-qwen4-compact": { "name": "Qwen4-35B Compact（本地）" }
+  }
+}
+```
+
 验证：
 
 ```bash
-opencode models              # 应包含 ollama/qwen3:8b、ollama/qwen2.5-coder:7b、polychat/polychat-web
+opencode models              # 应包含 ollama/qwen3:8b、ollama/qwen2.5-coder:7b、polychat/polychat-web；装了 Qwen4 还会出现 strata/qwen4-...
 curl -s http://127.0.0.1:41730/global/config
 ```
 
-打开 <http://127.0.0.1:41730>，在输入框上方模型按钮搜索 `qwen` 或 `polychat` 选择。写代码会话选 Coder，日常讨论选 Qwen3。配置不热加载，改完需重启 OpenCode。
+打开 <http://127.0.0.1:41730>，在输入框上方模型按钮搜索 `qwen` 或 `polychat` 选择。写代码会话选 Coder，日常讨论选 Qwen3。配置不热加载，改完需重启 OpenCode。Qwen4 的完整 `strata` 片段与显存冲突见 [05 · OpenCode 对接](05-qwen4-strata.md#6--opencode-对接)。
 
-## 7 · Open WebUI：Ollama 图形界面
+## 7 · Open WebUI：Ollama / Qwen4 图形界面
 
-Open WebUI 提供一个浏览器界面，避免只用命令行和 Ollama 对话；本机同时把它接到 Ollama（原生）与聚言 `/v1`（OpenAI 连接），因此模型列表里既有 `qwen3:8b` / `qwen2.5-coder:7b`，也有 `polychat-web`。
+Open WebUI 提供一个浏览器界面，避免只用命令行和 Ollama 对话；本机同时把它接到 Ollama（原生）、聚言 `/v1`（OpenAI 连接）与可选的 Qwen4 Strata `8080/v1`，因此模型列表里既有 `qwen3:8b` / `qwen2.5-coder:7b`，也有 `polychat-web`；Qwen4 启动后还会多出对应模型。
 
-![Open WebUI 模型下拉：本地双基座与聚言 polychat-web 同列](img/openwebui-models.png)
+![Open WebUI 模型下拉：本地双基座与聚言 polychat-web 同列（Qwen4 未启动时）](img/openwebui-models.png)
 
 ### 7.1 安装（本机实测路径）
 
@@ -223,8 +256,8 @@ $env:ENABLE_RAG_WEB_SEARCH    = 'false'
 $env:OFFLINE_MODE             = 'true'
 $env:HF_HUB_OFFLINE           = '1'
 $env:ENABLE_OPENAI_API        = 'true'
-$env:OPENAI_API_BASE_URLS     = 'http://127.0.0.1:17322/v1'
-$env:OPENAI_API_KEYS          = '<聚言令牌>'
+$env:OPENAI_API_BASE_URLS     = 'http://127.0.0.1:17322/v1;http://127.0.0.1:8080/v1'
+$env:OPENAI_API_KEYS          = '<聚言令牌>;local'
 $env:WEBUI_AUTH               = 'false'
 $env:WEBUI_URL                = 'http://127.0.0.1:3000'
 $env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
@@ -236,6 +269,7 @@ $env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
 
 - 模型选择器里直接聊 `qwen3:8b` / `qwen2.5-coder:7b`；
 - `polychat-web` 来自 OpenAI 连接（聚言 `/v1`），会真实发送网页端站点；
+- `qwen4-35b-a3b-custom-qwen4-compact` 来自第二个 OpenAI 连接（Strata `8080/v1`），需先启动 Qwen4；见 [05](05-qwen4-strata.md#61-open-webui可选)；
 - 日常离线问答优先选本地模型，避免消耗网页额度。
 
 实测本地对话：模型选 `qwen3:8b` 后发送中文问题，页面显示「思考用时」并返回本机推理结果（未经过任何网页站点）：
@@ -253,6 +287,7 @@ Open WebUI 的下拉同时聚合两类来源，不要把它们混在一起：
 | `qwen3:8b` / `qwen2.5-coder:7b` / `qwen2.5:3b` | Open WebUI → Ollama `11434` | 本地 GPU，零发送、零额度 |
 | `nomic-embed-text` | Ollama 向量模型 | 只用于 RAG 嵌入，不要拿来聊天 |
 | `polychat-web` | Open WebUI → 聚言 `/v1`（OpenAI 连接） | 免费网页模型池，真实发送、消耗额度 |
+| `qwen4-35b-a3b-custom-qwen4-compact` | Open WebUI → Strata `8080/v1`（第二个 OpenAI 连接） | 本地 35B MoE；需单独启动，占满显存 |
 
 下拉里只剩 Ollama 模型、没有 `polychat-web` 时，按顺序查：
 
@@ -298,14 +333,18 @@ curl -s http://127.0.0.1:17322/v1/models \
   -H "Authorization: Bearer <聚言令牌>"
 # 期望：data[0].id = polychat-web
 
-# 4) OpenCode 已加载两个 provider
-curl -s http://127.0.0.1:41730/global/config
+# 4) OpenCode 已加载 provider（polychat / ollama；装了 Qwen4 还有 strata）
+opencode models | grep -E 'polychat|ollama|strata'
 
-# 5) Hermes MCP 与回退链
+# 5) Hermes MCP 与回退链（若加了 Qwen4：Qwen4 -> qwen3:8b）
 hermes mcp test polychat
 hermes fallback list
 
-# 6) Open WebUI 首页（浏览器打开后看模型下拉）
+# 6) Qwen4 Strata（可选；启动后才能访问）
+curl -s http://127.0.0.1:8080/v1/models
+# 期望：qwen4-35b-a3b-custom-qwen4-compact
+
+# 7) Open WebUI 首页（浏览器打开后看模型下拉）
 curl -s -o NUL -w "%{http_code}" http://127.0.0.1:3000/
 # 期望：下拉同时含 polychat-web 与 qwen3:8b / qwen2.5-coder:7b
 # 只有 Ollama 模型 → 见 §7.3
@@ -329,7 +368,9 @@ curl -s -o NUL -w "%{http_code}" http://127.0.0.1:3000/
 | Open WebUI 卡在 HuggingFace | 用 Ollama 向量模型 + `OFFLINE_MODE=true`，按 §7.1 设置 |
 | Open WebUI 3000 被占 | 改 `--port`；启动脚本也会检测端口并跳过 |
 | 不想消耗网页额度 | 模型选择器选 `ollama/*`；聚言 Harness 的模型检查默认值也应为本地 |
+| 切到 Qwen4 后 Ollama 模型加载失败 | Qwen4 已占用约 7.6GB 显存；先 `strata launch --stop`，再启动 Ollama 8B |
+| Qwen4 8080 不可达 | 它不随一键脚本启动；按 [05](05-qwen4-strata.md) 单独启动，先确认 `strata launch --status` |
 
 ## 返回
 
-- [README · 文档地图](README.md) · [01 · 聚言本体](01-polychat.md) · [02 · Ollama 安装](02-ollama.md) · [03 · Hermes 与 OpenCode](03-hermes-opencode.md)
+- [README · 文档地图](README.md) · [01 · 聚言本体](01-polychat.md) · [02 · Ollama 安装](02-ollama.md) · [03 · Hermes 与 OpenCode](03-hermes-opencode.md) · [05 · Qwen4 / Strata](05-qwen4-strata.md)

@@ -33,12 +33,12 @@ function Test-Port([int]$Port) {
   } catch { return $false }
 }
 
-function Start-Service-Cmd([int]$Port, [string]$Name, [string]$File, [string[]]$Args, [string]$WorkDir) {
+function Start-Service-Cmd([int]$Port, [string]$Name, [string]$File, [string[]]$ArgList, [string]$WorkDir) {
   if (Test-Port $Port) { Write-Host ("  [已在运行] {0,-12} 端口 {1}" -f $Name, $Port) -ForegroundColor DarkGray; return }
   if (-not (Test-Path $File)) { Write-Host ("  [未安装]   {0}：{1}" -f $Name, $File) -ForegroundColor Yellow; return }
   $out = Join-Path $LogDir ($Name + '.out.log')
   $err = Join-Path $LogDir ($Name + '.err.log')
-  Start-Process -FilePath $File -ArgumentList $Args -WorkingDirectory $WorkDir -WindowStyle Hidden `
+  Start-Process -FilePath $File -ArgumentList $ArgList -WorkingDirectory $WorkDir -WindowStyle Hidden `
     -RedirectStandardOutput $out -RedirectStandardError $err | Out-Null
   Start-Sleep -Seconds 3
   if (Test-Port $Port) { Write-Host ("  [已启动]   {0,-12} 端口 {1}" -f $Name, $Port) -ForegroundColor Green }
@@ -47,7 +47,9 @@ function Start-Service-Cmd([int]$Port, [string]$Name, [string]$File, [string[]]$
 
 Write-Host '=== 聚言 PolyChat 本地平台 ===' -ForegroundColor Cyan
 
-# 0) Ollama
+# 0) Ollama（模型库在项目内 models\ollama，避免占用 C 盘；models/ 已在 .git/info/exclude 忽略）
+$OllamaModels = Join-Path $Here 'models\ollama'
+if (Test-Path $OllamaModels) { $env:OLLAMA_MODELS = $OllamaModels }
 $OllamaExe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
 Start-Service-Cmd 11434 'ollama' $OllamaExe @('serve') $Parent
 
@@ -70,9 +72,9 @@ $env:RAG_EMBEDDING_MODEL_AUTO_UPDATE = 'false'
 $env:ENABLE_RAG_WEB_SEARCH = 'false'
 $env:OFFLINE_MODE = 'true'
 $env:HF_HUB_OFFLINE = '1'
-$env:ENABLE_OPENAI_API = if ($Token) { 'true' } else { 'false' }
-$env:OPENAI_API_BASE_URLS = 'http://127.0.0.1:17322/v1'
-$env:OPENAI_API_KEYS = $Token
+$env:ENABLE_OPENAI_API = 'true'
+$env:OPENAI_API_BASE_URLS = 'http://127.0.0.1:17322/v1;http://127.0.0.1:8080/v1'
+$env:OPENAI_API_KEYS = if ($Token) { $Token + ';local' } else { ';local' }
 $env:WEBUI_URL = 'http://127.0.0.1:3000'
 $env:WEBUI_AUTH = 'false'
 $env:DATA_DIR = Join-Path $env:LOCALAPPDATA 'open-webui-data'

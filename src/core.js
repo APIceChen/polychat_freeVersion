@@ -17,6 +17,11 @@
     get(k, d) { try { const v = localStorage.getItem('pc.' + k); return v ? JSON.parse(v) : d; } catch (_) { return d; } },
     set(k, v) { try { localStorage.setItem('pc.' + k, JSON.stringify(v)); scheduleVaultSave(); return true; } catch (_) { return false; } }
   };
+  /* 011：当前账号/租户上下文。匿名本地为 local；登录后由主进程按稳定用户 id 生成。
+     迁移期只作为字段标记和向量目录依据，不改变现有单活动账号行为。 */
+  const TENANT_ID = 'local';
+  const ACCOUNT_ID = (() => { try { return String(window.polychat.accountIdSync() || 'local'); } catch (_) { return 'local'; } })();
+
   /* 主进程加密档案为真正来源：启动时若本地缓存缺失则回灌，任何变更写穿备份。 */
   let vaultMeta = { savedAt: null, encrypted: false, path: '' };
   let vaultTimer = null;
@@ -32,8 +37,10 @@
     clearTimeout(vaultTimer);
     vaultTimer = setTimeout(async () => {
       const payload = collectProfile();
-      const r = await window.polychat.profileSave(payload);
-      if (r && r.ok) { vaultMeta.savedAt = r.savedAt; paintSaveBadge(); }
+      try {
+        const r = await window.polychat.profileSave(payload);
+        if (r && r.ok) { vaultMeta.savedAt = r.savedAt; paintSaveBadge(); }
+      } catch (_) { /* 窗口重载/关闭时 IPC 可能被销毁：不把未处理 rejection 抛到控制台 */ }
     }, 350);
   }
   function hydrateFromVault() {

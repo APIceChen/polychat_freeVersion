@@ -205,26 +205,19 @@
   }
 
   /* ---------------- FR-6 记忆工具（与「记忆库」UI 同源：memory.js 的 memories/persistMemory） ---------------- */
-  function mcpMemorySearch(args) {
-    if (typeof memories === 'undefined') return { ok: false, error: '记忆模块未加载' };
-    const q = String((args && args.query) || '').trim().toLowerCase();
-    const lim = Math.max(1, Math.min(20, Number((args && args.limit) || 10) || 10));
-    const hits = memories.filter((m) => !m.draft && (!q || ((m.title || '') + ' ' + (m.body || '') + ' ' + (m.tags || []).join(' ')).toLowerCase().includes(q)));
-    const items = hits.slice(-lim).reverse().map((m) => ({ id: m.id, title: m.title || '', body: String(m.body || '').slice(0, 800), tags: m.tags || [], sid: m.sid || '', ts: m.ts }));
-    return { ok: true, data: { query: q, total: hits.length, returned: items.length, items } };
+  async function mcpMemorySearch(args, ctx) {
+    if (typeof memories === 'undefined' || typeof memorySearchResult !== 'function') return { ok: false, error: '记忆模块未加载' };
+    const r = await memorySearchResult(args || {}, { scope: 'all', limit: 10 }, ctx);
+    if (!r.ok) return r;
+    const { ok, ...data } = r;
+    return { ok: true, data };
   }
-  function mcpMemoryWrite(args) {
-    if (typeof memories === 'undefined' || typeof persistMemory !== 'function') return { ok: false, error: '记忆模块未加载' };
-    const text = String((args && args.text) || '').trim();
-    if (!text) return { ok: false, error: '缺少 text 参数' };
-    if (text.length > 8000) return { ok: false, error: 'text 过长（' + text.length + ' > 8000 字）' };
-    const title = String((args && args.title) || '').trim() || text.replace(/\s+/g, ' ').slice(0, 30);
-    const tags = Array.isArray(args && args.tags) ? args.tags.map(String).filter(Boolean).slice(0, 10) : [];
-    const m = { id: 'm' + Date.now() + Math.random().toString(36).slice(2, 6), title, body: text, tags, sid: '', ts: Date.now() };
-    memories.push(m);
-    persistMemory();
-    try { if (document.querySelector('#memList') && !document.querySelector('#memoryScrim').hidden) paintMemoryList(); } catch (_) {}
-    return { ok: true, data: { id: m.id, title: m.title, tags: m.tags, total: memories.filter((x) => !x.draft).length } };
+  function mcpMemoryWrite(args, ctx) {
+    if (typeof memories === 'undefined' || typeof memoryWriteResult !== 'function') return { ok: false, error: '记忆模块未加载' };
+    const r = memoryWriteResult(args || {}, 'mcp', ctx);
+    if (!r.ok) return r;
+    const { ok, ...data } = r;
+    return { ok: true, data };
   }
 
   /* ---------------- 任务分发（主进程 mcp-task → 执行 → mcp-reply） ---------------- */
@@ -236,8 +229,8 @@
       else if (task.tool === 'aggregate_ask') out = await mcpAggregateAsk(task.args || {});
       else if (task.tool === 'site_image_gen') out = await mcpSiteImageGen(task.args || {});
       else if (task.tool === 'openai_completion') out = await mcpOpenAICompletion(task.args || {});
-      else if (task.tool === 'memory_search') out = mcpMemorySearch(task.args || {});
-      else if (task.tool === 'memory_write') out = mcpMemoryWrite(task.args || {});
+      else if (task.tool === 'memory_search') out = await mcpMemorySearch(task.args || {}, task.accessContext);
+      else if (task.tool === 'memory_write') out = mcpMemoryWrite(task.args || {}, task.accessContext);
       else out = { ok: false, error: '未知工具：' + task.tool };
     } catch (e) {
       out = { ok: false, error: (e && e.message) || String(e) };
@@ -261,6 +254,12 @@
     if (urlEl) urlEl.textContent = st.url || '启用后自动绑定 127.0.0.1 端口';
     const scb = $('#mcpSupplyCb');
     if (scb) scb.checked = !!st.supply;
+    const scopeEl = $('#mcpScope');
+    if (scopeEl) {
+      const aid = st.accountId || 'local';
+      scopeEl.textContent = (aid === 'local' ? '本机匿名 · local' : aid)
+        + (Array.isArray(st.scopes) && st.scopes.length ? ' · ' + st.scopes.join(',') : '');
+    }
     const v1El = $('#mcpV1Url');
     if (v1El) v1El.textContent = (st.supply && st.v1_url) ? st.v1_url : '开启供给端点后使用 ' + (st.v1_url || '—');
     const v1ex = $('#mcpV1Example');

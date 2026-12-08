@@ -188,13 +188,15 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 | --- | --- | --- |
 | 运行状态 | 四个状态块 | MCP 服务、OpenAI 供给、本地模型、当前大脑；点块展开对应配置卡 |
 | 模式 | 下拉 | `网页协议`（默认，免费 Web 端当大脑）/ `OpenAI 兼容`（原生 tool-calling 后端） |
-| 预设 | 两张卡片 | `Qwen3 8B`（主力对话）/ `Coder 7B`（写代码）；点一下即切模型并补齐本机地址 |
+| 预设 | 三张卡片 | `Qwen3 8B`（主力对话）/ `Coder 7B`（写代码）/ `Qwen4 35B`（Strata 8080）；点一下即切模型并补齐本机地址 |
 | 当前 | 状态行 + `测试连接` | 显示当前模型与地址；点击后请求该地址的 `/models`，返回模型列表与耗时 |
 | 高级 | 折叠 | 基地址、模型名、Key；本地模型无需 Key，网关 Key 只进本机加密保险箱 |
 
 不再单独探测 Hermes：Hermes 不是必需依赖，只有把它当 OpenAI 兼容网关时才在「高级」里填 `http://127.0.0.1:8645/v1`，再用「测试连接」验证。状态卡只检查聚言自身服务（MCP `/mcp`、供给 `/v1`）与本地 Ollama 连通性。
 
 两个基座按任务分工，**一次只驻留一个**：RTX 5060 8GB 上 Qwen3 8B 与 Coder 7B 都能全量进显存，但同时加载会挤爆显存，Ollama 会按需卸载/换载。日常问答、写作、翻译、资料整理选 `qwen3:8b`；代码生成、审查与重构选 `qwen2.5-coder:7b`。切换可点预设卡或右键 `本地大脑` 标签，下一条消息生效；若当前还是网页协议模式或基地址为空，会自动补齐为 OpenAI 兼容 + 本机 Ollama 地址（换载后首答可能多出数十秒加载与思考，模型温热后明显变快）。
+
+`Qwen4 35B` 预设走独立的 Strata 服务 `http://127.0.0.1:8080/v1`，不占 Ollama 端口；它启动后约占 7.6GB 显存，不能再同时加载 Qwen3 8B。安装、启动和显存冲突见 [05 · Qwen4](05-qwen4-strata.md)。
 
 行为约定：OpenAI 后端不可达时**本轮自动回退网页协议**（Harness 开关不变）；状态探测与「测试连接」只读不写。Ollama 部署见 [02](02-ollama.md)，Hermes proxy 作为可选网关见 [03](03-hermes-opencode.md#14-hermes--proxy8645openai-兼容网关)。
 
@@ -225,3 +227,4 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 
 - 零成本离线大脑：[02 · Ollama 本地部署](02-ollama.md)
 - 挂进 Agent 平台：[03 · Hermes 与 OpenCode 对接](03-hermes-opencode.md)
+- 本地模型总览与 Qwen4：[04 · 本地模型配置](04-local-models.md) · [05 · Qwen4 / Strata](05-qwen4-strata.md)

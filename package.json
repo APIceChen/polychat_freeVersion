@@ -4,6 +4,18 @@
   "version": "1.0.0",
   "description": "免费 Web 端 AI 聚合对话台",
   "main": "main.js",
-  "scripts": { "start": "electron ." },
-  "devDependencies": { "electron": "^33.2.0" }
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  },
+  "dependencies": {
+    "@lancedb/lancedb": "0.42.1",
+    "@lancedb/lancedb-win32-x64-msvc": "0.42.1",
+    "apache-arrow": "21.2.0"
+  }
 }

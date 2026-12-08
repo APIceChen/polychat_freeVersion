@@ -36,6 +36,14 @@ contextBridge.exposeInMainWorld('polychat', {
   brainKeyClear: () => ipcRenderer.invoke('brain-key-clear'),
   brainProbe: (p) => ipcRenderer.invoke('brain-probe', p),
   brainChat: (p) => ipcRenderer.invoke('brain-chat', p),
+  memoryVectorLoad: () => ipcRenderer.invoke('memory-vector-load'),
+  memoryVectorSave: (data) => ipcRenderer.invoke('memory-vector-save', data),
+  memoryVectorSync: (p) => ipcRenderer.invoke('memory-vector-sync', p),
+  memoryVectorSearch: (p) => ipcRenderer.invoke('memory-vector-search', p),
+  memoryVectorStats: () => ipcRenderer.invoke('memory-vector-stats'),
+  memoryVectorClear: () => ipcRenderer.invoke('memory-vector-clear'),
+  memoryEmbed: (p) => ipcRenderer.invoke('memory-embed', p),
+  accountIdSync: () => ipcRenderer.sendSync('account-id-sync'),
   // Harness 本机工具（沙箱 + 白名单在主进程强制执行）
   harness: {
     root: () => ipcRenderer.invoke('harness-root'),

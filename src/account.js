@@ -55,17 +55,17 @@
     $('#recOwner').innerHTML = acc
       ? '<span class="rec-dot"></span><div class="rec-owner-text"><b>' + esc(acc.name || acc.sub) + '</b>' +
         '<span class="mono">' + esc(acc.sub) + ' · ' + esc(acc.issuer) + '</span></div>' +
-        '<span class="rec-owner-note">本机每次保存自动署名到此账号</span>'
-      : '<span class="rec-dot off"></span><div class="rec-owner-text"><b>未关联 · 本机匿名档案</b>' +
-        '<span>关联 Gitea 后配置记录自动署名到你的账号；切换或解除关联时按账号归档。</span></div>';
+        '<span class="rec-owner-note">本机游客档案的署名身份；数据仍在本机</span>'
+      : '<span class="rec-dot off"></span><div class="rec-owner-text"><b>未关联 · 本机游客档案</b>' +
+        '<span>关联 Gitea 后只更新身份署名，不切换数据目录、不影响本地记忆与 MCP 令牌。</span></div>';
     const arcs = await window.polychat.profileArchives();
     $('#recArchives').innerHTML = arcs.length
-      ? '<div class="rec-arc-head">分账号存档 · ' + arcs.length + '</div>' + arcs.map((a) =>
+      ? '<div class="rec-arc-head">旧版本账号档案 · ' + arcs.length + '（兼容）</div>' + arcs.map((a) =>
         '<div class="rec-arc"><div class="rec-arc-text"><b>' + esc(a.name) + '</b><span class="mono">' + esc(a.sub) + '</span>' +
         '<span class="rec-arc-meta">' + fmtTime(a.savedAt) + ' · 站点 ' + a.joined + ' · 轮次 ' + a.history + '</span></div>' +
         '<button class="btn ghost small" data-restore="' + esc(a.sub) + '">恢复</button>' +
         '<button class="btn ghost small danger" data-delarc="' + esc(a.sub) + '">删除</button></div>').join('')
-      : '<p class="rec-empty">暂无分账号存档：切换账号或解除关联时，当前配置会自动归档到这里，重新关联后可一键恢复。</p>';
+      : '';
     const sy = await window.polychat.giteaSyncStatus();
     $('#giteaBackup').disabled = !sy.linked;
     $('#giteaRestore').disabled = !sy.linked;
@@ -204,6 +204,8 @@
     if (!cfg.issuer || !cfg.clientId) { toast('请填写 Issuer 与 Client ID', 'warn'); return; }
     $('#oauthLink').disabled = true;
     $('#oauthState').innerHTML = '<span class="pill info">等待浏览器授权…</span> 已打开系统浏览器，完成 Gitea 登录并点击授权后自动返回。';
+    // 单机游客模型：登录只绑定身份，不切换 profile 目录；先把当前配置落盘。
+    try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
     const r = await window.polychat.oauthStart(cfg);
     $('#oauthLink').disabled = false;
     if (r.ok) {
@@ -212,13 +214,20 @@
         scope: cfg.scope, authPath: cfg.authPath || '', tokenPath: cfg.tokenPath || ''
       });
       $('#oauthSecret').value = '';
-      if (r.profileSwitched) { paintAccount(); clearLocalAndReload('已切换到该账号的个人配置记录'); return; }
+      // 数据目录始终是 accounts/local；登录只更新身份署名，无需 reload。
+      try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
       toast('账号关联成功：' + (r.account.name || r.account.sub || cfg.issuer), 'ok');
       paintAccount(); paintRecord();
       if (pendingBackupRetry) { pendingBackupRetry = false; $('#giteaBackup').click(); }
     } else { pendingBackupRetry = false; toast('关联失败：' + r.error, 'err'); paintAccount(); }
   });
-  $('#oauthUnlink').addEventListener('click', async () => { await window.polychat.oauthSignout(); toast('已解除账号关联（配置已按账号归档）', 'ok'); paintAccount(); paintRecord(); });
+  $('#oauthUnlink').addEventListener('click', async () => {
+    // 解绑前先保存署名；解绑后仍是同一个本机游客档案，不搬目录、不清数据。
+    try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
+    const r = await window.polychat.oauthSignout();
+    toast('已解除账号关联；本机游客数据保留', 'ok');
+    paintAccount(); paintRecord();
+  });
   $('#oauthRefresh').addEventListener('click', async () => {
     const r = await window.polychat.oauthRefresh();
     if (r.ok) { toast('令牌已刷新', 'ok'); paintAccount(); } else toast('刷新失败：' + r.error, 'err');

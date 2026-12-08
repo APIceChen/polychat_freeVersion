@@ -5,7 +5,7 @@
   const BRAIN_MODES = ['web', 'openai'];
   const BRAIN_PROBE_PORT = { ollama: 11434 };   // 只探测本机 Ollama；Hermes 不是必需依赖，不再做 8645 探测
   /* OpenAI tools 的函数名不允许点号（fs.list），这里做双向映射 */
-  const BRAIN_TOOL_MAP = { fs_list: 'fs.list', fs_read: 'fs.read', fs_write: 'fs.write', shell_exec: 'shell.exec', sys_info: 'sys.info' };
+  const BRAIN_TOOL_MAP = { fs_list: 'fs.list', fs_read: 'fs.read', fs_write: 'fs.write', shell_exec: 'shell.exec', sys_info: 'sys.info', memory_search: 'memory.search', memory_write: 'memory.write' };
   const BRAIN_TOOL_BACK = Object.fromEntries(Object.entries(BRAIN_TOOL_MAP).map(([k, v]) => [v, k]));
   function brainToolSchemas() {
     return [
@@ -13,7 +13,9 @@
       { type: 'function', function: { name: 'fs_list', description: '列出 Harness 工作区内目录内容（只读，自动执行）', parameters: { type: 'object', properties: { path: { type: 'string', description: '相对工作区根的路径，正斜杠，默认 .' } }, additionalProperties: false } } },
       { type: 'function', function: { name: 'fs_read', description: '读取工作区内文件内容（只读，自动执行）', parameters: { type: 'object', properties: { path: { type: 'string' }, max_bytes: { type: 'number', description: '最多读取字节数（建议 ≤4000）' } }, required: ['path'], additionalProperties: false } } },
       { type: 'function', function: { name: 'fs_write', description: '在工作区写文件（需要用户在步骤轨批准）', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false } } },
-      { type: 'function', function: { name: 'shell_exec', description: '在本机执行命令（白名单 node/npm/npx/git/python/pip/dir/ls/pwd 等；只读查询自动执行，其余需批准；禁止 ; | & > < 反引号 $ 换行）', parameters: { type: 'object', properties: { cmd: { type: 'string' } }, required: ['cmd'], additionalProperties: false } } }
+      { type: 'function', function: { name: 'shell_exec', description: '在本机执行命令（白名单 node/npm/npx/git/python/pip/dir/ls/pwd 等；只读查询自动执行，其余需批准；禁止 ; | & > < 反引号 $ 换行）', parameters: { type: 'object', properties: { cmd: { type: 'string' } }, required: ['cmd'], additionalProperties: false } } },
+      { type: 'function', function: { name: 'memory_search', description: '检索 PolyChat 本机记忆库（只读，自动执行）。用于查找用户偏好、约定、项目背景、历史结论。', parameters: { type: 'object', properties: { query: { type: 'string', description: '检索词；空串返回最近记忆' }, limit: { type: 'number', description: '返回条数 1–20，默认 8' }, scope: { type: 'string', enum: ['current', 'global', 'session', 'all'], description: 'current=当前会话+全局（默认）；global=仅全局；session=仅当前会话；all=全部' }, tags: { type: 'array', items: { type: 'string' }, description: '标签过滤（需全部匹配）' } }, additionalProperties: false } } },
+      { type: 'function', function: { name: 'memory_write', description: '向 PolyChat 本机记忆库写入一条记忆（需要用户在步骤轨批准）。适合记录用户明确要求记住的约定、偏好或结论。', parameters: { type: 'object', properties: { text: { type: 'string', description: '记忆正文（≤8000 字）' }, title: { type: 'string', description: '标题（可选）' }, tags: { type: 'array', items: { type: 'string' }, description: '标签（可选，最多 10 个）' }, scope: { type: 'string', enum: ['global', 'session'], description: 'global=所有会话可见（默认）；session=仅当前会话' } }, required: ['text'], additionalProperties: false } } }
     ];
   }
   function brainCfg() {
@@ -26,12 +28,13 @@
   }
   function brainSetCfg(patch) { store.set('brain', Object.assign(brainCfg(), patch || {})); paintBrainUI(); }
   /* 选定模型时顺手补齐可用状态：网页协议模式 → openai；空基地址 → 本机 Ollama。 */
-  function brainUseModel(m) {
+  function brainUseModel(m, base) {
     if (!m) return;
     const cfg = brainCfg();
     const patch = { model: m };
     if (cfg.mode !== 'openai') patch.mode = 'openai';
-    if (!brainNormBase(cfg.baseURL)) patch.baseURL = 'http://127.0.0.1:11434/v1';
+    if (base) patch.baseURL = base;
+    else if (!brainNormBase(cfg.baseURL)) patch.baseURL = 'http://127.0.0.1:11434/v1';
     brainSetCfg(patch);
     const now = brainCfg();
     toast('本地大脑：' + now.model + ' · ' + (brainNormBase(now.baseURL) || '未配置地址'), 'ok');
@@ -169,7 +172,7 @@
       b.addEventListener('click', () => {
         const m = b.dataset.bmodel || '';
         if (!m) return;
-        brainUseModel(m);
+        brainUseModel(m, b.dataset.bbase || '');
       });
     });
     $('#brainKeySave').addEventListener('click', async () => {

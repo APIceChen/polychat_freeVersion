@@ -95,6 +95,14 @@ check('终态后 live 脉冲行移除', await ev(`!document.querySelector('#monR
 check('chip 终态与 rail 行状态一致', await ev(`(()=>{const c=[...document.querySelectorAll('#sbChips .sb-chip')].find(x=>x.textContent.includes('Harness 循环'));const r=[...document.querySelectorAll('#monRail .mon-row')].find(x=>x.dataset.mon.startsWith('hx:'));if(!c||!r)return false;const st=c.className.match(/\\b(run|wait|ok|bad|end)\\b/);return !!st&&r.classList.contains(st[1])})()`));
 await shot('114-mon-rail-done');
 
+// ---------- E2. 完成态直接关闭 / 监控列表重新展开（用户反馈） ----------
+check('完成态 rail 可见', await ev(`!document.querySelector('#monRail').hidden`));
+check('真实点击 rail 头部 X 收起（活动仍在）', await fxClick('#monClose'));
+check('收起后 rail 隐藏但状态栏 chip 仍在', await ev(`document.querySelector('#monRail').hidden && document.querySelectorAll('#sbChips .sb-chip').length>0`));
+check('真实点击「监控列表」重新展开', await fxClick('#monToggle'));
+check('重新展开后 rail 可见且行仍存在', await ev(`!document.querySelector('#monRail').hidden && document.querySelectorAll('#monRail .mon-row').length>0`));
+check('再次 X 收起，保持活动可清除', await fxClick('#monClose'));
+
 // ---------- F. 清除 + 手动 pin / 收起 ----------
 check('真实点击状态栏清除', await fxClick('#sbClear'));
 check('清除后 rail 自动隐藏', await waitFor(`document.querySelector('#monRail').hidden`, 8000));

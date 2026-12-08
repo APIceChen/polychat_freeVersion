@@ -231,6 +231,8 @@
     const wv = document.createElement('webview');
     wv.setAttribute('partition', 'persist:' + p.id);
     wv.setAttribute('allowpopups', '');
+    // Electron 45：隐藏的 webview 仍会节流定时器；必须在元素层也声明，主进程 setBackgroundThrottling 不够。
+    wv.setAttribute('webpreferences', 'backgroundThrottling=no');
     wv.setAttribute('src', p.url);
     wrap.appendChild(wv);
     $('#webviewStack').appendChild(wrap);

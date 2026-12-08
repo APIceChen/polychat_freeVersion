@@ -1,4 +1,4 @@
-# 03 · Hermes 与 OpenCode：基础操作 + 对接聚言 / Ollama
+# 03 · Hermes 与 OpenCode：基础操作 + 对接聚言 / Ollama / Qwen4
 
 > 前置：聚言已启动且 MCP 服务已开启（[01 · 步骤 1](01-polychat.md#步骤-1--开启服务并取令牌)）· 已复制真实令牌 · 可选：Ollama 已起（[02](02-ollama.md)）。
 > 实测版本：Hermes **0.19.0** · OpenCode **1.19.6** · 本篇全部配置与验证命令均在本机实测通过。
@@ -89,6 +89,10 @@ curl -s http://127.0.0.1:8645/v1/models   # 代理自身可用性
 
 `config.yaml` 的 `model.base_url` 改 `http://127.0.0.1:11434/v1`、`default: qwen3:8b`、`api_key: ollama`，重启 dashboard 即走本地 GPU（配置示例见 [02 · 步骤 5](02-ollama.md#步骤-5--接入-hermes--opencode可选)）。需要写代码时把 `default` 换成 `qwen2.5-coder:7b` 再重启。MCP 挂载不受影响，可同时保留。
 
+Qwen4-35B（Strata 8080）已加入 Hermes 的 `fallback_providers` 首位，主模型失败时先试 Qwen4，再试 `qwen3:8b`；完整配置、启动和显存冲突说明见 [05 · Qwen4](05-qwen4-strata.md#5--hermes-对接)。改完 `config.yaml` 必须重启 dashboard，`hermes fallback list` 可验证顺序。
+
+> 暂停 Qwen4（`strata launch --stop`）后，这个 fallback 会先等 8080 超时再落到 `qwen3:8b`。只是日常切回 Ollama 时，可临时把 Qwen4 从首位移除，避免每次多等一轮。
+
 ## 2 · OpenCode
 
 ### 2.1 安装与启动
@@ -162,6 +166,17 @@ opencode web --port 41730 --hostname 127.0.0.1
 
 写代码会话选 `qwen2.5-coder:7b`；日常解释、方案讨论选 `qwen3:8b`。两者在 8GB 显存上不常驻并存，切换时 Ollama 自动换载。详细内存与切换说明见 [02 · 步骤 3](02-ollama.md#步骤-3--拉取并试跑基座模型)。
 
+Qwen4-35B 作为第三个 provider `strata` 接入 8080，不覆盖 `polychat` / `ollama`；配置片段与验证见 [05 · OpenCode](05-qwen4-strata.md#6--opencode-对接)。`opencode models` 应同时列出：
+
+```text
+strata/qwen4-35b-a3b-custom-qwen4-compact
+ollama/qwen3:8b
+ollama/qwen2.5-coder:7b
+polychat/polychat-web
+```
+
+暂停 Qwen4 后 `strata/...` 仍会留在列表里，但选中它会连接失败；改用 `ollama/*` 或 `polychat-web` 即可。
+
 ## 3 · 对接矩阵（谁供给谁）
 
 | 供给方 → 消费方 | 通道 | 配置落点 | 实测 |
@@ -174,6 +189,9 @@ opencode web --port 41730 --hostname 127.0.0.1
 | Hermes proxy → 聚言 | 大脑后端 openai 模式 | 高级 · 基地址 `8645/v1` | 可选；需 OAuth + proxy 常驻，用「测试连接」验证 |
 | Ollama → OpenCode | 本地基座 `qwen3:8b` / `qwen2.5-coder:7b` | `opencode.json · provider.ollama` | ✓ 网页端重启后下拉可选 |
 | Ollama → Hermes | 本地基座（失败回退） | `config.yaml · fallback_providers` | ✓ `hermes fallback list` 显示 qwen3:8b |
+| Qwen4/Strata → 聚言 | 大脑后端 openai 模式 | 账号与同步 · Qwen4 35B 预设 | ✓ 基地址 `8080/v1`，中文短答通过 |
+| Qwen4/Strata → Hermes | fallback 首位 | `config.yaml · fallback_providers` | ✓ `hermes fallback list` 显示 Qwen4 → qwen3:8b |
+| Qwen4/Strata → OpenCode | provider `strata` | `opencode.json · provider.strata` | ✓ `opencode models` 命中 |
 
 ## 4 · 令牌轮换与客户端重启
 
@@ -224,13 +242,14 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 | --- | --- | --- |
 | 聚言 PolyChat | 桌面窗口（`启动聚言.bat`） | 本体；MCP / `/v1` 端口随本体启动 |
 | Ollama Chat UI（Open WebUI） | <http://127.0.0.1:3000> | 图形化聊天；首次打开创建本地管理员 |
-| Hermes Dashboard | <http://127.0.0.1:9119> | 主模型走聚言 `polychat-web`，失败回退本机 `qwen3:8b` |
-| OpenCode Web | <http://127.0.0.1:41730> | 模型下拉同时有 `polychat/polychat-web` 与两个 `ollama/*` |
+| Hermes Dashboard | <http://127.0.0.1:9119> | 主模型走聚言 `polychat-web`，失败先回退 Qwen4，再回退 `qwen3:8b` |
+| OpenCode Web | <http://127.0.0.1:41730> | 模型下拉同时有 `polychat/polychat-web`、两个 `ollama/*` 与 `strata/Qwen4` |
 | Ollama API | <http://127.0.0.1:11434> | 原生 API；`ollama ps` 可看驻留模型 |
+| Qwen4 Strata | <http://127.0.0.1:8080/v1> | 模型名 `qwen4-35b-a3b-custom-qwen4-compact`；与 Ollama 8B 不同时驻留 |
 | 聚言 MCP | <http://127.0.0.1:17322/mcp> | 5 个工具；Hermes / OpenCode 已挂载 |
 | 聚言 OpenAI 供给 | <http://127.0.0.1:17322/v1> | 模型名 `polychat-web`；Open WebUI 已作为 OpenAI 连接接入 |
 
-联动关系：聚言是中枢（MCP 工具 + 网页模型池供给）；Hermes 主用聚言、Ollama 兜底；OpenCode 同时挂了聚言与 Ollama；Open WebUI 里既能直接聊 Ollama 的 `qwen3:8b` / `qwen2.5-coder:7b`，也能选 `polychat-web`。各平台的完整字段、Open WebUI 环境变量与验证命令见 [04 · 本地模型配置](04-local-models.md)。聚言令牌轮换后，按 §4 同步 Hermes、OpenCode，并在 Open WebUI 管理设置（或 `webui.db` 的 `openai.api_keys`）更新 Key，再重启对应服务。
+联动关系：聚言是中枢（MCP 工具 + 网页模型池供给）；Hermes 主用聚言，失败先 Qwen4、再 Ollama；OpenCode 同时挂了聚言、Ollama 与 Qwen4；Open WebUI 里既能直接聊 Ollama 的 `qwen3:8b` / `qwen2.5-coder:7b`，也能选 `polychat-web`。Qwen4 的 8080 是独立 Strata 服务，不随本脚本启动，也不与 Ollama 8B 同时驻留。各平台的完整字段、Open WebUI 环境变量与验证命令见 [04 · 本地模型配置](04-local-models.md)，Qwen4 见 [05](05-qwen4-strata.md)。聚言令牌轮换后，按 §4 同步 Hermes、OpenCode，并在 Open WebUI 管理设置（或 `webui.db` 的 `openai.api_keys`）更新 Key，再重启对应服务。
 
 Open WebUI 打开后的模型下拉实测同时列出聚言供给与两个本地基座：
 
@@ -238,4 +257,4 @@ Open WebUI 打开后的模型下拉实测同时列出聚言供给与两个本地
 
 ## 返回
 
-- [README · 文档地图](README.md) · [01 · 聚言本体与 MCP](01-polychat.md) · [02 · Ollama](02-ollama.md)
+- [README · 文档地图](README.md) · [01 · 聚言本体与 MCP](01-polychat.md) · [02 · Ollama](02-ollama.md) · [04 · 本地模型总览](04-local-models.md) · [05 · Qwen4 / Strata](05-qwen4-strata.md)

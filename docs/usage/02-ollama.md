@@ -45,6 +45,8 @@ curl -s http://127.0.0.1:11434/api/tags
 
 连接被拒绝 = 服务没起：先 `ollama serve` 或检查托盘。
 
+> **本仓库的模型库位置**：实测把 Ollama 模型迁到了项目内 `polychat\models\ollama`，并通过用户环境变量 `OLLAMA_MODELS` 指向它；`启动本地服务.ps1` 启动 Ollama 前也会自动设置。`models/` 已写入本机 `.git/info/exclude`，只在本机忽略，不会提交模型文件。若在别处启动 Ollama，需先设置同一个 `OLLAMA_MODELS` 再重启服务，否则会回到默认的 `C:\Users\<用户>\.ollama\models`。
+
 ## 步骤 3 · 拉取并试跑基座模型
 
 本机采用两套基座，按任务分工；8GB 显存**一次只驻留一个**（同时加载会换载，不要当双模型常驻用）：
@@ -61,6 +63,8 @@ ollama run qwen3:8b              # 交互试跑；输入 /bye 退出
 ```
 
 > 显存 ≤4GB 的机器可退回 `qwen2.5:3b`（1.93GB）作为轻量备用，聚言侧配置方式完全相同。
+
+> 如果还要跑 Qwen4-35B（Strata，8080），先停掉 Ollama 的 8B/Coder：Qwen4 启动后约占 7.6GB 显存，两者不能同时驻留。Qwen4 的安装、启动与对接见 [05](05-qwen4-strata.md)。
 
 GPU 验证（另开一个终端，在模型加载后执行）：
 
@@ -144,3 +148,4 @@ OpenCode `~/.config/opencode/opencode.json` 的 `provider` 段追加（两个基
 - 聚言侧配置细节：[01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)
 - 平台侧操作与对接：[03 · Hermes 与 OpenCode](03-hermes-opencode.md)
 - 全平台字段、Open WebUI 环境变量与令牌同步：[04 · 本地模型配置](04-local-models.md)
+- 8GB 显存跑 35B MoE：[05 · Qwen4 / Strata](05-qwen4-strata.md)

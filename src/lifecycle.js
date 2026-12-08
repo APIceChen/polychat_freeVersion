@@ -251,11 +251,15 @@
     }
     siteTargets.forEach((pid) => { if (pid !== 'brain') banLogCall(pid, 'manual', prompt); });   // FR-2a 取证账本：人工发送也入桶（本地大脑无风控）
     const payload = buildPayload(prompt, atts, hxOn ? null : prevRound);
+    // 聚合栏「关联记忆」：按当前提问检索当前会话 + 全局记忆；普通聚合直接前缀给所有站点/大脑，
+    // Harness 网页协议并入 hxProtocol，AI 后端由 round.memLine 交给 hxDrive 首轮 system。
+    const mem = memAutoOn() ? await memorySemanticLine(prompt) : { line: '', titles: [], mode: 'off' };
+    if (!hxOn && mem.line) payload.text = mem.line + '\n\n' + payload.text;
     if (hxOn && !aiCfg) {
       // Harness 模式（网页协议）：附带环境感知 + 工具协议，让 LLM 返回可执行查询命令而非纸面建议
       const envLine = await hxEnvLine().catch(() => '');
       payload.text = '提示：本机查询类需求（磁盘/目录/版本等）优先只读工具或只读命令（如 shell.exec{"cmd":"dir C:\\\\"}，输出末尾含剩余字节）；复杂目标先拆解成多步只读查询，逐步核实后再给终答。\n' +
-        hxProtocol(payload.text, envLine, $('#agMem').checked ? agentMemLine() : '', HX_MAX, HX_PHASES);
+        hxProtocol(payload.text, envLine, mem.line, HX_MAX, HX_PHASES);
       payload.ctxSrc = '';
     }
     const round = {
@@ -264,6 +268,8 @@
       ctxSrc: payload.ctxSrc || '',
       hx: hxOn ? {} : undefined,
       hxCtx: hxOn ? {} : undefined,
+      memLine: mem.line || '',
+      memTitles: mem.titles || [],
       brain: hxOn ? (aiCfg ? { mode: 'openai', baseURL: aiCfg.baseURL, model: aiCfg.model } : { mode: 'web' }) : undefined,
       atts: atts.map((a) => ({ name: a.name, kind: a.kind, size: a.size, dataUrl: a.kind === 'image' && a.dataUrl && a.dataUrl.length < 400000 ? a.dataUrl : undefined })),
       replies: {}
@@ -364,6 +370,8 @@
     const prev = history[history.indexOf(round) - 1];
     const attsFull = (round.atts || []).map((a) => ({ ...a, text: a.text }));
     const payload = buildPayload(round.prompt === '(仅附件)' ? '' : round.prompt, attsFull, round.hx ? null : prev);
+    const retryMem = round.memLine || (memAutoOn() ? (await memorySemanticLine(round.prompt)).line : '');
+    if (!round.hx && retryMem) payload.text = retryMem + '\n\n' + payload.text;
     if (pid === 'brain') {
       if (round.hx) {
         // Harness 大脑重试：清空步骤，以 round.brain 记录的后端从头再跑（不经过网页）
@@ -381,7 +389,7 @@
     if (round.hx) {
       round.hx[pid] = [];
       const envLine = await hxEnvLine().catch(() => '');
-      payload.text = hxProtocol(payload.text, envLine, $('#agMem').checked ? agentMemLine() : '', HX_MAX, HX_PHASES);
+      payload.text = hxProtocol(payload.text, envLine, retryMem, HX_MAX, HX_PHASES);
       round.hxCtx = round.hxCtx || {};
       round.hxCtx[pid] = payload.text.length;
     }

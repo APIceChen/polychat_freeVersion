@@ -8,8 +8,10 @@
      代码执行 / Agent 循环 / 大脑压缩 / 聚合发送 的实时状态 chip，可点击跳转到对应位置。 */
   const activity = new Map();
   function setActivity(key, obj) {
+    const isNew = !activity.has(key);
     activity.set(key, Object.assign({ key, ts: Date.now() }, obj));
     if (activity.size > 5) activity.delete(activity.keys().next().value);
+    if (isNew) monHidden = false;   // 新任务重新出现；用户手动收起的已完成列表保持收起
     renderActivity();
   }
   function dropActivity(key) { activity.delete(key); renderActivity(); }
@@ -53,7 +55,7 @@
   /* ---------------- 右侧执行监控列表：可展开的渐进式步骤 ----------------
      与底部 chip 同源（activity Map），但把每个任务的步骤渐进展开在右侧 dock；
      chip 保留（换行不横拖），列表可 pin/收起，行内跳转按钮定位对应轮次。 */
-  let monPinned = false;
+  let monPinned = false, monHidden = false;
   const monOpen = new Set(), monClosed = new Set();
   function monIsOpen(a) {
     if (monClosed.has(a.key)) return false;
@@ -70,9 +72,9 @@
     if (!steps.length) return ['<div class="mon-empty">等待大脑首个决策…</div>'];
     return steps.map((s, i) => {
       const live = running && i === steps.length - 1 ? ' live' : '';
-      if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume' || s.k === 'ctx') {
+      if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume' || s.k === 'ctx' || s.k === 'mem') {
         return '<div class="mon-step k-div k-' + s.k + live + '"><span class="mon-idx mono">' + (i + 1) + '</span><span class="mon-tag">' +
-          (s.k === 'phase' ? '阶段 ' + (s.phase || '') : s.k === 'resume' ? '手动续跑' : s.k === 'ctx' ? '上下文收尾' : '协议修复') + '</span><span class="mon-txt">' + esc(truncStr(s.text || '', 70)) + '</span></div>';
+          (s.k === 'phase' ? '阶段 ' + (s.phase || '') : s.k === 'resume' ? '手动续跑' : s.k === 'ctx' ? '上下文收尾' : s.k === 'mem' ? '记忆' : '协议修复') + '</span><span class="mon-txt">' + esc(truncStr(s.text || '', 70)) + '</span></div>';
       }
       const tool = s.tool ? AG_TOOLS[s.tool] : null;
       let c = '<div class="mon-step k-' + (s.k || 'tool') + live + (s.perm === 'pending' ? ' pending' : '') + '">';
@@ -104,7 +106,7 @@
   function renderMonRail() {
     const rail = $('#monRail'); if (!rail) return;
     const items = [...activity.values()];
-    const show = monPinned || items.length > 0;
+    const show = !monHidden && (monPinned || items.length > 0);
     rail.hidden = !show;
     const tg = $('#monToggle'); if (tg) tg.classList.toggle('on', show);
     $('#monCount').textContent = String(items.length);
@@ -174,15 +176,22 @@
     const head = e.target.closest('.mon-head');
     if (head) { const row = head.closest('[data-mon]'); if (row) monToggleRow(row.dataset.mon); }
   });
-  $('#monToggle').addEventListener('click', () => { monPinned = !monPinned; renderMonRail(); });
-  $('#monClose').addEventListener('click', () => { monPinned = false; renderMonRail(); });
+  $('#monToggle').addEventListener('click', () => {
+    const visible = !monHidden && (monPinned || activity.size > 0);
+    if (visible) { monHidden = true; monPinned = false; }
+    else { monHidden = false; monPinned = true; }
+    renderMonRail();
+  });
+  $('#monClose').addEventListener('click', () => { monHidden = true; monPinned = false; renderMonRail(); });
 
   const AG_TOOLS = {
-    'sys.info':   { kind: 'read',  label: '系统信息', run: () => window.polychat.harness.sysInfo() },
-    'fs.list':    { kind: 'read',  label: '列目录',   run: (a) => window.polychat.harness.list(a) },
-    'fs.read':    { kind: 'read',  label: '读文件',   run: (a) => window.polychat.harness.read(a) },
-    'fs.write':   { kind: 'write', label: '写文件',   run: (a) => window.polychat.harness.write(a) },
-    'shell.exec': { kind: 'exec',  label: '执行命令', run: (a) => window.polychat.harness.exec(a) }
+    'sys.info':      { kind: 'read',  label: '系统信息', run: () => window.polychat.harness.sysInfo() },
+    'fs.list':       { kind: 'read',  label: '列目录',   run: (a) => window.polychat.harness.list(a) },
+    'fs.read':       { kind: 'read',  label: '读文件',   run: (a) => window.polychat.harness.read(a) },
+    'fs.write':      { kind: 'write', label: '写文件',   run: (a) => window.polychat.harness.write(a) },
+    'shell.exec':    { kind: 'exec',  label: '执行命令', run: (a) => window.polychat.harness.exec(a) },
+    'memory.search': { kind: 'read',  label: '记忆检索', run: (a) => memorySearchResult(a || {}) },
+    'memory.write':  { kind: 'write', label: '记忆写入', run: (a) => memoryWriteResult(a || {}, 'agent') }
   };
   const AG_STATUS_TEXT = { idle: '空闲', running: '循环中', done: '已完成', stopped: '已停止', capped: '达到步数上限', failed: '失败' };
   let agentRuns = store.get('agentRuns', []);
@@ -236,6 +245,11 @@
     let h = '<div class="ag-goal-card"><span class="ag-goal-l">目标</span><b>' + esc(agRun.goal) + '</b>' +
       '<span class="flex-sp"></span><span class="pill ' + stPill + '">' + (AG_STATUS_TEXT[agRun.status] || agRun.status) + '</span></div>';
     const rows = agRun.steps.map((s, i) => {
+      if (s.k === 'mem') {
+        return '<div class="ag-step mem" style="--i:' + i + '"><div class="ag-step-head"><span class="ag-idx mono">' + (i + 1) + '</span>' +
+          '<span class="ag-tool mono">memory</span><span class="ag-kind">记忆</span></div>' +
+          '<div class="ag-thought">' + esc(s.text || '') + '</div></div>';
+      }
       const hue = s.k === 'final' ? 'final' : s.k === 'error' ? 'err' : 'tool';
       const tool = s.tool ? AG_TOOLS[s.tool] : null;
       let c = '<div class="ag-step ' + hue + (s.perm === 'pending' ? ' pending' : '') + '" style="--i:' + i + '">';
@@ -257,7 +271,7 @@
         '<pre class="mono">' + esc(truncStr(s.obs.preview, 2400)) + '</pre>' +
         (s.obs.undoId ? '<button class="btn ghost small" data-undo="' + s.obs.undoId + '"' + (s.obs.undone ? ' disabled' : '') + '>' + (s.obs.undone ? '已撤销' : '撤销写入') + '</button>' : '') +
         '</div>';
-      if (s.k === 'final') c += '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>';
+      if (s.k === 'final') c += '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' + (s.memSaved ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库</span></div>' : '<div class="hx-mem-actions"><button class="btn ghost small" data-agmem="' + i + '">存入记忆库</button></div>');
       if (s.k === 'error') c += '<div class="ag-final err">' + esc(s.text || '') + '</div>';
       return c + '</div>';
     });
@@ -476,7 +490,15 @@
       let envLine = '';
       if ($('#agEnv').checked) envLine = await hxEnvLine();
       let memLine = '';
-      if ($('#agMem').checked) memLine = agentMemLine();
+      let memTitles = [];
+      if ($('#agMem').checked) {
+        const mem = await memorySemanticLine(goal, { fallback: true });
+        memLine = mem.line; memTitles = mem.titles;
+      }
+      if (memTitles.length) {
+        agRun.steps.push({ k: 'mem', text: '注入记忆 ' + memTitles.length + ' 条：' + memTitles.join('、') });
+        renderAgTimeline();
+      }
       let msg = hxProtocol(goal, envLine, memLine, agStepsMax);
       for (let step = 1; step <= agStepsMax; step++) {
         if (agStopFlag) { agRun.status = 'stopped'; break; }
@@ -540,6 +562,7 @@
       '- 时间：' + new Date(run.ts).toLocaleString('zh-CN'),
       '- 步数：' + run.steps.length, ''];
     run.steps.forEach((s, i) => {
+      if (s.k === 'mem') { L.push('## 步骤 ' + (i + 1) + ' · 记忆注入', '', s.text || '', ''); return; }
       L.push('## 步骤 ' + (i + 1) + (s.tool ? ' · ' + s.tool : s.k === 'final' ? ' · 终答' : ' · 异常'), '');
       if (s.thought) L.push('**思考：** ' + s.thought, '');
       if (s.args && Object.keys(s.args).length) L.push('```json', JSON.stringify(s.args, null, 2), '```', '');
@@ -642,6 +665,17 @@
     $('#agTimeline').addEventListener('click', async (e) => {
       const pb = e.target.closest('[data-perm]');
       if (pb && agPermResolve) { const r = agPermResolve; agPermResolve = null; r(pb.dataset.perm === 'yes'); return; }
+      const mb = e.target.closest('[data-agmem]');
+      if (mb && agRun) {
+        const st = agRun.steps[Number(mb.dataset.agmem)];
+        const text = st && st.k === 'final' ? String(st.text || '') : '';
+        if (text) {
+          const r = memoryWriteResult({ text, title: String(agRun.goal || 'Agent 终答').replace(/\s+/g, ' ').slice(0, 30), tags: ['agent'], scope: 'session' }, 'agent-final');
+          if (r.ok) { st.memSaved = true; agPersist(); renderAgTimeline(); toast('已存入记忆库：' + r.title, 'ok'); }
+          else toast('存入记忆库失败：' + r.error, 'err');
+        }
+        return;
+      }
       const un = e.target.closest('[data-undo]');
       if (un && !un.disabled) {
         const r = await window.polychat.harness.undo(un.dataset.undo);
