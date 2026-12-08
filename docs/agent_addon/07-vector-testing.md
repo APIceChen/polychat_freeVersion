@@ -1,6 +1,6 @@
 # 07 · 向量化可用性自动化测试
 
-> 状态：已落地并通过。2026-12-08 完整流水线 9/9 suites、133 项断言全部通过。
+> 状态：已落地并通过。2026-12-08 完整流水线 9/9 suites、132 项断言全部通过。
 > 关联：[01-memory.md](01-memory.md) · [05-multi-account-isolation.md](05-multi-account-isolation.md) · [06-lancedb-vector-store.md](06-lancedb-vector-store.md) · [08-vector-round-timing.md](08-vector-round-timing.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
 
 ## 0 · 目标
@@ -67,12 +67,12 @@ PASS | cdp-test42-fault-injection.mjs
 | `test/cdp-test37-memory-vector.mjs` | 11/11 | LanceDB 建索引、聚合语义注入、MCP 混合检索 | `vector.used=true`；命中目标、不夹带无关记忆 |
 | `test/cdp-test39-json-vector-fallback.mjs` | 8/8 | JSON 后端与语义检索 | `backend=json`；维度/模型正确；不写 localStorage 向量键 |
 | `test/cdp-test41-memory-bench.mjs` | 14/14 | 1k/5k/20k 关键词与 LanceDB 基准 | 启动、重建、p95、目录体积在阈值内；无控制台异常 |
-| `test/cdp-test44-vector-timing.mjs` | 15/15 | 每轮查询向量化、轮后不自动写入、显式保存后同步、MCP 写入状态 | 轮次显示向量混合；轮后条数不变；按钮/活动栏/MCP 均可见同步结果 |
-| `test/cdp-test45-memory-optin.mjs` | 16/16 | 每条记忆 `自动/手动`、列表胶囊、批量全选/全不选、编辑器保存、重载保持 | 手动态不进入自动注入；手动搜索仍可见 |
+| `test/cdp-test44-vector-timing.mjs` | 14/14 | 每轮查询向量化、轮后不自动写入、显式保存后同步、MCP 写入状态 | 轮次显示向量混合；轮后条数不变；按钮/活动栏/MCP 均可见同步结果 |
+| `test/cdp-test45-memory-optin.mjs` | 16/16 | 每条记忆 `自动/手动`、列表胶囊、全部自动关联三态、编辑器保存、重载保持 | 手动态不进入自动注入；手动搜索仍可见 |
 | `test/cdp-test40-account-isolation.mjs` | 27/27 | 向量链路后的本机游客 OAuth 绑定/解绑 | 数据固定 `accounts/local`；令牌/记忆/缓存不变；不创建身份数据目录 |
 | `test/cdp-test42-fault-injection.mjs` | 9/9 | 原生模块禁用、目录被文件占用、JSON 损坏、embedding 不可达 | 自动回退 JSON/关键词，不崩；MCP 仍可检索 |
 
-合计：9 个 suite、133 项断言。
+合计：9 个 suite、132 项断言。
 
 ## 3 · 基准阈值
 

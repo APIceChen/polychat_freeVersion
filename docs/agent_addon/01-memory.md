@@ -351,7 +351,7 @@ function agentMemLine(goal) {
 | 全局/会话 | 全局记忆对所有会话可见；会话记忆只在对应会话可见 |
 
 > S1 已修复“最早 6 条”问题：新记忆不会再因为数组顺序被旧条目挤掉；手动注入与自动注入也不会重复。
-> 每条记忆新增 `autoInject`（默认 true）：只有 `autoInject !== false` 的条目参与聚合/Agent/Harness 自动检索；列表可用 `自动/手动` 胶囊逐条切换，或批量全选/全不选。关闭不影响手动搜索与「注入 Agent 目标」。
+> 每条记忆新增 `autoInject`（默认 true）：只有 `autoInject !== false` 的条目参与聚合/Agent/Harness 自动检索；列表可用 `自动/手动` 胶囊逐条切换，或用三态「全部自动关联」批量切换。关闭不影响手动搜索与「注入 Agent 目标」。
 
 ### 4.2.1 聚合自动关联（S2.6，按提问检索）
 
@@ -534,9 +534,9 @@ S3 起，记忆成为 Agent 可主动调用的工具，而不是只能靠首轮�
 | `test/cdp-test41-memory-bench.mjs` | **S8-5 基准 14/14**：1k/5k/20k 关键词重建/检索 p95、LanceDB 检索 p95、目录体积、启动可交互 |
 | `test/cdp-test42-fault-injection.mjs` | **S8-6 故障注入 9/9**：原生模块禁用/目录被文件占用/JSON 损坏/embedding 失败均回退不崩 |
 | `test/cdp-test43-vector-lifecycle.mjs` | **向量化可用性 19/19**：UI 开关、CRUD 同步、编辑替换旧向量、重载恢复、关闭回退 |
-| `test/cdp-test44-vector-timing.mjs` | **每轮时机 15/15**：发送前查询向量化、轮后不自动写库、显式保存后同步、MCP 写入返回向量状态 |
-| `test/cdp-test45-memory-optin.mjs` | **可选注入 16/16**：自动/手动胶囊、批量全选/全不选、编辑器保存、重载保持 |
-| `test/vector-suite.mjs` | `npm run test:vector`：9 个 suite、133 项断言；向量链路后执行游客 OAuth 绑定 |
+| `test/cdp-test44-vector-timing.mjs` | **每轮时机 14/14**：发送前查询向量化、轮后不自动写库、显式保存后同步、MCP 写入返回向量状态 |
+| `test/cdp-test45-memory-optin.mjs` | **可选注入 16/16**：自动/手动胶囊、全部自动关联三态、编辑器保存、重载保持 |
+| `test/vector-suite.mjs` | `npm run test:vector`：9 个 suite、132 项断言；向量链路后执行游客 OAuth 绑定 |
 
 这些用例验证了“同源读写”“会话过滤”“AI 首轮注入”“最近优先”“配额失败可见”“注入清单”和“向量生命周期”，但**尚未覆盖**：孤儿记忆、提示词注入、真实 768 维模型召回质量。
 

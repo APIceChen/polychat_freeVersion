@@ -127,7 +127,26 @@
     const sy = await window.polychat.giteaSyncStatus();
     if (sy.url) window.polychat.openExternal(sy.url);
   });
+  function applyAcctMode(mode) {
+    const m = mode || store.get('acctMode', 'user');
+    const scr = $('#acctScrim');
+    if (!scr) return;
+    const devSelectors = ['#acctPath', '#mcpScope', '.mcp-details', '#recArchives', '#oauthRedirectVal', '#oauthRedirectCopy', '.acct-nested .adv'];
+    document.querySelectorAll(devSelectors.join(',')).forEach((el) => el.classList.add('dev-only'));
+    scr.dataset.acctMode = m === 'dev' ? 'dev' : 'user';
+    document.querySelectorAll('#acctMode [data-acctmode]').forEach((b) => b.classList.toggle('on', b.dataset.acctmode === scr.dataset.acctMode));
+    const hint = $('#acctModeHint');
+    if (hint) hint.textContent = scr.dataset.acctMode === 'dev'
+      ? '开发版：显示端点作用域、本机路径、原始示例与 OAuth 高级配置。'
+      : '用户版隐藏路径、原始示例和高级设置；需要排障时切到开发版。';
+    store.set('acctMode', scr.dataset.acctMode);
+  }
+  document.querySelectorAll('#acctMode [data-acctmode]').forEach((b) => {
+    b.addEventListener('click', () => applyAcctMode(b.dataset.acctmode));
+  });
+  applyAcctMode();
   $('#acctBtn').addEventListener('click', () => {
+    applyAcctMode();
     $('#acctScrim').hidden = false;
     const panel = document.querySelector('.tuner.acct');
     panel.scrollTop = 0;

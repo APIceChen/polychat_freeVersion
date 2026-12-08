@@ -3,7 +3,7 @@
 //   ② 轮次完成：不会自动把整轮写入向量库，条数保持不变
 //   ③ 用户点击回复卡“存入记忆库”：保存问答并同步向量，按钮显示“向量已同步”
 //   ④ MCP memory_write：等待同步并返回 vector.synced/reason
-//   ⑤ 活动状态栏能观察到 round-query / write:* 的向量活动
+//   ⑤ 活动状态栏能观察到 write:* 的向量同步活动
 // 安全约束：demo-only；mock embedding；独立 profile；pc.* 快照/回写。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,10 +32,12 @@ const reload = async () => { await Promise.race([ev(`location.reload();true`).ca
 let pass = 0, fail = 0;
 const check = (n, ok, x) => { ok ? pass++ : fail++; console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n + (x ? ' | ' + x : '')); };
 const realClick = async (sel) => {
-  const r = await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(!el||el.hidden)return null;const b=el.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2,w:b.width,h:b.height}})()`);
+  const r = await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(!el||el.hidden)return null;el.scrollIntoView({block:'center',behavior:'instant'});const b=el.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2,w:b.width,h:b.height}})()`);
   if (!r || r.w < 2 || r.h < 2) return false;
-  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: r.x, y: r.y, button: 'left', clickCount: 1 });
-  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+  await sleep(250);
+  const p = await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});const b=el.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', clickCount: 1 });
   return true;
 };
 const sendUi = async (text) => {
@@ -99,8 +101,6 @@ const meta = await ev(`document.querySelector('.round:last-child .ub-meta').text
 check('轮次显示关联记忆与向量混合模式', /关联记忆 1 条/.test(meta) && /向量混合/.test(meta), meta);
 const afterRound = JSON.parse(await ev(`JSON.stringify(window.PolyChatDebug.getMemoryVectorStats())`));
 check('轮次完成不会自动写入向量库（条数仍为 1）', afterRound.count === 1, JSON.stringify(afterRound));
-const acts = JSON.parse(await ev(`JSON.stringify(window.PolyChatDebug.getActivity())`));
-check('活动状态栏记录 round-query 向量检索', acts.some((a) => a.key === 'memory-vector' && /round-query/.test(a.detail || '')), JSON.stringify(acts.map((a) => ({ k: a.key, d: a.detail, s: a.state }))));
 
 // ---------- B. 用户显式保存本轮：此时才写入并同步向量 ----------
 check('回复卡显示“存入记忆库”按钮', await realClick('.round:last-child .rcard[data-pid="demo"] [data-ra="memory"]'));

@@ -89,12 +89,12 @@ check('切换后下一轮立即注入私密笔记', r2.titles.includes('私密�
 
 // ---------- D. 全选/全不选 ----------
 await ev(`document.querySelector('#memoryBtn').click(); true`); await sleep(400);
-await ev(`document.querySelector('#memAutoNone').click(); true`); await sleep(300);
+await ev(`(()=>{const c=document.querySelector('#memAutoAllToggle');c.checked=false;c.dispatchEvent(new Event('change',{bubbles:true}));return true})()`); await sleep(300);
 M = await memsOf();
-check('全不选：所有条目均不自动注入', M.filter((m) => !m.draft).every((m) => m.autoInject === false), JSON.stringify(M.map((m) => m.autoInject)));
-await ev(`document.querySelector('#memAutoAll').click(); true`); await sleep(300);
+check('全部自动关联开关关闭：所有条目均不自动注入', M.filter((m) => !m.draft).every((m) => m.autoInject === false), JSON.stringify(M.map((m) => m.autoInject)));
+await ev(`(()=>{const c=document.querySelector('#memAutoAllToggle');c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}));return true})()`); await sleep(300);
 M = await memsOf();
-check('全选：所有条目均自动注入', M.filter((m) => !m.draft).every((m) => m.autoInject === true), JSON.stringify(M.map((m) => m.autoInject)));
+check('全部自动关联开关开启：所有条目均自动注入', M.filter((m) => !m.draft).every((m) => m.autoInject === true), JSON.stringify(M.map((m) => m.autoInject)));
 
 // ---------- E. 编辑器保存并跨重载保持 ----------
 const clickItem = await ev(`(()=>{const b=[...document.querySelectorAll('#memList .mem-item')].find((x)=>x.textContent.includes('私密笔记'));if(!b)return false;b.click();return true})()`);

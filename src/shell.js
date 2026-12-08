@@ -478,10 +478,8 @@
     const hero = document.createElement('div');
     hero.className = 'hero'; hero.id = 'hero';
     hero.innerHTML =
-      '<h3 style="margin-top:4vh">对话已清空</h3><p class="hero-sub">各站点的登录会话仍然保留，随时可以继续提问。</p>' +
-      '<button class="btn primary" id="heroDemoBtn2">再来一轮演示 →</button>';
+      '<h3 style="margin-top:4vh">开始新的对话</h3><p class="hero-sub">输入问题开始对话；已勾选站点会一起回答。登录与站点选择在左下角「链接窗口」。</p>';
     $('#thread').appendChild(hero);
-    $('#heroDemoBtn2').addEventListener('click', demoRound);
   }
 
   /* ---------------- 调校弹层 ---------------- */
@@ -531,7 +529,7 @@
   }
   $('#sendBtn').addEventListener('click', doSend);
   promptInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSend(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
   });
   const saveSettings = () => store.set('settings', { ctx: $('#ctxToggle').checked, timeout: $('#timeoutSel').value, mode: $('#modeSel').value, hx: $('#hxToggle').checked });
   $('#ctxToggle').addEventListener('change', () => { saveSettings(); updateCtxSource(); });
@@ -541,16 +539,6 @@
     saveSettings();
     toast($('#hxToggle').checked ? 'Harness 执行已开启：环境感知 + 工具协议，命令回卡内执行；违约自动提醒，步数用尽自动拆解续跑（3 阶段 / 12 步）' : 'Harness 执行已关闭：恢复普通聚合问答', 'ok');
   });
-
-  async function demoRound() {
-    joined.add('demo'); store.set('joined', [...joined]);
-    connect(PROVIDERS.find((p) => p.id === 'demo'));
-    renderSidebar();
-    switchTab('aggregate');
-    await sleep(600);
-    sendPrompt('你好，请用两三句话介绍你自己，并说明这个聚合对话台是如何工作的。', [], ['demo']);
-  }
-  $('#heroDemoBtn').addEventListener('click', demoRound);
 
   $('#connectAllBtn').addEventListener('click', () => {
     PROVIDERS.forEach((p, i) => setTimeout(() => connect(p), i * 700));

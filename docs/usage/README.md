@@ -38,7 +38,7 @@
 | `img/polychat-brain-window.png` | 本地大脑独立窗口（配置摘要 / 本机对话 / 发送区） |
 | `img/polychat-ctx-menu.png` | 回复卡右键快捷菜单 |
 | `img/polychat-acct-mcp.png` | 账号与同步 · 运行状态 + 本机服务卡片（MCP/供给开关、端点、令牌、示例） |
-| `img/polychat-memory.png` | 记忆库弹窗（列表/编辑、标签、关联会话、自动关联胶囊/批量操作、向量检索状态） |
+| `img/polychat-memory.png` | 记忆库弹窗（列表/编辑、标签、关联会话、自动关联胶囊/三态总开关、向量检索状态） |
 | `img/polychat-acct-brain.png` | 账号与同步 · 运行状态 + 模型后端卡片（预设、测试连接、高级折叠） |
 | `img/polychat-acct-qwen4.png` | 模型后端卡片新增 Qwen4 35B 预设（Strata 8080、当前大脑摘要） |
 | `img/polychat-gov.png` | 治理看板（三桶账本、供给统计、站点健康、封禁复盘） |

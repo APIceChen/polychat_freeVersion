@@ -33,9 +33,24 @@
   sessions.forEach((s) => { if (!Array.isArray(s.bindings)) s.bindings = []; });
   const activeSession = () => sessions.find((s) => s.id === activeSid) || sessions[0];
   history = activeSession().rounds || (activeSession().rounds = []);
+  function sessLogoHtml(x, cls) {
+    const name = String((x && x.name) || '会').trim() || '会';
+    const ch = Array.from(name)[0];
+    let h = 0;
+    for (const c of String((x && x.id) || name)) h = (h * 31 + c.charCodeAt(0)) % 360;
+    return '<span class="sess-logo' + (cls ? ' ' + cls : '') + '" style="--lh:' + h + '" aria-hidden="true">' + esc(ch) + '</span>';
+  }
   function paintSessionBar() {
     const s = activeSession();
     $('#sessCurName').textContent = s.name;
+    const curLogo = $('#sessCurLogo');
+    if (curLogo) {
+      const tmp = document.createElement('span');
+      tmp.innerHTML = sessLogoHtml(s);
+      const logo = tmp.firstElementChild;
+      curLogo.textContent = logo ? logo.textContent : '会';
+      curLogo.style.setProperty('--lh', logo ? logo.style.getPropertyValue('--lh') : '0');
+    }
     $('#sessCurCount').textContent = history.length + ' 轮';
     const total = $('#sessTotal');
     if (total) total.textContent = sessions.length + ' 条会话';
@@ -44,6 +59,7 @@
       const rn = on ? history.length : (x.rounds || []).length;
       const bn = (x.bindings || []).length;
       return '<button class="sess-chip' + (on ? ' on' : '') + '" data-sess="' + x.id + '" title="' + esc(x.name) + ' · ' + rn + ' 轮' + (bn ? ' · ' + bn + ' 条关联' : '') + '">' +
+        sessLogoHtml(x, 'sess-chip-logo') +
         '<span class="sess-chip-name">' + esc(x.name) + '</span>' +
         '<span class="sess-chip-meta mono">' + rn + ' 轮' + (bn ? '<b class="sess-chip-bind">' + bn + ' 关联</b>' : '') + '</span></button>';
     }).join('');
@@ -57,6 +73,7 @@
     $('#sessList').innerHTML = list.length ? list.map((s) => {
       const on = s.id === activeSid;
       return '<div class="sess-row' + (on ? ' on' : '') + '" data-srow="' + s.id + '">' +
+        sessLogoHtml(s, 'sess-row-logo') +
         '<div class="sess-row-main"><b>' + esc(s.name) + '</b>' + (on ? '<span class="pill ok">当前</span>' : '') +
         '<span class="sess-row-meta mono">' + (s.rounds || []).length + ' 轮 · ' + fmtTime(s.ts) + '</span></div>' +
         '<div class="sess-row-acts">' + (on ? '' : '<button class="btn ghost small" data-sact="switch">切换</button>') +

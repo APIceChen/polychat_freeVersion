@@ -1,6 +1,6 @@
 # 08 · 每轮对话与向量化时机
 
-> 状态：已实现并验证。2026-12-08 套件 44 15/15；完整向量化流水线 9/9 suites、133 项断言。
+> 状态：已实现并验证。2026-12-08 套件 44 14/14；完整向量化流水线 9/9 suites、132 项断言。
 > 关联：[01-memory.md](01-memory.md) · [06-lancedb-vector-store.md](06-lancedb-vector-store.md) · [07-vector-testing.md](07-vector-testing.md)
 
 ## 0 · 结论
@@ -32,7 +32,7 @@ PolyChat 有两种不同的“向量化”：
 | --- | --- | --- | --- |
 | 应用启动 | 间接 | `MemoryVectorIndex.init('startup')`，按 `pc.memory` 校验/补齐 | 记忆库状态栏显示条数、后端、模型、最近同步时间（启动） |
 | 开关/模型变更 | 是（重建） | `reset('config')`，清表后重建 | 状态栏显示“配置”；活动栏显示“记忆向量 · config” |
-| 每轮发送前 | 否 | 当前问题 embedding + 向量检索，与关键词 0.5/0.5 混合 | 轮次问题下方显示“关联记忆 N 条（向量混合/关键词）”；活动栏显示 `round-query · N 条向量命中` |
+| 每轮发送前 | 否 | 当前问题 embedding + 向量检索，与关键词 0.5/0.5 混合 | 轮次问题下方显示“关联记忆 N 条（向量混合/关键词）” |
 | 回复生成中 | 否 | 不把 prompt/回复自动写入记忆 | 无向量写入活动 |
 | 本轮完成 | 否 | 只保存会话历史，不保存为记忆 | 向量条数保持不变（套件 44 断言） |
 | 用户点击回复卡「存入记忆库」 | 是 | 保存“问题 + 回答”为一条记忆，增量同步 | 按钮变为“已存入记忆库 · 向量已同步/同步中/回退关键词”；活动栏显示 `write:round` |
@@ -73,13 +73,12 @@ PolyChat 有两种不同的“向量化”：
 ### 3.2 活动状态栏
 
 ```text
-记忆向量 · round-query · 1 条向量命中
 记忆向量 · write:round · 2 条 · lancedb
 记忆向量 · memory-edit · 3 条 · lancedb
 记忆向量 · write:mcp · 4 条 · lancedb
 ```
 
-状态可为执行中/完成/失败；失败时显示“回退关键词”。
+查询向量化只体现在轮次元数据，不再常驻状态栏；同步写入会显示 3 秒活动 chip，状态可为执行中/完成/失败，失败时显示“回退关键词”。
 
 ### 3.3 回复卡书签按钮
 
@@ -143,16 +142,15 @@ PolyChat 有两种不同的“向量化”：
 
 ## 5 · 验证
 
-`test/cdp-test44-vector-timing.mjs` 15/15：
+`test/cdp-test44-vector-timing.mjs` 14/14：
 
 - 发送前向量条数为 1；
 - 轮次显示“关联记忆 1 条（向量混合）”；
 - 本轮完成后条数仍为 1；
-- 活动栏记录 `round-query`；
 - 点击回复卡书签后条数变 2，按钮显示“向量已同步”；
 - 活动栏记录 `write:round`；
 - MCP `memory_write` 返回 `vector.synced=true`、`reason=write:mcp`，条数变 3。
 
-`test/cdp-test45-memory-optin.mjs` 16/16：手动条目不会进入自动注入，列表胶囊/批量操作/编辑器保存均生效。
+`test/cdp-test45-memory-optin.mjs` 16/16：手动条目不会进入自动注入，列表胶囊/三态批量开关/编辑器保存均生效。
 
-完整流水线 `npm run test:vector`：9/9 suites、133 项断言。
+完整流水线 `npm run test:vector`：9/9 suites、132 项断言。

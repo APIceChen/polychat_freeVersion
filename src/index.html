@@ -37,27 +37,27 @@
     <button class="btn ghost" id="acctBtn" title="账号与同步：本机加密档案、备份恢复、OAuth 关联">
       <span class="acct-dot" id="acctDot"></span>
       <svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="5" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2.5 13.5c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-      账号与同步
+      <span class="btn-label">账号与同步</span>
     </button>
     <button class="btn ghost memory" id="memoryBtn" title="记忆库：把结论、约定、偏好存成本机记忆条目，可关联会话并一键注入 Agent 目标">
       <svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 1.8c-2.6 0-4.4 1.7-4.4 4 0 1.5.7 2.6 1.6 3.5.6.6.9 1.2.9 2h3.8c0-.8.3-1.4.9-2 .9-.9 1.6-2 1.6-3.5 0-2.3-1.8-4-4.4-4Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.4 13.4h3.2M6.9 14.8h2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-      记忆库
+      <span class="btn-label">记忆库</span>
     </button>
     <button class="btn ghost" id="govBtn" title="治理看板：三桶账本（只记账不封顶）、供给缓存命中率/排队时长、站点健康与降权、封禁复盘画像">
       <svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 13.5V8M6.2 13.5V3.5M9.8 13.5V6M13.5 13.5V9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-      治理
+      <span class="btn-label">治理</span>
     </button>
     <button class="btn ghost relay" id="relayBtn" title="会话接力：导出对话 → 压缩（本地提取 / 免费 Web 大脑）→ 注入站点新会话，跨会话延续上下文并重置网页侧轮次">
       <svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 5.5h7.5M7 2.5l3 3-3 3M14 10.5H6.5M9 7.5l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      会话接力
+      <span class="btn-label">会话接力</span>
     </button>
     <button class="btn ghost" id="exportBtn" title="把聚合对话导出为 Markdown">
       <svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 1v9M4.5 6.5 8 10l3.5-3.5M2 12v2.5h12V12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      导出对话
+      <span class="btn-label">导出对话</span>
     </button>
     <button class="btn ghost danger" id="clearBtn" title="清空聚合对话（可撤销）">
       <svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 10h6.6L12 4M6.5 7v4.5M9.5 7v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      清空
+      <span class="btn-label">清空</span>
     </button>
   </div>
 </header>
@@ -95,7 +95,7 @@
     </div>
     <div class="session-rail" id="sessionBar">
       <button class="sess-cur" id="sessCur" title="当前会话：点击打开会话历史管理">
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span class="sess-logo" id="sessCurLogo" style="--lh:160" aria-hidden="true">会</span>
         <b id="sessCurName">会话 1</b>
         <span class="sess-count mono" id="sessCurCount">0 轮</span>
       </button>
@@ -134,21 +134,15 @@
         <div class="thread" id="thread">
           <div class="hero" id="hero">
             <div class="hero-glyph">
-              <svg viewBox="0 0 120 80" width="150" height="100" aria-hidden="true">
+              <svg viewBox="0 0 120 80" width="120" height="80" aria-hidden="true">
                 <path d="M15 10 C 50 22, 62 40, 60 70" fill="none" stroke="#5eead4" stroke-width="2.5" stroke-linecap="round" opacity=".9"/>
                 <path d="M60 6 C 62 30, 61 46, 60 70" fill="none" stroke="#6d8bff" stroke-width="2.5" stroke-linecap="round" opacity=".8"/>
                 <path d="M105 10 C 72 22, 60 40, 60 70" fill="none" stroke="#e879f9" stroke-width="2.5" stroke-linecap="round" opacity=".7"/>
                 <circle cx="60" cy="70" r="5" fill="#f5b83d"/>
               </svg>
             </div>
-            <h3>百川汇流，一问多答</h3>
-            <p class="hero-sub">把同一个问题同时发给多个 AI 网页端，回复汇入同一条上下文。不花一分钱 API 费用。</p>
-            <ol class="hero-steps">
-              <li><b>① 登录站点</b><span>点左下角「链接窗口」打开任意站点，像平常一样登录（会话会持久保存）。</span></li>
-              <li><b>② 勾选参与站点</b><span>在链接窗口打开站点卡片上的「参与聚合」开关，决定问题发给谁。</span></li>
-              <li><b>③ 直接提问</b><span>在下方输入问题，可附图片与文件。先用「演示站点」体验完整链路。</span></li>
-            </ol>
-            <button class="btn primary" id="heroDemoBtn">用演示站点试一轮 →</button>
+            <h3>开始新的对话</h3>
+            <p class="hero-sub">输入问题开始对话；已勾选站点会一起回答。登录与站点选择在左下角「链接窗口」。</p>
           </div>
         </div>
         <aside class="mon-rail" id="monRail" hidden aria-label="执行监控列表">
@@ -180,47 +174,53 @@
             <button class="attach-btn" id="attachBtn" title="添加图片 / 文件">
               <svg viewBox="0 0 20 20" width="18" height="18"><path d="M10.5 6.5 6 11a2.6 2.6 0 0 0 3.7 3.7l6-6a4.4 4.4 0 0 0-6.2-6.2l-6 6a6.2 6.2 0 0 0 8.8 8.8l4.2-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" transform="scale(.86) translate(1.5 1.5)"/></svg>
             </button>
-            <textarea id="promptInput" rows="1" placeholder="向所有已勾选站点提问…（Ctrl+Enter 发送，Shift+Enter 换行）"></textarea>
-            <button class="send-btn" id="sendBtn" title="发送 (Ctrl+Enter)">
+            <textarea id="promptInput" rows="1" placeholder="向所有已勾选站点提问…（Enter 发送，Shift+Enter 换行）"></textarea>
+            <button class="send-btn" id="sendBtn" title="发送 (Enter)">
               <svg viewBox="0 0 20 20" width="17" height="17"><path d="M3 10h13M11 4.5 16.5 10 11 15.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span>发送</span>
             </button>
           </div>
           <div class="composer-bar">
-            <label class="switch" title="开启后携带上一轮上下文：选定主回复则只采纳该回复，未选定则仅携带上一轮问题">
-              <input type="checkbox" id="ctxToggle" checked><i></i><span>共享上下文</span>
-            </label>
-            <span class="ctx-source" id="ctxSource" data-state="idle" title="下一轮共享上下文的采纳来源。在回复卡点 ★ 选定主回复，或在链接窗口的站点卡设定默认采用"></span>
-            <label class="switch" title="按当前提问检索本机记忆库，注入本轮所有站点/大脑；未命中时回退到最近记忆。关闭后不影响单次「注入 Agent 目标」">
-              <input type="checkbox" id="memToggle" checked><i></i><span>关联记忆</span>
-            </label>
-            <label class="switch hx-switch" title="开启后提问附带本机环境感知与工具协议：LLM 返回查询命令 → 本机沙箱执行（只读自动、写入/执行需批准）→ 观察回灌 → 终答。回复不守协议会自动提醒重输出（2 次）；每阶段 4 步，用尽自动压缩上下文续跑，共 3 阶段 / 12 步">
-              <input type="checkbox" id="hxToggle"><i></i><span>Harness 执行</span>
-            </label>
-            <button class="hx-root" id="brainChip" title="当前 Harness 推理后端。点击配置：网页协议（免费站点）/ OpenAI 兼容（Ollama、任意兼容网关、自备 Key）">
-              <span>大脑</span><code class="mono" id="brainChipLabel">网页协议</code>
-            </button>
-            <button class="hx-root" id="hxRootBtn" title="Harness 沙箱工作区根目录：fs.list / fs.read / 写入 / 执行命令都以此为边界。点击可切换到其它盘或目录（如 D:\），重启后保持">
-              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M1.8 4.2c0-.6.4-1 1-1h3l1.2 1.4h6.2c.6 0 1 .4 1 1v6.2c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1V4.2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-              <span>工作区</span><code class="mono" id="hxRootLabel">—</code>
-            </button>
-            <label class="mini-select" title="单站点等待回复的最长时间">
-              超时
-              <select id="timeoutSel">
-                <option value="90">90s</option>
-                <option value="180" selected>180s</option>
-                <option value="300">300s</option>
-                <option value="600">600s</option>
-              </select>
-            </label>
-            <label class="mini-select" title="并行：同时发给所有站点；串行：逐站发送，更稳">
-              模式
-              <select id="modeSel">
-                <option value="parallel" selected>并行</option>
-                <option value="serial">串行</option>
-              </select>
-            </label>
-            <span class="sel-summary" id="selSummary">已选 0 个站点</span>
+            <div class="composer-seg conv" title="会话参与：控制本轮上下文与记忆">
+              <label class="switch" title="开启后携带上一轮上下文：选定主回复则只采纳该回复，未选定则仅携带上一轮问题">
+                <input type="checkbox" id="ctxToggle" checked><i></i><span>共享上下文</span>
+              </label>
+              <span class="ctx-source" id="ctxSource" data-state="idle" title="下一轮共享上下文的采纳来源。在回复卡点 ★ 选定主回复，或在链接窗口的站点卡设定默认采用"></span>
+              <label class="switch" title="按当前提问检索本机记忆库，注入本轮所有站点/大脑；未命中时回退到最近记忆。关闭后不影响单次「注入 Agent 目标」">
+                <input type="checkbox" id="memToggle" checked><i></i><span>关联记忆</span>
+              </label>
+            </div>
+            <div class="composer-seg hx" title="Harness 管理：工具循环、推理大脑、工作区与超时">
+              <label class="switch hx-switch" title="开启后提问附带本机环境感知与工具协议：LLM 返回查询命令 → 本机沙箱执行（只读自动、写入/执行需批准）→ 观察回灌 → 终答。回复不守协议会自动提醒重输出（2 次）；每阶段 4 步，用尽自动压缩上下文续跑，共 3 阶段 / 12 步">
+                <input type="checkbox" id="hxToggle"><i></i><span>Harness</span>
+              </label>
+              <button class="hx-root" id="brainChip" title="当前 Harness 推理后端。点击配置：网页协议（免费站点）/ OpenAI 兼容（Ollama、任意兼容网关、自备 Key）">
+                <span>大脑</span><code class="mono" id="brainChipLabel">网页协议</code>
+              </button>
+              <button class="hx-root" id="hxRootBtn" title="Harness 沙箱工作区根目录：fs.list / fs.read / 写入 / 执行命令都以此为边界。点击可切换到其它盘或目录（如 D:\），重启后保持">
+                <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M1.8 4.2c0-.6.4-1 1-1h3l1.2 1.4h6.2c.6 0 1 .4 1 1v6.2c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1V4.2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                <span>工作区</span><code class="mono" id="hxRootLabel">—</code>
+              </button>
+              <label class="mini-select" title="单站点等待回复的最长时间">
+                超时
+                <select id="timeoutSel">
+                  <option value="90">90s</option>
+                  <option value="180" selected>180s</option>
+                  <option value="300">300s</option>
+                  <option value="600">600s</option>
+                </select>
+              </label>
+              <label class="mini-select" title="并行：同时发给所有站点；串行：逐站发送，更稳">
+                模式
+                <select id="modeSel">
+                  <option value="parallel" selected>并行</option>
+                  <option value="serial">串行</option>
+                </select>
+              </label>
+            </div>
+            <div class="composer-seg more" title="更多：参与站点摘要">
+              <span class="sel-summary" id="selSummary">已选 0 个站点</span>
+            </div>
           </div>
           <input type="file" id="fileInput" multiple hidden
                  accept="image/*,.txt,.md,.markdown,.json,.csv,.log,.js,.ts,.py,.java,.c,.cpp,.html,.css,.xml,.yaml,.yml,.pdf,.docx,.xlsx">
@@ -533,6 +533,11 @@
   <div class="tuner acct" role="dialog" aria-modal="true">
     <h3>账号与同步<button class="acct-x" id="acctCloseTop" title="关闭（Esc）" aria-label="关闭">✕</button></h3>
     <p class="tuner-sub">本机服务、模型后端与账号备份集中在这里；卡片可折叠，运行状态常驻顶部。</p>
+    <div class="acct-mode" id="acctMode" role="group" aria-label="账号与同步视图">
+      <button type="button" data-acctmode="user" class="on" title="只显示日常使用需要的设置">用户版</button>
+      <button type="button" data-acctmode="dev" title="显示端点、路径、原始示例与高级设置">开发版</button>
+    </div>
+    <p class="acct-mode-hint" id="acctModeHint">用户版隐藏路径、原始示例和高级设置；需要排障时切到开发版。</p>
 
     <section class="acct-status" aria-label="运行状态">
       <div class="acct-status-head">
@@ -783,9 +788,10 @@
           <h4>记忆条目 <span class="rail-count" id="memCount">0</span></h4>
           <input class="mem-search" id="memSearch" placeholder="搜索标题 / 正文 / 标签…">
           <div class="mem-auto-bulk">
-            <span>自动关联</span>
-            <button class="pbtn" id="memAutoNone" title="全部改为仅手动：不参与聚合/Agent 自动注入">全不选</button>
-            <button class="pbtn" id="memAutoAll" title="全部参与聚合/Agent 自动注入">全选</button>
+            <label class="switch" title="开启：全部记忆参与聚合/Agent 自动关联；关闭：全部仅手动">
+              <input type="checkbox" id="memAutoAllToggle"><i></i><span>全部自动关联</span>
+            </label>
+            <span class="mem-auto-summary" id="memAutoSummary">—</span>
           </div>
           <button class="btn primary small mem-new" id="memNew">＋ 新建记忆</button>
           <div class="mem-list" id="memList"></div>
