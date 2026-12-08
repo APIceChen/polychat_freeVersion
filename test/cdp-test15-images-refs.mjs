@@ -5,6 +5,7 @@ import path from 'node:path';
 const SHOTS = path.resolve('test/shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CDP_PORT = Number(process.env.CDP_PORT || 9222);
 let ws = null, mid = 0; const pending = new Map(); const errs = [];
 const send = (method, params = {}) => new Promise((res, rej) => { const id = ++mid; pending.set(id, (m) => m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result)); ws.send(JSON.stringify({ id, method, params })); });
 const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expr.slice(0, 60) + ' => ' + JSON.stringify(r.exceptionDetails).slice(0, 250)); return r.result.value; };
@@ -12,7 +13,7 @@ async function connectCDP() {
   let page = null;
   for (let i = 0; i < 25 && !page; i++) {
     try {
-      const targets = await (await fetch('http://127.0.0.1:9222/json')).json();
+      const targets = await (await fetch('http://127.0.0.1:' + CDP_PORT + '/json')).json();
       page = targets.find((t) => t.type === 'page' && t.url.includes('index.html'));
     } catch (_) {}
     if (!page) await sleep(800);

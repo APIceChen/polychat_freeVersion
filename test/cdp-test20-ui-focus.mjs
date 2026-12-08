@@ -43,14 +43,14 @@ await reload();
 const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('pc.'))o[k]=localStorage.getItem(k);}return o})()`);
 fs.writeFileSync(path.resolve('test/.pre-20-backup.json'), JSON.stringify(S));
 const hist0 = (() => { const ss = JSON.parse(S['pc.sessions'] || '[]'); const act = JSON.parse(S['pc.activeSession'] || 'null'); const a = ss.find((s) => s.id === act) || ss[0]; return a ? (a.rounds || []).length : JSON.parse(S['pc.history'] || '[]').length; })(); // 以当前会话 rounds 为准（pc.history 只是镜像，可能滞后）
-const joined0 = S['pc.joined'], focused0 = S['pc.focused'], def0 = S['pc.defaultPrimary'] ?? null;
+const joined0 = S['pc.joined'], focused0 = S['pc.focused'] ?? null, def0 = S['pc.defaultPrimary'] ?? null;
 console.log('snapshot: rounds=' + hist0 + ' keys=' + Object.keys(S).length);
 
 // ---------- A. 左侧会话轨：常驻所有视图 ----------
 const a0 = await ev(`(()=>{const bar=document.querySelector('#sessionBar');const b=bar.getBoundingClientRect();return JSON.stringify({inSidebar:!!bar.closest('.sidebar'),w:b.width,h:b.height,chips:document.querySelectorAll('#sessChips .sess-chip').length,n:window.PolyChatDebug.getSessions().length,total:document.querySelector('#sessTotal').textContent})})()`);
 const A0 = JSON.parse(a0);
 check('会话轨位于左侧侧栏且可见', A0.inSidebar && A0.w > 100 && A0.h > 60, a0);
-check('会话轨渲染全部会话（不再截断 6 条）', A0.chips === A0.n && /条会话/.test(A0.total), a0);
+check('会话轨渲染全部会话（当前卡片 + 其它会话 chips）', A0.chips + 1 === A0.n && /条会话/.test(A0.total), a0);
 await clickTab('agent');
 check('Agent 视图下会话轨仍可见（修复旧会话条只在聚合视图的陷阱）', await ev(`document.querySelector('#sessionBar').getBoundingClientRect().width>100`));
 check('Agent 视图下「会话关联」入口可直接真实点击', await ev(`document.querySelector('#sessBindBtn').getBoundingClientRect().width>0`));
@@ -59,7 +59,7 @@ await shot('95-session-rail-agent');
 const sidA = await ev(`window.PolyChatDebug.getActiveSession()`);
 const sidB = await ev(`window.PolyChatDebug.newSessionAgg('UI20-乙').id`); await sleep(500);
 const sidC = await ev(`window.PolyChatDebug.newSessionAgg('UI20-丙').id`); await sleep(500);
-check('新建会话后 chip 数 = 会话数', await ev(`document.querySelectorAll('#sessChips .sess-chip').length===window.PolyChatDebug.getSessions().length`));
+check('其它会话 chip 数 = 会话数 - 1（当前会话只出现一次）', await ev(`document.querySelectorAll('#sessChips .sess-chip').length===window.PolyChatDebug.getSessions().length-1`));
 check('真实点击 chip 切回原会话（Agent 视图下直接可用）', await realClick(`#sessChips .sess-chip[data-sess="${sidA}"]`));
 await sleep(800);
 check('切换后当前会话名更新', await ev(`window.PolyChatDebug.getActiveSession()===${JSON.stringify(sidA)} && document.querySelector('#sessCurName').textContent===window.PolyChatDebug.getSessions().find(s=>s.id===${JSON.stringify(sidA)}).name`));
@@ -151,7 +151,7 @@ try { ws.close(); } catch (_) {}
 await connectCDP(); await sleep(2500);
 const fin = await ev(`(()=>{const D=window.PolyChatDebug;return JSON.stringify({rounds:D.getHistory().length,ui:document.querySelectorAll('#thread .round').length,sessions:D.getSessions().length,joined:localStorage.getItem('pc.joined'),focused:localStorage.getItem('pc.focused'),def:localStorage.getItem('pc.defaultPrimary'),chips:document.querySelectorAll('#sessChips .sess-chip').length})})()`);
 const F = JSON.parse(fin);
-check('恢复后历史/会话/参与配置/默认采用完好', F.rounds === hist0 && F.ui === hist0 && F.sessions === A0.n && F.joined === joined0 && F.focused === focused0 && F.def === def0 && F.chips === A0.n, fin);
+check('恢复后历史/会话/参与配置/默认采用完好', F.rounds === hist0 && F.ui === hist0 && F.sessions === A0.n && F.joined === joined0 && F.focused === focused0 && F.def === def0 && F.chips === A0.n - 1, fin);
 console.log('==== ' + pass + ' passed, ' + fail + ' failed ====');
 ws.close();
 process.exit(fail ? 1 : 0);

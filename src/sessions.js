@@ -54,15 +54,16 @@
     $('#sessCurCount').textContent = history.length + ' 轮';
     const total = $('#sessTotal');
     if (total) total.textContent = sessions.length + ' 条会话';
-    $('#sessChips').innerHTML = sessions.slice().reverse().map((x) => {
-      const on = x.id === activeSid;
-      const rn = on ? history.length : (x.rounds || []).length;
+    $('#sessChips').innerHTML = sessions.slice().reverse().filter((x) => x.id !== activeSid).map((x) => {
+      const rn = (x.rounds || []).length;
       const bn = (x.bindings || []).length;
-      return '<button class="sess-chip' + (on ? ' on' : '') + '" data-sess="' + x.id + '" title="' + esc(x.name) + ' · ' + rn + ' 轮' + (bn ? ' · ' + bn + ' 条关联' : '') + '">' +
+      return '<button class="sess-chip" data-sess="' + x.id + '" title="' + esc(x.name) + ' · ' + rn + ' 轮' + (bn ? ' · ' + bn + ' 条关联' : '') + '">' +
         sessLogoHtml(x, 'sess-chip-logo') +
         '<span class="sess-chip-name">' + esc(x.name) + '</span>' +
         '<span class="sess-chip-meta mono">' + rn + ' 轮' + (bn ? '<b class="sess-chip-bind">' + bn + ' 关联</b>' : '') + '</span></button>';
     }).join('');
+    /* 当前会话由上方 sessCur 卡承担；chips 只列其它会话，避免同名同轮重复出现 */
+    $('#sessChips').hidden = sessions.length <= 1;
     const bn = bindingsOf().length;
     const bc = $('#sessBindCount');
     bc.hidden = !bn; bc.textContent = bn;

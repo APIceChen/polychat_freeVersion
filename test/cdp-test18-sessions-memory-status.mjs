@@ -57,7 +57,7 @@ await reload();
 const a0 = await ev(`(()=>{const D=window.PolyChatDebug;const ss=D.getSessions();const act=D.getActiveSession();const cur=ss.find(s=>s.id===act);return JSON.stringify({n:ss.length,act,curRounds:(cur.rounds||[]).length,hist:D.getHistory().length,bar:!!document.querySelector('#sessionBar'),chips:document.querySelectorAll('#sessChips .sess-chip').length,name:document.querySelector('#sessCurName').textContent,count:document.querySelector('#sessCurCount').textContent})})()`);
 const A0 = JSON.parse(a0);
 check('启动迁移出至少一条会话且与历史同源', A0.n >= 1 && A0.curRounds === A0.hist && A0.hist === hist0, a0);
-check('会话条渲染当前会话名与轮数', A0.bar && A0.chips >= 1 && /轮/.test(A0.count), A0.name + ' / ' + A0.count);
+check('会话条渲染当前会话名与轮数', A0.bar && !!A0.name && /轮/.test(A0.count), A0.name + ' / ' + A0.count);
 const sid1 = A0.act;
 check('真实点击新建会话', await realClick('#sessNewBtn'));
 await sleep(700);

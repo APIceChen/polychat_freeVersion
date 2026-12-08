@@ -5,9 +5,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; script-src 'self'">
 <title>聚言 PolyChat</title>
 <link rel="stylesheet" href="styles.css">
+<script src="theme-boot.js"></script>
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
+<div class="app-bg" id="appBg" aria-hidden="true"></div>
 <div class="grain" aria-hidden="true"></div>
 
 <header class="topbar">
@@ -59,6 +61,15 @@
       <svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 10h6.6L12 4M6.5 7v4.5M9.5 7v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="btn-label">清空</span>
     </button>
+  </div>
+  <div class="topbar-tail" id="topbarTail">
+    <button class="btn ghost" id="topMore" title="更多功能" aria-label="更多功能" aria-haspopup="menu" aria-expanded="false" hidden>
+      <svg viewBox="0 0 16 16" width="16" height="16"><circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/></svg>
+    </button>
+    <button class="btn ghost" id="topPin" title="收起功能栏（只保留固定按钮）" aria-label="收起功能栏">
+      <svg viewBox="0 0 16 16" width="15" height="15"><path d="M6 2.2h4l-.6 3.2 2.1 2.1v1.2H9.2L8.6 15 8 15l-.6-1.5-.6-4.8H4.5V7.5l2.1-2.1z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M6.3 13.9h3.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+    </button>
+    <div class="top-menu" id="topMenu" hidden role="menu" aria-label="更多功能"></div>
   </div>
 </header>
 
@@ -562,6 +573,59 @@
       <p class="acct-status-note">只监听 127.0.0.1；点击方块可展开对应配置。</p>
     </section>
 
+    <details class="acct-card" id="acctCardAppearance" open>
+      <summary>
+        <span class="acct-card-title">外观</span>
+        <span class="acct-card-brief" id="acctAppearanceBrief">跟随系统 · 极光 · 舒适 · 标准字</span>
+        <span class="acct-caret" aria-hidden="true"></span>
+      </summary>
+      <div class="acct-card-body">
+        <div class="appearance-row">
+          <span>主题</span>
+          <div class="seg-control" id="themeSeg" role="group" aria-label="主题">
+            <button type="button" data-theme="system" class="on">跟随系统</button>
+            <button type="button" data-theme="dark">深色</button>
+            <button type="button" data-theme="light">浅色</button>
+          </div>
+        </div>
+        <div class="appearance-row">
+          <span>背景</span>
+          <div class="seg-control" id="bgSeg" role="group" aria-label="背景">
+            <button type="button" data-bg="aurora" class="on">极光</button>
+            <button type="button" data-bg="plain">纯净</button>
+            <button type="button" data-bg="grid">网格</button>
+            <button type="button" data-bg="image">图片</button>
+          </div>
+        </div>
+        <div class="appearance-row">
+          <span>阅读</span>
+          <div class="seg-control" id="densitySeg" role="group" aria-label="阅读密度">
+            <button type="button" data-density="comfortable" class="on">舒适</button>
+            <button type="button" data-density="compact">紧凑</button>
+          </div>
+        </div>
+        <div class="appearance-row">
+          <span>字号</span>
+          <div class="seg-control" id="sizeSeg" role="group" aria-label="正文字号">
+            <button type="button" data-size="small">小</button>
+            <button type="button" data-size="normal" class="on">标准</button>
+            <button type="button" data-size="large">大</button>
+          </div>
+        </div>
+        <div class="appearance-row" id="bgImageRow" hidden>
+          <span>图片</span>
+          <button class="btn ghost small" id="bgPick">选择图片</button>
+          <button class="btn ghost small danger" id="bgClear">移除</button>
+          <input type="file" id="bgFile" accept="image/*" hidden>
+        </div>
+        <label class="appearance-range" id="bgDimRow" hidden>背景强度
+          <input type="range" id="bgDim" min="15" max="90" step="5" value="55">
+          <b id="bgDimVal">55%</b>
+        </label>
+        <p class="appearance-note">浅色/深色可跟随系统；自定义图片会压缩后保存在本机 profile。背景不影响阅读时可随时切回极光。</p>
+      </div>
+    </details>
+
     <details class="acct-card" id="acctCardSvc">
       <summary>
         <span class="acct-card-title">本机服务</span>
@@ -944,6 +1008,9 @@
 <script src="adapters/site-demo.js"></script>
 <script src="adapters.js"></script>
 <script src="core.js"></script>
+<script src="logos.js"></script>
+<script src="topbar.js"></script>
+<script src="appearance.js"></script>
 <script src="sessions.js"></script>
 <script src="rich.js"></script>
 <script src="shell.js"></script>

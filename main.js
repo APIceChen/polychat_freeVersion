@@ -1351,15 +1351,24 @@ app.whenReady().then(() => {
   ipcMain.handle('render-html-png', async (event, payload) => {
     if (pngBusy) return { ok: false, error: '上一张图片仍在渲染' };
     pngBusy = true;
-    const { html = '', hue = '#6d8bff', name = 'AI', short = 'AI', ts = '', status = 'done' } = payload || {};
+    const { html = '', hue = '#6d8bff', name = 'AI', short = 'AI', logo = '', logoBg = '', ts = '', status = 'done' } = payload || {};
     const width = 820;
     let w = null;
     try {
       const css = fs.readFileSync(path.join(__dirname, 'src', 'styles.css'), 'utf8');
       const escs = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      let avatar = '<span class="pavatar" style="background:' + escs(hue) + '">' + escs(short) + '</span>';
+      if (/^logos\/[a-z0-9_-]+\.(svg|png)$/i.test(logo)) {
+        try {
+          const buf = fs.readFileSync(path.join(__dirname, 'src', logo));
+          const mime = /\.svg$/i.test(logo) ? 'image/svg+xml' : 'image/png';
+          avatar = '<span class="pavatar pavatar-logo" style="background:' + escs(logoBg || hue) + ';overflow:hidden">' +
+            '<img src="data:' + mime + ';base64,' + buf.toString('base64') + '" alt="" style="width:100%;height:100%;object-fit:contain;display:block"></span>';
+        } catch (_) { /* Logo 缺失时退回首字头像 */ }
+      }
       const doc = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>' + css + PNG_CSS + '</style></head>' +
         '<body class="png-body"><div class="png-card" style="--hue:' + escs(hue) + '">' +
-        '<div class="png-head"><span class="pavatar" style="background:' + escs(hue) + '">' + escs(short) + '</span>' +
+        '<div class="png-head">' + avatar +
         '<span class="png-name">' + escs(name) + '</span>' +
         '<span class="png-meta">' + (status === 'done' ? '✓ 完成' : escs(status)) + (ts ? ' · ' + escs(ts) : '') + '</span></div>' +
         '<div class="rcard-body rich">' + html + '</div>' +
@@ -1383,7 +1392,16 @@ app.whenReady().then(() => {
       if (img.isEmpty()) { await new Promise((r) => setTimeout(r, 350)); img = await w.webContents.capturePage(); }
       const size = img.getSize();
       if (img.isEmpty() || !size.width || !size.height) throw new Error('离屏渲染未产出画面');
-      require('electron').clipboard.writeImage(img);
+      /* Electron 45 改为 W3C 风格 clipboard.write(ClipboardItem[])；旧版 writeImage 已移除 */
+      const e45 = require('electron');
+      if (typeof e45.clipboard.write === 'function' && typeof e45.ClipboardItem === 'function') {
+        const blob = new Blob([img.toPNG()], { type: 'image/png' });
+        await e45.clipboard.write([new e45.ClipboardItem({ 'image/png': blob })]);
+      } else if (typeof e45.clipboard.writeImage === 'function') {
+        e45.clipboard.writeImage(img);
+      } else {
+        throw new Error('当前 Electron 不支持复制图片到剪贴板');
+      }
       return { ok: true, dataUrl: img.toDataURL(), width: size.width, height: size.height };
     } catch (e) {
       return { ok: false, error: e.message };

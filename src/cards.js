@@ -108,7 +108,7 @@
       card.dataset.pid = pid;
       card.style.setProperty('--hue', p.hue);
       card.innerHTML =
-        '<div class="rcard-head"><span class="pavatar" style="background:' + p.hue + '">' + esc(p.short) + '</span>' +
+        '<div class="rcard-head">' + pavatarHtml(p) +
           '<span class="rname">' + esc(p.name) + '</span>' +
           '<span class="rprimary" data-role="rprimary" hidden>主回复</span>' +
           '<span class="rstatus" data-role="rst"></span></div>' +
@@ -317,7 +317,8 @@
     if (btns[0]) { btns[0].innerHTML = isvg(ICONS.spin); btns[0].classList.add('busy'); }
     try {
       const html = await buildPngBodyHtml(r);
-      const res = await window.polychat.renderHtmlPng({ html, hue: p.hue, name: p.name, short: p.short, ts: round.ts || '', status: r.status });
+      const lg = providerLogo(p.id);
+      const res = await window.polychat.renderHtmlPng({ html, hue: p.hue, name: p.name, short: p.short, logo: lg ? lg.src : '', logoBg: lg ? lg.bg : p.hue, ts: round.ts || '', status: r.status });
       if (!res || !res.ok) throw new Error((res && res.error) || '渲染失败');
       if (save) {
         const s = await window.polychat.savePng('polychat-' + p.id + '-' + new Date().toISOString().slice(0, 10) + '.png', res.dataUrl);

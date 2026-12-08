@@ -101,7 +101,7 @@
       const st = rt.busy ? 'busy' : rt.state;
       card.innerHTML =
         '<div class="pcard-top">' +
-          '<span class="pavatar">' + esc(p.short) + '</span>' +
+          pavatarHtml(p) +
           '<span class="pname">' + esc(p.name) + (p.local ? ' <small style="color:var(--faint);font-weight:400">本地</small>' : '') + '</span>' +
           '<span class="pstate s-' + st + '" data-role="state"><i></i>' + STATE_LABEL[st] + '</span>' +
           '<label class="pjoin" data-tip="参与聚合发送" title="参与聚合发送"><input type="checkbox" data-act="join" aria-label="参与聚合发送"' + (joined.has(p.id) ? ' checked' : '') + '><i></i><span>参与聚合</span></label>' +
@@ -219,7 +219,7 @@
     wrap.innerHTML =
       '<div class="wv-banner" data-role="banner"></div>' +
       '<div class="wv-toolbar">' +
-        '<span class="pavatar" style="--hue:' + p.hue + ';background:' + p.hue + ';width:20px;height:20px;border-radius:6px;font-size:8px">' + esc(p.short) + '</span>' +
+        pavatarHtml(p, 'sm') +
         '<b style="color:var(--text)">' + esc(p.name) + '</b>' +
         '<span class="wv-url" data-role="url">' + esc(p.url) + '</span>' +
         '<button class="pbtn" data-wv="capture">抓取最新回复</button>' +
