@@ -1,7 +1,15 @@
 # 11 · GitHub Releases 发布与在线更新管理
 
-> 状态：已接入（2026-12-09）。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
+> 状态：已接入并发布首个基线（2026-12-09，v1.0.0）。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
 > 关联：[10-packaging.md](10-packaging.md) · [017 release todo](../todo/017-release-identity-update.md)
+
+## 0 · 已发布基线（2026-12-09）
+
+- Release：`https://github.com/APIceChen/polychat_releaseVersion/releases/tag/v1.0.0`
+- 资产：`polychat-setup-1.0.0.exe`（约 201MB）、`.blockmap`、`latest.yml`
+- 状态：Published（非 Draft / 非 Pre-release）
+- 打包版内置 `app-update.yml`，真实检查 GitHub Release 返回 `status=none`（当前已是最新），无 Token、无额外更新源配置。
+- 首次分发使用这个 1.0.0 作为基线；之后升版本发 1.0.1，客户端即可在线更新。
 
 ## 1 · 仓库分工
 
