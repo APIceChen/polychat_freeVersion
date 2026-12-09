@@ -2,11 +2,12 @@
  * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
 'use strict';
   /* ---------------- 账号与同步中心 ---------------- */
+  let accountLinked = false;
   function paintSaveBadge() {
     const el = $('#saveBadge');
     if (el) el.textContent = vaultMeta.savedAt ? '已自动保存 ' + fmtTime(vaultMeta.savedAt) : '尚未保存';
     const dot = $('#acctDot');
-    if (dot) dot.classList.toggle('on', !!vaultMeta.savedAt);
+    if (dot) { dot.classList.toggle('on', accountLinked); dot.classList.toggle('guest', !accountLinked); }
   }
   function profileCounts() {
     return {
@@ -15,6 +16,32 @@
       overrides: Object.keys(store.get('overrides', {})).length,
       focused: store.get('focused', 'demo')
     };
+  }
+  function paintIdentity(st) {
+    const linked = !!(st && st.linked);
+    const box = $('#acctIdentity');
+    if (!box) return;
+    box.classList.toggle('guest', !linked);
+    const avatar = $('#acctIdAvatar');
+    if (avatar) {
+      avatar.innerHTML = linked
+        ? (st.avatar ? '<img src="' + esc(st.avatar) + '" alt="">' : esc((st.name || st.sub || '?').slice(0, 1).toUpperCase()))
+        : '客';
+    }
+    if ($('#acctIdName')) $('#acctIdName').textContent = linked ? (st.name || st.sub || '已登录用户') : '游客模式';
+    if ($('#acctIdSub')) $('#acctIdSub').textContent = linked
+      ? (st.issuer || '') + (st.sub ? ' · ' + st.sub : '') + (st.expiresAt ? ' · 令牌至 ' + fmtTime(st.expiresAt) : '')
+      : '未登录 · 本机功能全部可用；登录后可云备份';
+    const pill = $('#acctIdPill');
+    if (pill) { pill.textContent = linked ? '已登录' : '游客'; pill.className = 'pill ' + (linked ? 'ok' : 'idle'); }
+    if ($('#acctLogin')) $('#acctLogin').hidden = linked;
+    if ($('#acctLogout')) $('#acctLogout').hidden = !linked;
+    if ($('#acctGuestNote')) $('#acctGuestNote').hidden = linked;
+    const scr = $('#acctScrim');
+    if (scr) scr.dataset.auth = linked ? 'in' : 'guest';
+    if ($('#acctAcctBrief')) $('#acctAcctBrief').textContent = linked ? '已登录 · Gitea 云备份可用' : '游客 · 本机档案 · 登录后云备份';
+    const acctBtn = $('#acctBtn');
+    if (acctBtn) acctBtn.title = linked ? '账号与同步：已登录 ' + (st.name || st.sub || '') : '账号与同步：游客模式（点击登录/设置）';
   }
   async function paintAccount() {
     const meta = await window.polychat.profilePath();
@@ -28,6 +55,9 @@
       '<span>调校覆盖 <b>' + c.overrides + '</b></span><span>聚焦 <b>' + esc(c.focused) + '</b></span>';
     paintSaveBadge();
     const st = await window.polychat.oauthStatus();
+    accountLinked = !!st.linked;
+    paintIdentity(st);
+    paintSaveBadge();
     const box = $('#oauthState');
     if (st.linked) {
       box.innerHTML = '<div class="oauth-id">' +
@@ -240,15 +270,38 @@
       if (pendingBackupRetry) { pendingBackupRetry = false; $('#giteaBackup').click(); }
     } else { pendingBackupRetry = false; toast('关联失败：' + r.error, 'err'); paintAccount(); }
   });
-  $('#oauthUnlink').addEventListener('click', async () => {
-    // 解绑前先保存署名；解绑后仍是同一个本机游客档案，不搬目录、不清数据。
-    try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
-    const r = await window.polychat.oauthSignout();
-    toast('已解除账号关联；本机游客数据保留', 'ok');
-    paintAccount(); paintRecord();
+  $('#acctLogin').addEventListener('click', () => {
+    if (accountLinked) return;
+    const card = $('#acctCardAccount');
+    if (card) card.open = true;
+    const nested = card && card.querySelector('.acct-nested');
+    if (nested) { nested.open = true; nested.scrollIntoView({ block: 'center' }); }
+    if (!$('#oauthClient').value.trim()) {
+      toast('先填写 Gitea Client ID；高级字段可在开发版查看', 'warn');
+      setTimeout(() => { try { $('#oauthClient').focus(); } catch (_) {} }, 250);
+      return;
+    }
+    $('#oauthLink').click();
   });
+  async function logoutAccount() {
+    // 退出前先保存署名；退出后仍是同一个本机游客档案，不搬目录、不清数据。
+    try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
+    await window.polychat.oauthSignout();
+    accountLinked = false;
+    toast('已退出登录；本机游客数据保留', 'ok');
+    paintAccount(); paintRecord();
+  }
+  $('#acctLogout').addEventListener('click', logoutAccount);
+  $('#oauthUnlink').addEventListener('click', logoutAccount);
   $('#oauthRefresh').addEventListener('click', async () => {
     const r = await window.polychat.oauthRefresh();
     if (r.ok) { toast('令牌已刷新', 'ok'); paintAccount(); } else toast('刷新失败：' + r.error, 'err');
   });
 
+
+  /* 启动时刷新顶栏/身份卡：不打开账号弹层也能区分游客/登录 */
+  window.polychat.oauthStatus().then((st) => {
+    accountLinked = !!st.linked;
+    paintIdentity(st);
+    paintSaveBadge();
+  }).catch(() => {});

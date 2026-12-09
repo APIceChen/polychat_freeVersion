@@ -4,7 +4,7 @@ dist/
 out/
 build-out*/
 build-out*
-build-installer/
+build-installer*/
 
 # 运行时沙箱与日志
 .pc-run/

@@ -1,7 +1,7 @@
 # 01 · 聚言 PolyChat 本体使用（含 MCP 接入重点）
 
 > 前置：Windows 10/11 · 已安装并启动聚言（Electron 桌面应用）· 至少一个免费站点账号（豆包 / 通义千问等，可选；仅用演示站点或本地大脑则不需要）。
-> 本篇截图：`img/polychat-main.png`、`img/polychat-main-light.png`、`img/polychat-topbar-more.png`、`img/polychat-provider-logos.png`、`img/polychat-brain-window.png`、`img/polychat-ctx-menu.png`、`img/polychat-appearance-card-light.png`、`img/polychat-appearance-card-dark.png`、`img/polychat-acct-mcp.png`、`img/polychat-acct-brain.png`、`img/polychat-gov.png`、`img/polychat-harness.png`。
+> 本篇截图：`img/polychat-main.png`、`img/polychat-main-light.png`、`img/polychat-topbar-more.png`、`img/polychat-provider-logos.png`、`img/polychat-account-guest.png`、`img/polychat-about.png`、`img/polychat-brain-window.png`、`img/polychat-ctx-menu.png`、`img/polychat-appearance-card-light.png`、`img/polychat-appearance-card-dark.png`、`img/polychat-acct-mcp.png`、`img/polychat-acct-brain.png`、`img/polychat-gov.png`、`img/polychat-harness.png`。
 
 ## 界面总览
 
@@ -9,7 +9,7 @@
 
 对照截图，五个区域：
 
-1. **顶栏**（右起图标按钮组，悬停显示名称）：`账号与同步`（MCP / 本地大脑 / 同步配置入口）、`记忆库`、`治理`（治理看板）、`会话接力`、`导出对话`、`清空`。最右侧图钉可把整组动作收进 `更多` 菜单；左侧状态胶囊显示 `N 就绪 / N 待登录 / N 未连接`。
+1. **顶栏**（右起图标按钮组，悬停显示名称）：`账号与同步`（身份 / MCP / 本地大脑 / 同步配置入口）、`记忆库`、`治理`（治理看板）、`会话接力`、`导出对话`、`清空`。最右固定 `关于` 与图钉；图钉可把六个动作收进 `更多` 菜单。左侧状态胶囊显示 `N 就绪 / N 待登录 / N 未连接`。
 2. **标签条**：`聚合对话`（多站对照主视图）、`Agent 工作台`（Harness）、`本地大脑`（Ollama / OpenAI 兼容模型的独立聊天窗口，不需要任何网页站点）、以及每个已接入站点的独立网页标签（豆包 / 通义千问 / 演示站点…）。
 3. **左侧会话栏**：会话列表（含轮数）、`新建会话`、`会话历史`、`会话关联`（把聚合会话与站点网页侧会话绑定）、`链接窗口`（接入 / 管理站点 webview）。
 4. **中部主区**：聚合对话线（每轮 = 一次提问 + 各站回复卡片）或 Agent 工作台 timeline。
@@ -67,6 +67,32 @@
 - **上一轮仍在生成中**：聚合发送与 MCP 调用互斥（交互优先）。上一轮流式未结束再发送会被拒绝；等卡片 `完成` 再发。
 - **站点禁言 / 限制**：横幅命中后聚言硬拦截该站发送（人工与自动同闸），并在治理看板留取证画像；到期自动解除。勿绕过。
 - **窗口最小化时截图 / 自动化点击失效**：做 UI 自动化或截图前先把窗口还原到前台（最小化状态下 CDP 截图会报 `Unable to capture screenshot`）。
+
+## 账号：游客与登录
+
+聚言默认以**游客模式**运行，不登录也能用聚合、本地大脑、MCP、记忆、外观等全部本机功能。
+
+- 打开顶栏 `账号与同步`，顶部身份卡显示当前身份：
+  - 游客：灰色头像、「游客模式」、`登录 Gitea` 按钮；
+  - 已登录：Gitea 头像/用户名、`退出登录` 按钮。
+- 登录只绑定身份与云备份资格，不切换数据目录、不换 MCP 令牌、不清本地记忆。
+- 游客可用：外观、本机服务、模型后端、本机档案导出/导入。
+- 游客不可用：Gitea 云备份/恢复、个人配置云记录；这些区域显示为隐藏/禁用，登录后出现。
+- 退出登录后回到游客，`accounts/local` 中的数据保持不变。
+
+![游客身份卡](img/polychat-account-guest.png)
+
+### 关于与在线更新
+
+顶栏最右的 `i` 图标打开「关于聚言」：
+
+- 标识应用身份：名称、版本、应用 ID、Electron/Node/Chromium、平台、运行形态。
+- 显示当前身份（游客或 Gitea 用户）；开发版额外显示本机数据目录与构建提交。
+- `在线更新`：检查更新 → 下载 → 安装并重启；状态会显示已是最新/有新版本/下载进度/失败原因。
+- 更新源为 generic feed（托管 `latest.yml`、安装包与 blockmap）；正式版由构建配置/环境变量提供；未内置时关于页显示「管理员更新源」输入。
+- 当前安装包未签名，Windows 可能提示风险；正式发布前需补签名。
+
+![关于聚言](img/polychat-about.png)
 
 ## 外观与主题
 

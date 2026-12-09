@@ -63,6 +63,9 @@
     </button>
   </div>
   <div class="topbar-tail" id="topbarTail">
+    <button class="btn ghost" id="aboutBtn" title="关于聚言：版本、运行环境、登录状态与在线更新" aria-label="关于聚言">
+      <svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="4.8" r=".9" fill="currentColor"/><path d="M8 7v4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
     <button class="btn ghost" id="topMore" title="更多功能" aria-label="更多功能" aria-haspopup="menu" aria-expanded="false" hidden>
       <svg viewBox="0 0 16 16" width="16" height="16"><circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/></svg>
     </button>
@@ -550,6 +553,18 @@
     </div>
     <p class="acct-mode-hint" id="acctModeHint">用户版隐藏路径、原始示例和高级设置；需要排障时切到开发版。</p>
 
+    <section class="acct-identity guest" id="acctIdentity">
+      <div class="acct-id-main">
+        <span class="acct-id-avatar" id="acctIdAvatar">客</span>
+        <div class="acct-id-text"><b id="acctIdName">游客模式</b><span id="acctIdSub">未登录 · 本机功能全部可用；登录后可云备份</span></div>
+        <span class="pill idle" id="acctIdPill">游客</span>
+      </div>
+      <div class="acct-id-acts">
+        <button class="btn primary small" id="acctLogin">登录 Gitea</button>
+        <button class="btn ghost small danger" id="acctLogout" hidden>退出登录</button>
+      </div>
+    </section>
+
     <section class="acct-status" aria-label="运行状态">
       <div class="acct-status-head">
         <b>运行状态</b>
@@ -746,6 +761,7 @@
         <span class="acct-caret" aria-hidden="true"></span>
       </summary>
       <div class="acct-card-body">
+        <p class="acct-guest-note" id="acctGuestNote">游客模式可用外观、本机服务、模型后端与档案导出/导入；Gitea 云备份/恢复需登录后使用。</p>
         <div class="acct-sub">
           <div class="acct-sec-head"><b>本机档案</b><span class="save-badge" id="saveBadge">尚未保存</span></div>
           <p class="acct-path mono" id="acctPath">—</p>
@@ -758,7 +774,7 @@
           </div>
         </div>
 
-        <div class="acct-sub">
+        <div class="acct-sub" id="acctCloud">
           <div class="acct-sec-head"><b>个人配置记录</b><span class="pill info" id="recStampPill">—</span></div>
           <div class="rec-owner" id="recOwner"></div>
           <div class="rec-sync">
@@ -967,6 +983,52 @@
 
 <div class="toast-zone" id="toastZone"></div>
 
+<!-- 关于聚言：应用身份、运行环境、登录状态与在线更新 -->
+<div class="modal-scrim" id="aboutScrim" hidden>
+  <div class="tuner about-modal" role="dialog" aria-modal="true" aria-label="关于聚言">
+    <h3>关于聚言<button class="acct-x" id="aboutCloseTop" title="关闭（Esc）" aria-label="关闭">✕</button></h3>
+    <div class="about-hero">
+      <div class="about-mark">
+        <svg viewBox="0 0 40 40" width="44" height="44" aria-hidden="true"><defs><linearGradient id="aboutLg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset=".5" stop-color="#6d8bff"/><stop offset="1" stop-color="#e879f9"/></linearGradient></defs><path d="M6 6 C 18 10, 22 16, 20 34" fill="none" stroke="url(#aboutLg)" stroke-width="3" stroke-linecap="round"/><path d="M20 4 C 22 14, 22 20, 20 34" fill="none" stroke="url(#aboutLg)" stroke-width="3" stroke-linecap="round" opacity=".8"/><path d="M34 6 C 24 10, 20 16, 20 34" fill="none" stroke="url(#aboutLg)" stroke-width="3" stroke-linecap="round" opacity=".6"/><circle cx="20" cy="34" r="3.4" fill="url(#aboutLg)"/></svg>
+      </div>
+      <div class="about-title">
+        <b>聚言 <span>PolyChat</span></b>
+        <span>免费 Web 端 AI 聚合对话台 · 本机运行 · 零付费 API</span>
+      </div>
+      <span class="pill ok" id="aboutVersion">v—</span>
+    </div>
+    <div class="about-identity" id="aboutIdentity">游客模式 · 未登录</div>
+    <div class="about-grid" id="aboutGrid">
+      <div><span>应用 ID</span><b id="aboutAppId">—</b></div>
+      <div><span>Electron</span><b id="aboutElectron">—</b></div>
+      <div><span>Node</span><b id="aboutNode">—</b></div>
+      <div><span>Chromium</span><b id="aboutChrome">—</b></div>
+      <div><span>平台</span><b id="aboutPlatform">—</b></div>
+      <div><span>运行形态</span><b id="aboutPackaged">—</b></div>
+      <div class="wide about-dev" id="aboutDataRow"><span>数据目录</span><b class="mono" id="aboutDataDir">—</b></div>
+      <div class="wide about-dev" id="aboutCommitRow"><span>构建</span><b class="mono" id="aboutCommit">—</b></div>
+    </div>
+    <section class="about-update">
+      <div class="about-update-head"><b>在线更新</b><span class="pill idle" id="aboutUpdatePill">未检查</span></div>
+      <p class="about-update-note" id="aboutUpdateNote">检查更新需要配置更新源；开发版可在下方填写 generic feed。</p>
+      <div class="about-feed about-dev" id="aboutFeedRow">
+        <input id="aboutFeed" placeholder="https://你的更新源/polychat/" spellcheck="false">
+        <span class="about-feed-hint">需同时托管 latest.yml、安装包与 blockmap</span>
+      </div>
+      <div class="about-update-acts">
+        <button class="btn ghost small" id="aboutCheckUpdate">检查更新</button>
+        <button class="btn primary small" id="aboutDownloadUpdate" hidden>下载更新</button>
+        <button class="btn primary small" id="aboutInstallUpdate" hidden>安装并重启</button>
+        <span class="flex-sp"></span>
+        <button class="btn ghost small" id="aboutCopyDiag">复制诊断信息</button>
+        <button class="btn ghost small about-dev" id="aboutOpenData">打开数据目录</button>
+      </div>
+    </section>
+    <p class="about-license">聚言 PolyChat 是本地 Electron 应用；站点内容与账号归各站点所有。在线更新安装包未签名时，系统可能提示风险。</p>
+    <div class="tuner-actions"><span class="flex-sp"></span><button class="btn ghost small" id="aboutClose">关闭</button></div>
+  </div>
+</div>
+
 <!-- 通用右键菜单：回复卡 / 会话 / 站点标签 / 本地大脑 -->
 <div class="ctx-menu" id="ctxMenu" hidden role="menu" aria-label="右键菜单"></div>
 
@@ -1035,6 +1097,7 @@
 <script src="harness.js"></script>
 <script src="agent.js"></script>
 <script src="account.js"></script>
+<script src="about.js"></script>
 <script src="mcp-bridge.js"></script>
 <script src="gov.js"></script>
 <script src="app.js"></script>

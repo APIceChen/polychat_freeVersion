@@ -45,7 +45,7 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 | 项目 | 结果 |
 | --- | --- |
 | 目录包体积 | `win-unpacked` 约 753MB |
-| NSIS 安装包 | `聚言 PolyChat Setup 1.0.0.exe` 约 201MB（含 blockmap） |
+| NSIS 安装包 | `polychat-setup-1.0.0.exe` 约 201MB（含 blockmap；ASCII 名与 latest.yml 一致） |
 | asarUnpack | `resources/app.asar.unpacked/node_modules/@lancedb/.../lancedb.win32-x64-msvc.node` 存在 |
 | 打包应用启动 | 可通过 `--user-data-dir=... --remote-debugging-port=...` 启动并连接 CDP |
 | LanceDB 加载 | `memoryVectorStats` 返回 `backend=lancedb`、`ready=true` |
@@ -55,6 +55,22 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 | 未验证 | 安装器实际安装/升级/卸载、代码签名、开始菜单/卸载项、回滚、无权限目录 |
 
 打包应用的 LanceDB 测试使用独立 userData，不触碰真实用户数据。
+
+## 3.5 · 在线更新
+
+- 运行时依赖：`electron-updater@6.6.2`；主进程暴露 `app-info` / `update-check` / `update-download` / `update-install` / `update-status`。
+- 更新源：electron-builder generic provider。发布时把以下文件放到同一静态目录：
+  - `latest.yml`
+  - `polychat-setup-<version>.exe`
+  - `.exe.blockmap`
+- `build.artifactName` 固定为 ASCII `polychat-setup-${version}.${ext}`，避免中文产品名导致 latest.yml URL 对不上。
+- 正式版两种配置方式：
+  1. `POLYCHAT_UPDATE_URL=https://你的源/polychat/` 环境变量（main 读取）；
+  2. 构建时 `--config.publish.provider=generic --config.publish.url=...` 生成 `app-update.yml`。
+- 未内置 feed 时「关于聚言」显示管理员更新源输入；开发版可临时检查。开发模式默认拒绝执行更新，打包版才启用。
+- 已验证：打包版 1.0.0 对本地 HTTP feed（latest.yml 1.0.1）检查返回 `status=available`；未执行下载/安装。
+- 未签名安装包更新时 Windows 会提示风险；正式发布需代码签名。
+- 当前安装包 201MB；用户下载体验需考虑分发/CDN。
 
 ## 4 · 数据与升级
 

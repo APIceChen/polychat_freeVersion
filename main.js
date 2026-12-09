@@ -4,6 +4,9 @@ const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
 const { memoryPolicyCtx, canReadMemory, canWriteMemory } = require('./src/memory-policy.js');
+let autoUpdater = null;
+try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.warn('[update] electron-updater unavailable:', e.message); }
+const PKG = require('./package.json');
 
 const CLEAN_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -1335,6 +1338,67 @@ app.whenReady().then(() => {
     if (r.canceled || !r.filePath) return { ok: false };
     fs.writeFileSync(r.filePath, content, 'utf8');
     return { ok: true, path: r.filePath };
+  });
+
+  /* ---------------- 关于 / 在线更新 ---------------- */
+  const updateState = { status: 'idle', currentVersion: app.getVersion(), available: null, progress: null, error: '', feed: '' };
+  function updateEmit(patch) {
+    Object.assign(updateState, patch || {});
+    try { if (win && !win.isDestroyed()) win.webContents.send('update-state', updateState); } catch (_) {}
+    return updateState;
+  }
+  if (autoUpdater) {
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.allowPrerelease = false;
+    autoUpdater.on('checking-for-update', () => updateEmit({ status: 'checking', error: '', progress: null }));
+    autoUpdater.on('update-available', (info) => updateEmit({ status: 'available', available: { version: info.version, releaseDate: info.releaseDate || '' }, error: '', progress: null }));
+    autoUpdater.on('update-not-available', () => updateEmit({ status: 'none', available: null, error: '', progress: null }));
+    autoUpdater.on('error', (err) => updateEmit({ status: 'error', error: (err && (err.message || String(err))) || '更新检查失败', progress: null }));
+    autoUpdater.on('download-progress', (p) => updateEmit({ status: 'downloading', progress: { percent: Math.max(0, Math.min(100, Number(p.percent) || 0)), transferred: p.transferred, total: p.total, bytesPerSecond: p.bytesPerSecond } }));
+    autoUpdater.on('update-downloaded', (info) => updateEmit({ status: 'downloaded', available: { version: info.version, releaseDate: info.releaseDate || '' }, progress: { percent: 100 } }));
+  }
+  ipcMain.handle('app-info', () => ({
+    name: '聚言 PolyChat', productName: PKG.productName || '聚言 PolyChat', version: app.getVersion(),
+    appId: (PKG.build && PKG.build.appId) || 'com.polychat.desktop',
+    electron: process.versions.electron || '', chrome: process.versions.chrome || '', node: process.versions.node || '',
+    platform: process.platform, arch: process.arch, packaged: app.isPackaged,
+    userData: app.getPath('userData'), updateFeed: process.env.POLYCHAT_UPDATE_URL || '',
+    buildCommit: process.env.POLYCHAT_BUILD_COMMIT || ''
+  }));
+  ipcMain.handle('open-user-data', () => shell.openPath(app.getPath('userData')));
+  ipcMain.handle('update-status', () => updateState);
+  ipcMain.handle('update-check', async (event, payload) => {
+    if (!autoUpdater) return { ok: false, error: '更新组件不可用（electron-updater 未加载）', state: updateEmit({ status: 'error', error: '更新组件不可用' }) };
+    const feed = String((payload && payload.feedUrl) || process.env.POLYCHAT_UPDATE_URL || '').trim();
+    if (feed) {
+      if (!/^https?:\/\//i.test(feed)) return { ok: false, error: '更新源必须是 http(s) URL', state: updateEmit({ status: 'error', error: '更新源必须是 http(s) URL' }) };
+      try { autoUpdater.setFeedURL({ provider: 'generic', url: feed.replace(/\/+$/, '') }); } catch (e) { return { ok: false, error: e.message, state: updateEmit({ status: 'error', error: e.message }) }; }
+      updateEmit({ feed, status: 'checking', error: '', progress: null });
+    } else {
+      const embedded = path.join(process.resourcesPath || '', 'app-update.yml');
+      if (!fs.existsSync(embedded)) return { ok: false, error: '未配置更新源：请在关于页填写，或构建时设置 publish URL', state: updateEmit({ status: 'error', error: '未配置更新源' }) };
+    }
+    if (!app.isPackaged && process.env.POLYCHAT_ALLOW_DEV_UPDATE !== '1') {
+      return { ok: false, error: '开发模式不执行在线更新；请使用打包版，或设置 POLYCHAT_ALLOW_DEV_UPDATE=1', state: updateEmit({ status: 'error', error: '开发模式不执行在线更新' }) };
+    }
+    try {
+      await autoUpdater.checkForUpdates();
+      return { ok: true, state: updateState };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e), state: updateEmit({ status: 'error', error: e.message || String(e) }) };
+    }
+  });
+  ipcMain.handle('update-download', async () => {
+    if (!autoUpdater) return { ok: false, error: '更新组件不可用' };
+    if (updateState.status !== 'available') return { ok: false, error: '当前没有可下载的更新' };
+    try { await autoUpdater.downloadUpdate(); return { ok: true, state: updateState }; }
+    catch (e) { return { ok: false, error: e.message || String(e), state: updateEmit({ status: 'error', error: e.message || String(e) }) }; }
+  });
+  ipcMain.handle('update-install', () => {
+    if (!autoUpdater || updateState.status !== 'downloaded') return { ok: false, error: '更新尚未下载完成' };
+    setImmediate(() => { try { autoUpdater.quitAndInstall(false, true); } catch (_) {} });
+    return { ok: true };
   });
 
   // 回复高保真 PNG：离屏 Chromium 用同一套 styles.css 渲染分享卡，capturePage 出图 → 原生剪贴板

@@ -16,7 +16,7 @@
 | [07-vector-testing.md](07-vector-testing.md) | 向量化可用性自动化：`npm run test:vector`、9 个 suite/132 项断言、基准阈值、故障注入、隔离与本轮修复 |
 | [08-vector-round-timing.md](08-vector-round-timing.md) | 每轮对话与向量化时机：发送前查询向量化、轮后不自动写库、显式保存后同步、逐条自动/手动，以及 UI/活动栏/MCP 的体现 |
 | [09-embedding-models.md](09-embedding-models.md) | Embedding 模型对比与 8GB 显存策略：nomic-embed-text 实测、bge-m3/bge-zh 对比脚本、错峰/回退 |
-| [10-packaging.md](10-packaging.md) | Windows 打包：electron-builder、asarUnpack LanceDB、NSIS 安装包、中文/空格路径验证、签名/升级待办 |
+| [10-packaging.md](10-packaging.md) | Windows 打包：electron-builder、asarUnpack LanceDB、NSIS 安装包、在线更新 feed、中文/空格路径验证、签名/升级待办 |
 
 ![记忆库界面](img/memory-library.png)
 

@@ -1990,3 +1990,43 @@ html[data-theme="light"] .ctx-menu { box-shadow: 0 18px 48px rgba(40, 55, 90, .2
 .ctx-ico { display: inline-flex; color: var(--faint); }
 .ctx-hint { font-size: 10px; color: var(--faint); }
 .ctx-sep { height: 1px; margin: 5px 6px; background: var(--line-soft); }
+
+/* ---- 账号身份卡（游客 / Gitea 登录） ---- */
+.acct-identity { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(120deg, rgba(109,139,255,.08), rgba(94,234,212,.04)), var(--surface-2); }
+.acct-identity.guest { background: var(--surface-2); }
+.acct-id-main { flex: 1; min-width: 220px; display: flex; align-items: center; gap: 10px; }
+.acct-id-avatar { width: 40px; height: 40px; flex: none; border-radius: 12px; display: grid; place-items: center; overflow: hidden; font-weight: 800; font-size: 16px; color: var(--faint); background: var(--overlay); border: 1px solid var(--line); }
+.acct-identity.guest .acct-id-avatar { color: var(--faint); }
+.acct-id-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.acct-id-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.acct-id-text b { font-size: 14px; color: var(--text); }
+.acct-id-text span { font-size: 10.5px; color: var(--faint); line-height: 1.5; word-break: break-all; }
+.acct-id-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.acct-guest-note { margin: 0 0 12px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 9px; background: rgba(245,184,61,.05); color: var(--dim); font-size: 10.5px; line-height: 1.55; }
+#acctScrim[data-auth="guest"] #acctCloud { display: none !important; }
+
+/* ---- 关于聚言 ---- */
+.tuner.about-modal { width: min(640px, 94vw); max-height: 90vh; overflow-y: auto; }
+.about-hero { display: flex; align-items: center; gap: 12px; margin: 2px 0 10px; }
+.about-mark { width: 56px; height: 56px; flex: none; border-radius: 16px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); }
+.about-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.about-title b { font-size: 18px; color: var(--text); }
+.about-title b span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.about-title > span { font-size: 10.5px; color: var(--faint); }
+.about-identity { margin: 0 0 12px; padding: 8px 11px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line-soft); font-size: 11.5px; color: var(--dim); }
+.about-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+.about-grid > div { min-width: 0; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--surface); display: flex; flex-direction: column; gap: 3px; }
+.about-grid > div.wide { grid-column: 1 / -1; }
+.about-grid span { font-size: 10px; color: var(--faint); }
+.about-grid b { font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about-grid b.mono { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+.about-update { margin: 0 0 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.about-update-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.about-update-head b { font-size: 12.5px; color: var(--text); }
+.about-update-note { margin: 0 0 8px; font-size: 10.5px; color: var(--faint); line-height: 1.55; }
+.about-feed { display: flex; gap: 6px; align-items: center; margin: 0 0 9px; flex-wrap: wrap; }
+.about-feed input { flex: 1; min-width: 180px; background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font-family: var(--mono); font-size: 10.5px; outline: none; }
+.about-feed input:focus { border-color: var(--teal); }
+.about-feed-hint { font-size: 10px; color: var(--faint); }
+.about-update-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.about-license { margin: 0 0 8px; font-size: 10px; color: var(--faint); line-height: 1.55; }

@@ -11,6 +11,13 @@ contextBridge.exposeInMainWorld('polychat', {
   clipboardImageSize: () => ipcRenderer.invoke('clipboard-image-size'),
   onGuestCrashed: (cb) => ipcRenderer.on('guest-crashed', (_e, id) => cb(id)),
   platform: process.platform,
+  appInfo: () => ipcRenderer.invoke('app-info'),
+  openUserData: () => ipcRenderer.invoke('open-user-data'),
+  updateStatus: () => ipcRenderer.invoke('update-status'),
+  updateCheck: (feedUrl) => ipcRenderer.invoke('update-check', { feedUrl }),
+  updateDownload: () => ipcRenderer.invoke('update-download'),
+  updateInstall: () => ipcRenderer.invoke('update-install'),
+  onUpdateState: (cb) => ipcRenderer.on('update-state', (_e, st) => cb(st)),
   // 持久化档案（主进程加密保险箱）
   profileLoadSync: () => ipcRenderer.sendSync('profile-load-sync'),
   profileSave: (payload) => ipcRenderer.invoke('profile-save', payload),

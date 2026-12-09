@@ -23,7 +23,7 @@
 
 | 文档 | 内容 | 适合谁 |
 | --- | --- | --- |
-| [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、本地大脑独立窗口（零站点对话 / 自动接管）、右键快捷菜单、顶栏收起/更多菜单、外观与主题（系统深浅 / 背景 / 自定义图片 / 阅读密度与字号）、站点品牌 Logo、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
+| [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、本地大脑独立窗口（零站点对话 / 自动接管）、右键快捷菜单、顶栏收起/更多菜单、游客/登录身份、关于与在线更新、外观与主题（系统深浅 / 背景 / 自定义图片 / 阅读密度与字号）、站点品牌 Logo、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
 | [02-ollama.md](02-ollama.md) | Ollama 本地部署：安装、启动、拉取两套基座（Qwen3 8B 主力 / Qwen2.5-Coder 7B 写代码）、GPU 验证；接入聚言"本地大脑"与 Hermes / OpenCode | 想零成本离线推理的用户 |
 | [03-hermes-opencode.md](03-hermes-opencode.md) | Hermes 与 OpenCode 基础操作；两者与聚言 MCP / 模型池、Ollama 本地模型、Qwen4 fallback / provider 的对接配置与验证 | 想把聚言挂进 Agent 平台的用户 |
 | [04-local-models.md](04-local-models.md) | **本地模型配置总览**：Ollama ↔ 聚言 / Hermes / OpenCode 的字段与配置片段；Open WebUI 图形界面的安装、启动、环境变量与 Windows 坑；令牌轮换、验证清单与地址表 | 要把本地模型接入所有平台的用户 |
@@ -36,6 +36,8 @@
 | --- | --- |
 | `img/polychat-main.png` | 聚言主界面（聚合对话 + 标签条 + 会话侧栏） |
 | `img/polychat-topbar-more.png` | 顶栏收起后的「更多功能」菜单（账号 / 记忆库 / 治理 / 接力 / 导出 / 清空） |
+| `img/polychat-account-guest.png` | 账号与同步 · 游客身份卡（登录 Gitea / 云备份限制） |
+| `img/polychat-about.png` | 关于聚言（版本、AppID、运行环境、身份、在线更新） |
 | `img/polychat-main-light.png` | 浅色主题下的聚言主界面（极光背景、单会话示例） |
 | `img/polychat-appearance-card-light.png` | 外观卡特写（浅色，主题/背景/阅读/字号与说明） |
 | `img/polychat-appearance-card-dark.png` | 外观卡特写（深色，主题/背景/阅读/字号与说明） |

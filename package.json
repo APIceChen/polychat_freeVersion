@@ -21,7 +21,8 @@
   "dependencies": {
     "@lancedb/lancedb": "0.42.1",
     "@lancedb/lancedb-win32-x64-msvc": "0.42.1",
-    "apache-arrow": "21.2.0"
+    "apache-arrow": "21.2.0",
+    "electron-updater": "6.6.2"
   },
   "build": {
     "appId": "com.polychat.desktop",
@@ -61,7 +62,8 @@
       ],
       "signAndEditExecutable": false
     },
-    "electronDist": "node_modules/electron/dist"
+    "electronDist": "node_modules/electron/dist",
+    "artifactName": "polychat-setup-${version}.${ext}"
   },
   "author": "PolyChat"
 }
