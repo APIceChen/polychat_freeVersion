@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
+const { memoryPolicyCtx, canReadMemory, canWriteMemory } = require('./src/memory-policy.js');
 
 const CLEAN_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -615,6 +616,7 @@ const legacyMcpFile = () => path.join(app.getPath('userData'), 'mcp.vault');
 const legacyMemoryVecFile = () => path.join(app.getPath('userData'), 'memory-vectors.json');
 const memoryVecFile = () => path.join(accountRoot(), 'memory-vectors.json');   // S4：记忆向量派生索引（不进 profile / localStorage）
 const memoryLanceDir = () => path.join(accountRoot(), 'private.lance');
+const memorySharedLanceDir = (tenantId) => path.join(accountRoot(), 'tenants', String(tenantId || 'local'), 'shared.lance');
 function migrateLegacyVectorFile() {
   try {
     // 旧根目录向量没有 accountId，不能安全判断归属；只迁给匿名 local，登录账号从 pc.memory 重建。
@@ -1227,8 +1229,14 @@ class LanceVectorStore {
     const limit = Math.max(1, Math.min(20, Number(o.limit) || 8));
     const rows = await this.table.vectorSearch(qvec).distanceType('cosine').where(filter).limit(Math.max(limit * 4, 24)).toArray();
     const wantTags = Array.isArray(o.tags) ? o.tags.map((t) => String(t).toLowerCase()) : [];
+    const pctx = o.context ? memoryPolicyCtx(o.context) : null;
     const hits = [];
     for (const r of rows) {
+      if (pctx && !canReadMemory({
+        tenantId: String(r.tenantId || 'local'), accountId: String(r.accountId || 'local'),
+        ownerId: String(r.ownerId || r.accountId || 'local'), visibility: String(r.visibility || 'private'),
+        sharedWith: vecParseList(r.sharedWith)
+      }, pctx)) continue;
       const tags = vecParseList(r.tags);
       if (wantTags.length && !wantTags.every((t) => tags.some((x) => String(x).toLowerCase() === t))) continue;
       if (o.since && Number(r.updatedAt || 0) < Number(o.since)) continue;
@@ -1241,13 +1249,13 @@ class LanceVectorStore {
   async stats() {
     await this.open();
     const count = this.table ? await this.table.countRows() : 0;
-    return { backend: 'lancedb', ready: true, count, model: String(this.meta.model || ''), dim: Number(this.meta.dim || 0), path: this.dir };
+    return { backend: 'lancedb', ready: true, count, model: String(this.meta.model || ''), dim: Number(this.meta.dim || 0), path: this.dir, sharedPath: memorySharedLanceDir('local') };
   }
 }
 const lanceStore = new LanceVectorStore();
 function vecFilter(accountId, opts) {
   const o = opts || {};
-  const c = ["accountId = '" + vecSqlLit(accountId) + "'", "tenantId = 'local'", "visibility = 'private'"];
+  const c = ["tenantId = 'local'", "(accountId = '" + vecSqlLit(accountId) + "' OR visibility = 'tenant' OR visibility = 'shared')"];
   if (o.scope === 'global') c.push("scope = 'global'");
   else if (o.scope === 'session') {
     if (o.sid) c.push("(scope = 'global' OR (scope = 'session' AND sid = '" + vecSqlLit(o.sid) + "'))");
@@ -1259,7 +1267,8 @@ async function lanceSync(payload) {
   const p = payload || {}, cfg = p.cfg || {}, ctx = accessContext('ui');
   const records = (Array.isArray(p.records) ? p.records : [])
     .filter((r) => r && r.hash && !r.draft)
-    .map((r) => Object.assign({}, r, { accountId: ctx.accountId, tenantId: ctx.tenantId, ownerId: r.ownerId || ctx.accountId, visibility: r.visibility || 'private' }));
+    .map((r) => Object.assign({}, r, { accountId: ctx.accountId, tenantId: ctx.tenantId, ownerId: r.ownerId || ctx.accountId, visibility: r.visibility || 'private' }))
+    .filter((r) => canWriteMemory(r, ctx));
   try {
     await lanceStore.open();
     if (cfg.model && lanceStore.meta.model && lanceStore.meta.model !== String(cfg.model)) await lanceStore.clearTable();
@@ -1288,7 +1297,7 @@ async function lanceSearch(payload) {
     if (!lanceStore.table) return { ok: true, total: 0, items: [], stats: await lanceStore.stats() };
     const emb = await embedTexts({ baseURL: cfg.baseURL, model: cfg.model, input: [String(p.query || '')], timeoutMs: 60000 });
     if (!emb.ok) return { ok: false, reason: 'embedding-failed', error: emb.error || 'embedding 失败' };
-    const res = await lanceStore.search(emb.vectors[0], vecFilter(ctx.accountId, o), o);
+    const res = await lanceStore.search(emb.vectors[0], vecFilter(ctx.accountId, o), Object.assign({}, o, { context: ctx }));
     return { ok: true, total: res.total, items: res.items, stats: await lanceStore.stats() };
   } catch (e) {
     return { ok: false, reason: 'lancedb-unavailable', error: e.message || String(e) };
@@ -1313,11 +1322,15 @@ app.whenReady().then(() => {
     callback(allow.has(permission));
   });
 
-  ipcMain.handle('export-chat', async (event, { defaultName, content }) => {
+  ipcMain.handle('export-chat', async (event, { defaultName, content, title, filters } = {}) => {
+    const ext = path.extname(String(defaultName || '')).slice(1).toLowerCase();
+    const fs2 = Array.isArray(filters) && filters.length ? filters : (ext === 'json'
+      ? [{ name: 'JSON', extensions: ['json'] }]
+      : [{ name: 'Markdown', extensions: ['md'] }, { name: '纯文本', extensions: ['txt'] }]);
     const r = await dialog.showSaveDialog(win, {
-      title: '导出聚合对话',
+      title: title || (ext === 'json' ? '导出 JSON' : '导出 Markdown'),
       defaultPath: defaultName || 'polychat-对话.md',
-      filters: [{ name: 'Markdown', extensions: ['md'] }, { name: '纯文本', extensions: ['txt'] }]
+      filters: fs2
     });
     if (r.canceled || !r.filePath) return { ok: false };
     fs.writeFileSync(r.filePath, content, 'utf8');

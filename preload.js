@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('polychat', {
-  exportChat: (defaultName, content) => ipcRenderer.invoke('export-chat', { defaultName, content }),
+  exportChat: (defaultName, content, opts) => ipcRenderer.invoke('export-chat', Object.assign({ defaultName, content }, opts || {})),
   openGuestDevTools: (id) => ipcRenderer.invoke('open-devtools-guest', id),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   clipboardWrite: (text) => ipcRenderer.invoke('clipboard-write', text),

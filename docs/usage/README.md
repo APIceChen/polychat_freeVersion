@@ -28,7 +28,7 @@
 | [03-hermes-opencode.md](03-hermes-opencode.md) | Hermes 与 OpenCode 基础操作；两者与聚言 MCP / 模型池、Ollama 本地模型、Qwen4 fallback / provider 的对接配置与验证 | 想把聚言挂进 Agent 平台的用户 |
 | [04-local-models.md](04-local-models.md) | **本地模型配置总览**：Ollama ↔ 聚言 / Hermes / OpenCode 的字段与配置片段；Open WebUI 图形界面的安装、启动、环境变量与 Windows 坑；令牌轮换、验证清单与地址表 | 要把本地模型接入所有平台的用户 |
 | [05-qwen4-strata.md](05-qwen4-strata.md) | **Qwen4-35B 本地部署**：Strata / q4-lite 安装、Compact + PLE + MTP 模型文件、项目内路径与 ASCII 联接、8K 启动与测速、暂停释放显存、聚言 / Hermes / OpenCode / Open WebUI 对接、24GB 内存下的降级与常见坑 | 想在 8GB 显存上跑 35B MoE 的用户 |
-| [06-memory.md](06-memory.md) | **记忆库使用指南**：新建/编辑/搜索、会话关联、自动关联逐条/批量选择、三种注入方式、回复卡存入记忆库、向量检索、MCP 记忆工具、数据与隐私 | 所有使用记忆库的用户 |
+| [06-memory.md](06-memory.md) | **记忆库使用指南**：新建/编辑/搜索、会话关联、自动关联逐条/批量选择、导入导出/重复整理/孤儿修复、三种注入方式、回复卡存入记忆库、向量检索与 8GB 模型选择、MCP 记忆工具、数据与隐私 | 所有使用记忆库的用户 |
 
 截图索引（均位于 [img/](img/)，已脱敏：令牌、账号邮箱等一律掩码）：
 

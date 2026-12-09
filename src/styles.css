@@ -1623,6 +1623,11 @@ html[data-theme="light"] .rcard-body { color: var(--text); }
 .mem-auto:hover { border-color: var(--faint); }
 .mem-item.auto-off b { color: var(--dim); }
 .mem-new { width: 100%; justify-content: center; margin-bottom: 10px; }
+.mem-io-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.mem-io-row .btn { justify-content: center; padding: 5px 6px; font-size: 10.5px; }
+.mem-orphan { margin: 0 0 8px; padding: 7px 9px; border: 1px dashed rgba(245, 184, 61, .45); border-radius: 8px; background: rgba(245, 184, 61, .07); color: var(--warn); font-size: 10.5px; line-height: 1.5; }
+.mem-item.orphan .mem-item-meta { color: var(--warn); }
+.mem-item.orphan b::after { content: " · 孤儿"; color: var(--warn); font-size: 10px; font-weight: 500; }
 .mem-list { flex: 1; min-height: 110px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 3px; }
 .mem-list::-webkit-scrollbar { width: 8px; }
 .mem-list::-webkit-scrollbar-thumb { background: linear-gradient(180deg, #8a2f9e, #3556d4); border-radius: 8px; border: none; }

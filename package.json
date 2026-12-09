@@ -9,14 +9,59 @@
   },
   "scripts": {
     "start": "electron .",
-    "test:vector": "node test/vector-suite.mjs"
+    "test:vector": "node test/vector-suite.mjs",
+    "pack:dir": "electron-builder --win --x64 --dir",
+    "dist:win": "electron-builder --win nsis --x64",
+    "test:embed": "node test/embed-bench.mjs"
   },
   "devDependencies": {
-    "electron": "45.6.1"
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
   },
   "dependencies": {
     "@lancedb/lancedb": "0.42.1",
     "@lancedb/lancedb-win32-x64-msvc": "0.42.1",
     "apache-arrow": "21.2.0"
-  }
+  },
+  "build": {
+    "appId": "com.polychat.desktop",
+    "productName": "聚言 PolyChat",
+    "directories": {
+      "output": "dist"
+    },
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/@lancedb/**",
+      "node_modules/apache-arrow/**"
+    ],
+    "npmRebuild": false,
+    "compression": "normal",
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "src/**/*",
+      "node_modules/**/*",
+      "!models/**",
+      "!test/**",
+      "!test-external/**",
+      "!docs/**",
+      "!dist/**",
+      "!**/*.map",
+      "!**/.tmp*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "electronDist": "node_modules/electron/dist"
+  },
+  "author": "PolyChat"
 }

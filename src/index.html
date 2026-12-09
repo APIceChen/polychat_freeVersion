@@ -858,6 +858,13 @@
             <span class="mem-auto-summary" id="memAutoSummary">—</span>
           </div>
           <button class="btn primary small mem-new" id="memNew">＋ 新建记忆</button>
+          <div class="mem-io-row">
+            <button class="btn ghost small" id="memExportJson" title="导出 JSON（标题/正文/标签/关联/自动关联）">导出 JSON</button>
+            <button class="btn ghost small" id="memExportMd" title="导出 Markdown，便于阅读/迁移">导出 MD</button>
+            <button class="btn ghost small" id="memImportBtn" title="导入 JSON，按标题+正文去重">导入 JSON</button>
+            <button class="btn ghost small" id="memTidy" title="合并标题+正文重复的条目">整理重复</button>
+            <input type="file" id="memImportFile" accept=".json,application/json" hidden>
+          </div>
           <div class="mem-list" id="memList"></div>
         </div>
       </div>
@@ -879,6 +886,7 @@
             </label>
             <span class="mem-auto-hint">关闭后只保留在记忆库，不进入后续对话上下文；手动「注入 Agent 目标」不受影响。</span>
           </div>
+          <p class="mem-orphan" id="memOrphanNote" hidden>关联会话已被删除；保存时会自动转为全局记忆（不关联任何会话）。</p>
           <div class="relay-actions">
             <button class="pbtn" id="memCopy">复制</button>
             <button class="pbtn" id="memInject">注入 Agent 目标</button>
@@ -890,7 +898,8 @@
             <label class="switch" title="启用后使用本地 Ollama embedding 做语义补充检索；失败自动回退关键词">
               <input type="checkbox" id="memVecToggle"><i></i><span>向量检索</span>
             </label>
-            <input id="memVecModel" placeholder="nomic-embed-text" title="Ollama embedding 模型名">
+            <input id="memVecModel" list="memVecModels" placeholder="nomic-embed-text" title="Ollama embedding 模型名；8GB 显存建议 nomic-embed-text，bge-m3 需先停 8B/Qwen4 大模型">
+            <datalist id="memVecModels"><option value="nomic-embed-text">轻量 · 8GB 推荐</option><option value="bge-m3">中文强 · 体积大</option><option value="bge-zh">中文专用 · 需已安装</option></datalist>
             <span id="memVecStatus" class="mem-vec-status">未启用</span>
           </div>
           <p class="relay-note" id="memNote">保存后条目写入本机加密档案。只有「参与自动关联」的条目会进入聚合/Agent/Harness 的自动上下文；关闭后仍保留在记忆库，可手动搜索或「注入 Agent 目标」。聚合栏「关联记忆」控制本轮是否自动检索。</p>
@@ -1018,6 +1027,7 @@
 <script src="lifecycle.js"></script>
 <script src="relay.js"></script>
 <script src="memory-index.js"></script>
+<script src="memory-policy.js"></script>
 <script src="memory-vector.js"></script>
 <script src="memory.js"></script>
 <script src="backend.js"></script>

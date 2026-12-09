@@ -106,6 +106,119 @@
     }
   };
   const memSessionName = (sid) => (sessions.find((s) => s.id === sid) || {}).name || '';
+  const memIsOrphan = (m) => !!(m && m.sid && !sessions.some((s) => s.id === m.sid));
+  const memContentKey = (m) => String((m && m.title) || '').trim().toLowerCase() + '\n' + String((m && m.body) || '').trim().toLowerCase();
+  const memDupKey = (m) => memContentKey(m) + '\n' + String((m && m.sid) || '');
+  function buildMemoryExport(kind) {
+    const saved = memories.filter((m) => !m.draft).slice().sort((a, b) => memUpdatedAt(b) - memUpdatedAt(a));
+    if (kind === 'json') {
+      return JSON.stringify({
+        app: 'PolyChat', kind: 'memory', version: 1, exportedAt: new Date().toISOString(), count: saved.length,
+        memories: saved.map((m) => ({
+          title: m.title || '', body: m.body || '', tags: m.tags || [], sid: m.sid || '',
+          sessionName: m.sid ? (memSessionName(m.sid) || '(已删除会话)') : '',
+          autoInject: m.autoInject !== false, source: m.source || 'manual', ts: m.ts || 0, updatedAt: m.updatedAt || m.ts || 0
+        }))
+      }, null, 2);
+    }
+    const lines = ['# 聚言记忆库导出', '', '> 导出时间：' + new Date().toLocaleString('zh-CN') + ' · ' + saved.length + ' 条', ''];
+    saved.forEach((m, i) => {
+      lines.push('## ' + (i + 1) + '. ' + (m.title || '(无标题)'), '');
+      const meta = [];
+      if ((m.tags || []).length) meta.push('标签：' + m.tags.join('、'));
+      meta.push('关联：' + (m.sid ? (memSessionName(m.sid) || '会话已删除') : '全局'));
+      meta.push('自动关联：' + (m.autoInject !== false ? '是' : '否'));
+      if (m.updatedAt || m.ts) meta.push('更新：' + fmtTime(m.updatedAt || m.ts));
+      lines.push(meta.join(' · '), '', String(m.body || '').trim(), '', '---', '');
+    });
+    return lines.join('\n');
+  }
+  async function memExport(kind) {
+    const n = memories.filter((m) => !m.draft).length;
+    if (!n) { toast('记忆库为空，没有可导出的条目', 'warn'); return { ok: false, reason: 'empty' }; }
+    const content = buildMemoryExport(kind);
+    const ext = kind === 'json' ? 'json' : 'md';
+    const name = 'polychat-记忆库-' + new Date().toISOString().slice(0, 10) + '.' + ext;
+    try {
+      const res = await window.polychat.exportChat(name, content, {
+        title: kind === 'json' ? '导出记忆库 JSON' : '导出记忆库 Markdown',
+        filters: kind === 'json' ? [{ name: 'JSON', extensions: ['json'] }] : [{ name: 'Markdown', extensions: ['md'] }]
+      });
+      if (res && res.ok) toast('已导出 ' + n + ' 条记忆：' + res.path, 'ok');
+      return res || { ok: false };
+    } catch (e) { toast('导出失败：' + ((e && e.message) || String(e)), 'err'); return { ok: false, error: String(e) }; }
+  }
+  function importMemoryText(text) {
+    let data;
+    try { data = JSON.parse(String(text || '')); } catch (_) { throw new Error('不是有效的 JSON'); }
+    const arr = Array.isArray(data) ? data : (data && Array.isArray(data.memories) ? data.memories : null);
+    if (!arr) throw new Error('缺少 memories 数组');
+    if (arr.length > 5000) throw new Error('单次导入超过 5000 条，请拆分文件');
+    const existing = new Set(memories.filter((m) => !m.draft).map(memContentKey));
+    let added = 0, skipped = 0, invalid = 0;
+    const ids = [];
+    arr.forEach((raw) => {
+      const title = String((raw && raw.title) || '').trim();
+      const body = String((raw && raw.body) || '').trim();
+      if (!title && !body) { invalid++; return; }
+      const key = memContentKey({ title, body });
+      if (existing.has(key)) { skipped++; return; }
+      const ts = Date.now();
+      const sid = raw && raw.sid && sessions.some((s) => s.id === raw.sid) ? String(raw.sid) : '';
+      const m = memStamp({
+        id: 'm' + ts + Math.random().toString(36).slice(2, 6),
+        title: title || '(无标题)', body,
+        tags: Array.isArray(raw.tags) ? raw.tags.map(String).filter(Boolean).slice(0, 20) : [],
+        sid, ts, updatedAt: ts, source: 'import', autoInject: raw.autoInject !== false
+      });
+      m.hash = memHash(m);
+      memories.push(m); existing.add(key); added++; ids.push(m.id);
+    });
+    if (added) { persistMemory('import'); fillMemSessionSel(); memEditing = ids[0]; loadMemEditor(); paintMemoryList(); }
+    return { added, skipped, invalid, ids, total: memories.filter((m) => !m.draft).length };
+  }
+  function memImportFile(file) {
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) { toast('导入文件超过 4MB，请拆分后再试', 'err'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const r = importMemoryText(reader.result);
+        const extra = (r.skipped ? ' · 跳过重复 ' + r.skipped : '') + (r.invalid ? ' · 无效 ' + r.invalid : '');
+        toast('已导入 ' + r.added + ' 条记忆' + extra, r.added ? 'ok' : 'warn');
+      } catch (e) { toast('导入失败：' + ((e && e.message) || String(e)), 'err'); }
+    };
+    reader.onerror = () => toast('读取导入文件失败', 'err');
+    reader.readAsText(file);
+  }
+  function tidyMemories() {
+    const saved = memories.filter((m) => !m.draft);
+    const groups = new Map();
+    saved.forEach((m) => { const k = memDupKey(m); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(m); });
+    let removed = 0, mergedGroups = 0;
+    groups.forEach((list) => {
+      if (list.length < 2) return;
+      list.sort((a, b) => memUpdatedAt(b) - memUpdatedAt(a));
+      const keep = list[0];
+      const tags = new Set(keep.tags || []);
+      list.slice(1).forEach((dup) => { (dup.tags || []).forEach((t) => tags.add(t)); keep.autoInject = keep.autoInject !== false || dup.autoInject !== false; });
+      keep.tags = [...tags];
+      keep.updatedAt = Date.now();
+      list.slice(1).forEach((dup) => { const i = memories.indexOf(dup); if (i >= 0) { memories.splice(i, 1); removed++; } });
+      mergedGroups++;
+    });
+    const orphans = memories.filter(memIsOrphan).length;
+    if (!removed) {
+      toast(orphans ? '没有重复条目；发现 ' + orphans + ' 条记忆的关联会话已删除' : '没有发现重复条目', orphans ? 'warn' : 'ok');
+      paintMemoryList();
+      return { removed: 0, mergedGroups: 0, orphans };
+    }
+    if (!persistMemory('memory-tidy')) { toast('整理未保存：本机存储写入失败', 'err'); return { removed: 0, error: 'persist' }; }
+    if (memEditing && !memories.some((m) => m.id === memEditing)) memEditing = memories.length ? memories[0].id : null;
+    loadMemEditor(); paintMemoryList();
+    toast('已合并 ' + removed + ' 条重复记忆' + (orphans ? '；另有 ' + orphans + ' 条关联会话已删除' : ''), 'ok');
+    return { removed, mergedGroups, orphans };
+  }
   function fillMemSessionSel() {
     $('#memSession').innerHTML = '<option value="">不关联会话</option>' + sessions.map((s) => '<option value="' + s.id + '">' + esc(s.name) + '</option>').join('');
   }
@@ -122,10 +235,10 @@
     }
     $('#memCount').textContent = memories.length;
     $('#memList').innerHTML = list.length ? list.map((m) => {
-      const auto = m.autoInject !== false;
-      return '<button class="mem-item' + (m.id === memEditing ? ' on' : '') + (auto ? '' : ' auto-off') + '" data-mem="' + m.id + '">' +
+      const auto = m.autoInject !== false, orphan = memIsOrphan(m);
+      return '<button class="mem-item' + (m.id === memEditing ? ' on' : '') + (auto ? '' : ' auto-off') + (orphan ? ' orphan' : '') + '" data-mem="' + m.id + '">' +
       '<b>' + esc(m.title || (m.draft ? '新记忆 · 未保存' : '(无标题)')) + '</b>' +
-      '<span class="mem-item-meta">' + (m.draft ? '草稿 · ' : '') + (m.sid ? esc(memSessionName(m.sid)) : '未关联') + ' · ' + fmtTime(m.updatedAt || m.ts) + '</span>' +
+      '<span class="mem-item-meta">' + (m.draft ? '草稿 · ' : '') + (m.sid ? esc(memSessionName(m.sid) || '会话已删除') : '未关联') + ' · ' + fmtTime(m.updatedAt || m.ts) + '</span>' +
       (m.draft ? '' : '<span class="mem-auto' + (auto ? ' on' : '') + '" data-memauto="' + m.id + '" role="switch" aria-checked="' + (auto ? 'true' : 'false') + '" title="' + (auto ? '参与聚合/Agent 自动关联；点击改为仅手动' : '仅手动：不进入自动关联；点击改为自动') + '">' + (auto ? '自动' : '手动') + '</span>') +
       ((m.tags || []).length ? '<span class="mem-tags">' + m.tags.map((t) => '<i>' + esc(t) + '</i>').join('') + '</span>' : '') +
       '</button>';
@@ -152,6 +265,7 @@
     $('#memTags').value = (m.tags || []).join(', ');
     $('#memSession').value = m.sid || '';
     if ($('#memAutoInject')) $('#memAutoInject').checked = m.autoInject !== false;
+    if ($('#memOrphanNote')) $('#memOrphanNote').hidden = !memIsOrphan(m);
   }
   function openMemory() {
     pruneMemDrafts();
@@ -175,7 +289,7 @@
     const prev = { ...m, tags: (m.tags || []).slice() };
     m.title = title || '(无标题)'; m.body = body; delete m.draft;
     m.tags = $('#memTags').value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-    m.sid = $('#memSession').value || ''; m.ts = Date.now(); m.updatedAt = m.ts; m.source = m.source || 'manual';
+    m.sid = $('#memSession').value || ''; if (m.sid && !memSessionName(m.sid)) m.sid = ''; m.ts = Date.now(); m.updatedAt = m.ts; m.source = m.source || 'manual';
     m.autoInject = $('#memAutoInject') ? !!$('#memAutoInject').checked : (m.autoInject !== false);
     memStamp(m); m.hash = memHash(m);
     if (!persistMemory('memory-edit')) {
@@ -318,7 +432,8 @@
     else if (scope === 'session') { opts.scope = 'session'; opts.sid = sid; }
     else { opts.scope = 'session'; opts.sid = sid; opts.includeGlobal = true; } // current
     const aid = ctx && ctx.accountId ? String(ctx.accountId) : '';
-    const allowed = (m) => !aid || String((m && m.accountId) || 'local') === aid;
+    const pctx = memoryPolicyCtx(ctx || { tenantId: TENANT_ID, accountId: ACCOUNT_ID });
+    const allowed = (m) => (typeof canReadMemory === 'function' ? canReadMemory(m, pctx) : (!aid || String((m && m.accountId) || 'local') === aid));
     const pool = memories.filter((m) => !m.draft && allowed(m));
     // 关键词候选：有 ctx 时只用当前账号的池，避免其他记录占 topK。
     const idx = aid ? new MemoryIndex(pool) : memoryIndex;
@@ -376,6 +491,9 @@
     const now = Date.now();
     const m = memStamp({ id: 'm' + now + Math.random().toString(36).slice(2, 6), title, body: text, tags, sid, ts: now, updatedAt: now, source: source || 'agent' }, ctx);
     m.hash = memHash(m);
+    if (typeof canWriteMemory === 'function' && !canWriteMemory(m, ctx || { tenantId: TENANT_ID, accountId: ACCOUNT_ID })) {
+      return { ok: false, code: 'forbidden', error: '当前身份无权写入该记忆作用域' };
+    }
     memories.push(m);
     if (!persistMemory('write:' + (source || 'agent'))) {
       memories.pop();
@@ -418,6 +536,11 @@
   $('#memSave').addEventListener('click', memSave);
   $('#memDelete').addEventListener('click', memDelete);
   $('#memInject').addEventListener('click', memInject);
+  $('#memExportJson').addEventListener('click', () => memExport('json'));
+  $('#memExportMd').addEventListener('click', () => memExport('md'));
+  $('#memImportBtn').addEventListener('click', () => $('#memImportFile').click());
+  $('#memImportFile').addEventListener('change', (e) => { memImportFile(e.target.files && e.target.files[0]); e.target.value = ''; });
+  $('#memTidy').addEventListener('click', () => tidyMemories());
   $('#memCopy').addEventListener('click', async () => {
     const m = memories.find((x) => x.id === memEditing);
     if (!m) return;

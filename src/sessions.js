@@ -30,6 +30,7 @@
   let activeSid = store.get('activeSession', sessions[0].id);
   if (!sessions.some((s) => s.id === activeSid)) activeSid = sessions[0].id;
   store.set('activeSession', activeSid);
+  let sessionNavSeq = 0;
   sessions.forEach((s) => { if (!Array.isArray(s.bindings)) s.bindings = []; });
   const activeSession = () => sessions.find((s) => s.id === activeSid) || sessions[0];
   history = activeSession().rounds || (activeSession().rounds = []);
@@ -101,7 +102,30 @@
     history = target.rounds || (target.rounds = []);
     reloadThread(); paintSessionBar(); paintSessionList(); paintAgBind(); paintBind();
     persistHistory(); // 写穿历史镜像：pc.history 必须始终与当前会话同源，否则重载/档案回灌会拿到旧会话的镜像
+    syncSessionBindings();
     toast('已切换到会话：' + target.name, 'ok');
+  }
+  /* 切换会话时只导航“已经打开”的关联站点；未打开的站点不自动连接，未关联的站点保持当前页。
+     sessionNavSeq 保证连续快速切换时旧导航不会继续循环。 */
+  function syncSessionBindings() {
+    const seq = ++sessionNavSeq;
+    if (sending) return;
+    const list = bindingsOf().filter((b) => b && b.url);
+    if (!list.length) return;
+    const open = list.filter((b) => RT[b.pid] && RT[b.pid].wv);
+    const closed = list.filter((b) => !(RT[b.pid] && RT[b.pid].wv));
+    if (!open.length) {
+      if (closed.length) toast('已切换会话；' + closed.length + ' 个关联站点尚未打开', 'warn', { label: '打开关联', fn: () => openBind(activeSid) });
+      return;
+    }
+    (async () => {
+      for (const b of open) {
+        if (seq !== sessionNavSeq || sending) return;
+        try { await ensureBindingNav(b.pid, b); } catch (_) { /* 单个站点导航失败不阻塞其它站点 */ }
+      }
+      if (seq !== sessionNavSeq || sending) return;
+      if (closed.length) toast('已切换会话；' + closed.length + ' 个关联站点尚未打开', 'warn', { label: '打开关联', fn: () => openBind(activeSid) });
+    })();
   }
   function newSessionAgg(name) {
     if (sending) { toast('上一轮仍在生成中，请稍候再新建会话', 'warn'); return; }
