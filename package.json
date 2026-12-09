@@ -12,7 +12,8 @@
     "test:vector": "node test/vector-suite.mjs",
     "pack:dir": "electron-builder --win --x64 --dir",
     "dist:win": "electron-builder --win nsis --x64",
-    "test:embed": "node test/embed-bench.mjs"
+    "test:embed": "node test/embed-bench.mjs",
+    "dist:publish": "electron-builder --win nsis --x64 --publish always"
   },
   "devDependencies": {
     "electron": "45.6.1",
@@ -63,7 +64,15 @@
       "signAndEditExecutable": false
     },
     "electronDist": "node_modules/electron/dist",
-    "artifactName": "polychat-setup-${version}.${ext}"
+    "artifactName": "polychat-setup-${version}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "APIceChen",
+        "repo": "polychat_releaseVersion",
+        "releaseType": "release"
+      }
+    ]
   },
   "author": "PolyChat"
 }

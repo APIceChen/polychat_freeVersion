@@ -38,6 +38,7 @@
       else if (s.status === 'downloaded') note.textContent = '更新已下载：' + aboutVersionText(s.available && s.available.version) + '，点「安装并重启」完成更新。';
       else if (s.status === 'error') note.textContent = '更新检查失败：' + (s.error || '未知错误');
       else if (s.status === 'checking') note.textContent = '正在检查更新源…';
+      else if (aboutInfo && aboutInfo.embeddedUpdate) note.textContent = '内置更新源：' + (aboutInfo.updateProvider === 'github' ? 'GitHub Releases' : 'generic feed') + '。点「检查更新」获取新版本。';
       else note.textContent = '检查更新需要配置更新源；开发版可在下方填写 generic feed，正式版由发布配置提供。';
     }
     const check = $('#aboutCheckUpdate'), dl = $('#aboutDownloadUpdate'), inst = $('#aboutInstallUpdate');
@@ -61,9 +62,10 @@
     if ($('#aboutCommit')) $('#aboutCommit').textContent = info.buildCommit || '未注入构建提交（可用 POLYCHAT_BUILD_COMMIT）';
     const dev = aboutDev();
     const hasFeed = !!String(info.updateFeed || store.get('updateFeed', '') || '').trim();
+    const embedded = !!info.embeddedUpdate;
     $$('.about-dev').forEach((el) => {
-      // 未内置更新源时，用户版也显示“管理员更新源”输入，否则检查更新永远无法配置
-      el.hidden = el.id === 'aboutFeedRow' ? !(dev || !hasFeed) : !dev;
+      // 已内置 GitHub/generic 源时用户版隐藏管理员输入；未内置时才暴露
+      el.hidden = el.id === 'aboutFeedRow' ? !(dev || (!hasFeed && !embedded)) : !dev;
     });
     if ($('#aboutFeed')) {
       const saved = String(store.get('updateFeed', '') || '');

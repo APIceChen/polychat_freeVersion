@@ -1358,14 +1358,27 @@ app.whenReady().then(() => {
     autoUpdater.on('download-progress', (p) => updateEmit({ status: 'downloading', progress: { percent: Math.max(0, Math.min(100, Number(p.percent) || 0)), transferred: p.transferred, total: p.total, bytesPerSecond: p.bytesPerSecond } }));
     autoUpdater.on('update-downloaded', (info) => updateEmit({ status: 'downloaded', available: { version: info.version, releaseDate: info.releaseDate || '' }, progress: { percent: 100 } }));
   }
-  ipcMain.handle('app-info', () => ({
-    name: '聚言 PolyChat', productName: PKG.productName || '聚言 PolyChat', version: app.getVersion(),
-    appId: (PKG.build && PKG.build.appId) || 'com.polychat.desktop',
-    electron: process.versions.electron || '', chrome: process.versions.chrome || '', node: process.versions.node || '',
-    platform: process.platform, arch: process.arch, packaged: app.isPackaged,
-    userData: app.getPath('userData'), updateFeed: process.env.POLYCHAT_UPDATE_URL || '',
-    buildCommit: process.env.POLYCHAT_BUILD_COMMIT || ''
-  }));
+  ipcMain.handle('app-info', () => {
+    const updateCfg = path.join(process.resourcesPath || '', 'app-update.yml');
+    let embeddedUpdate = false, updateProvider = '';
+    try {
+      embeddedUpdate = fs.existsSync(updateCfg);
+      if (embeddedUpdate) {
+        const y = fs.readFileSync(updateCfg, 'utf8');
+        if (/^provider:\s*github/m.test(y)) updateProvider = 'github';
+        else if (/^provider:\s*generic/m.test(y)) updateProvider = 'generic';
+        else updateProvider = 'custom';
+      }
+    } catch (_) {}
+    return {
+      name: '聚言 PolyChat', productName: PKG.productName || '聚言 PolyChat', version: app.getVersion(),
+      appId: (PKG.build && PKG.build.appId) || 'com.polychat.desktop',
+      electron: process.versions.electron || '', chrome: process.versions.chrome || '', node: process.versions.node || '',
+      platform: process.platform, arch: process.arch, packaged: app.isPackaged,
+      userData: app.getPath('userData'), updateFeed: process.env.POLYCHAT_UPDATE_URL || '',
+      embeddedUpdate, updateProvider, buildCommit: process.env.POLYCHAT_BUILD_COMMIT || ''
+    };
+  });
   ipcMain.handle('open-user-data', () => shell.openPath(app.getPath('userData')));
   ipcMain.handle('update-status', () => updateState);
   ipcMain.handle('update-check', async (event, payload) => {

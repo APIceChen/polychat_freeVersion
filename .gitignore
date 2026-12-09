@@ -5,6 +5,7 @@ out/
 build-out*/
 build-out*
 build-installer*/
+build-*/
 
 # 运行时沙箱与日志
 .pc-run/

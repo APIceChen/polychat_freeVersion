@@ -58,6 +58,14 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 
 ## 3.5 · 在线更新
 
+- 已配置 GitHub Releases：
+  - owner/repo：`APIceChen/polychat_releaseVersion`（Public）
+  - `package.json build.publish` 使用 `provider: github`
+  - `npm run dist:publish` 构建并上传
+  - 构建后 `resources/app-update.yml` 自动生成；客户端无需填 feed
+- 详细发版/回滚流程见 [11-github-releases.md](11-github-releases.md)。
+
+
 - 运行时依赖：`electron-updater@6.6.2`；主进程暴露 `app-info` / `update-check` / `update-download` / `update-install` / `update-status`。
 - 更新源：electron-builder generic provider。发布时把以下文件放到同一静态目录：
   - `latest.yml`
