@@ -1,15 +1,17 @@
 # 11 · GitHub Releases 发布与在线更新管理
 
-> 状态：已接入并发布首个基线（2026-12-09，v1.0.0）。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
+> 状态：已发布 v1.0.1 并完成 1.0.0 → 1.0.1 在线更新实测（2026-12-09/10）。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
 > 关联：[10-packaging.md](10-packaging.md) · [017 release todo](../todo/017-release-identity-update.md)
 
-## 0 · 已发布基线（2026-12-09）
+## 0 · 当前发布基线（v1.0.1）
 
-- Release：`https://github.com/APIceChen/polychat_releaseVersion/releases/tag/v1.0.0`
-- 资产：`polychat-setup-1.0.0.exe`（约 201MB）、`.blockmap`、`latest.yml`
-- 状态：Published（非 Draft / 非 Pre-release）
-- 打包版内置 `app-update.yml`，真实检查 GitHub Release 返回 `status=none`（当前已是最新），无 Token、无额外更新源配置。
-- 首次分发使用这个 1.0.0 作为基线；之后升版本发 1.0.1，客户端即可在线更新。
+- Release：`https://github.com/APIceChen/polychat_releaseVersion/releases/tag/v1.0.1`
+- 资产：`polychat-setup-1.0.1.exe`（210,979,018 字节，约 201MB）、`.exe.blockmap`（221,411 字节）、`latest.yml`
+- 状态：Published（非 Draft / 非 Pre-release）；Release ID 476020255。
+- 1.0.1 包含新品牌图标（人/河流/星辰合一）、对话状态图标切换动画、关于页手动更新源与开发版检查。
+- 打包版内置 `app-update.yml`，检查 GitHub Release 返回 `status=none`（已是最新），无 Token、无额外更新源配置。
+- 实测链路：1.0.0 打包版检查到 1.0.1 → 下载完成（缓存文件字节数与资产一致）→ 安装重启 → 安装目录 ProductVersion `1.0.1.0`、FileVersion `1.0.1`；新版检查更新返回 `none`。
+- 1.0.0 仍保留为上一版基线，便于回滚和旧版验证。
 
 ## 1 · 仓库分工
 
@@ -97,7 +99,9 @@ electron-builder 会：
 npm run dist:win
 ```
 
-然后在 Release 仓库创建 Release，手动上传：
+本次 1.0.1 即遇到 electron-builder 自动发布 422（Release 已由重试创建、只剩 blockmap 占位）。处理方式：删除残缺资产，在已有 Release 上用 GitHub uploads API 依次补传 exe、blockmap、latest.yml，并核对 `latest.yml` 的版本、文件名、size 与 sha512。
+
+手动上传前在 Release 仓库创建/确认 Release，然后上传：
 
 ```text
 polychat-setup-1.0.1.exe
@@ -107,19 +111,27 @@ latest.yml
 
 Release 必须是 **Published**，不能是 Draft 或 Pre-release；否则客户端看不到。
 
-### 3.3 验证
+另：Windows 下 electron-builder 可能因杀毒/索引锁住 `app.asar` 报 EBUSY。改为输出到全新目录即可，例如：
 
-1. 安装上一版（例如 1.0.0，且该版本已带 `app-update.yml`）。
-2. 关于 → 检查更新 → 应出现 1.0.1。
+```bash
+npx electron-builder --win --x64 --config.directories.output=build-out-release2
+```
+
+### 3.3 验证（本次已执行）
+
+1. 安装 1.0.0（已内置 `app-update.yml`）。
+2. 关于 → 检查更新 → 出现 1.0.1。
 3. 下载 → 安装并重启 → 版本变为 1.0.1。
-4. 验证 `accounts/local` 中 profile、记忆、LanceDB、MCP 令牌、登录身份仍在。
-5. 在 GitHub Release 页面确认三个资产齐全，`latest.yml` 的版本/文件名/sha512 与安装包一致。
+4. 用独立 userData 启动新版本，确认 packaged、内置源、图标资源与关于页状态正常；账号数据目录未被安装器改写（仍位于 `app.getPath('userData')`）。
+5. 在 GitHub Release 页面确认三个资产齐全，`latest.yml` 的版本/文件名/size/sha512 与安装包一致。
+
+**尚未实测**：安装/卸载/重装对 `accounts/local` 的保留、开始菜单与卸载项、无权限目录、代码签名/SmartScreen。更新只验证了 1.0.0 → 1.0.1 这一条路径。
 
 ### 3.4 旧版本兼容
 
 - 在线更新只对**安装了带 `app-update.yml` 的版本**生效。
-- 如果用户安装的是更早的、未内置 GitHub 配置的 1.0.0，需要手动安装一次新的基线版本；从该基线之后才能自动更新。
-- 因此建议把第一个带 GitHub publish 配置的构建作为正式基线（例如 1.0.1）。
+- 如果用户安装的是更早的、未内置 GitHub 配置的构建，需要手动安装一次新的基线版本；从该基线之后才能自动更新。
+- 当前 1.0.0 与 1.0.1 均已内置配置，用户从 1.0.0 可自动升级到 1.0.1。
 
 ## 4 · 版本与回滚
 
@@ -134,7 +146,7 @@ Release 必须是 **Published**，不能是 Draft 或 Pre-release；否则客户
 
 - Release 仓库公开，任何人都能下载安装包；这正常，不要上传源码/密钥/模型。
 - `app.asar` 不是加密，安装包内仍包含应用 JS；不要依赖 asar 隐藏敏感逻辑。
-- v1.0.0 已发布资源使用旧 Electron 默认图标；新品牌图标（人/河流/星辰）从下一次构建起生效，建议以 1.0.1 发布，不能把新图标补丁直接覆盖旧版本资产。
+- v1.0.0 已发布资源仍是旧图标；v1.0.1 起使用新品牌图标（人/河流/星辰）。已发布版本不要覆盖资产，图标更新只能随新版本发布。
 - 代码签名证书当前暂缓；未签名安装包会触发 SmartScreen，正式发布建议 Authenticode 代码签名。
 - GitHub 在国内可能慢/不稳定；如目标用户主要在国内，后续再评估 CDN/对象存储，但那会需要域名与证书。
 - GitHub API 有速率限制；手动检查更新频率很低，正常使用足够。

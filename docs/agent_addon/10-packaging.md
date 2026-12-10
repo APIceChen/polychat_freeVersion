@@ -1,6 +1,6 @@
 # 10 · Windows 打包、asarUnpack 与安装包
 
-> 状态：目录包与 NSIS 安装包已构建并验证 LanceDB 原生模块；应用图标已接入（多尺寸 ICO + 顶栏/关于 UI）；代码签名暂缓，安装/升级/卸载/回滚仍待完成。日期：2026-12-09。
+> 状态：目录包与 NSIS 安装包已构建并验证 LanceDB 原生模块；应用图标已接入（多尺寸 ICO + 顶栏/关于 UI）；v1.0.1 已发布并完成 1.0.0 → 1.0.1 在线更新实测；代码签名暂缓，卸载/重装保留数据与旧版回滚仍待完成。日期：2026-12-10。
 > 关联：`package.json` · `docs/todo/011-lancedb-multitenant-vector.md` · `docs/agent_addon/06-lancedb-vector-store.md`
 
 ## 1 · 构建命令
@@ -49,14 +49,15 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 | 项目 | 结果 |
 | --- | --- |
 | 目录包体积 | `win-unpacked` 约 753MB |
-| NSIS 安装包 | `polychat-setup-1.0.0.exe` 约 201MB（含 blockmap；ASCII 名与 latest.yml 一致） |
+| NSIS 安装包 | v1.0.1：`polychat-setup-1.0.1.exe` 210,979,018 字节（约 201MB），另有 221,411 字节 blockmap；ASCII 名与 latest.yml 一致 |
 | asarUnpack | `resources/app.asar.unpacked/node_modules/@lancedb/.../lancedb.win32-x64-msvc.node` 存在 |
 | 打包应用启动 | 可通过 `--user-data-dir=... --remote-debugging-port=...` 启动并连接 CDP |
 | LanceDB 加载 | `memoryVectorStats` 返回 `backend=lancedb`、`ready=true` |
 | 数据目录 | `.../accounts/local/private.lance` 正常创建 |
 | 中文路径 + 空格 profile | 在 `test/.tmp packaged space` 下通过套件 53（10/10） |
 | 清空/重建向量 | 打包应用中 `memoryVectorClear` + reset 后回到 lancedb，未崩溃 |
-| 未验证 | 安装器实际安装/升级/卸载、代码签名、开始菜单/卸载项、回滚、无权限目录 |
+| 在线更新实测 | 1.0.0 检查到 1.0.1 → 下载 100%（缓存 210,979,018 字节）→ 安装重启；安装目录 ProductVersion `1.0.1.0`、FileVersion `1.0.1`；新版检查更新返回 `none` |
+| 未验证 | 卸载/重装是否保留数据、旧版本回滚、开始菜单/卸载项、无权限目录、代码签名/SmartScreen |
 
 打包应用的 LanceDB 测试使用独立 userData，不触碰真实用户数据。
 
@@ -71,7 +72,7 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
   - 窗口图标：`main.js` 的 `APP_ICON = src/brand-icon.ico`，并显式 `win.setIcon(APP_ICON)`；Windows 任务栏分组：`app.setAppUserModelId('com.polychat.desktop')`。
 - 验证：已构建目录包与 NSIS 安装包，PE 资源中均含 9 个 `RT_ICON`；安装包构建时提示 `no code signing certificate configured, signing is skipped`，图标资源仍正常写入。源启动的窗口图标也已提取验证为品牌图。
 - 注意：源启动早期使用 PNG 作为窗口图标时，Windows 会回退到 Electron 默认原子图标；改用 ICO + `setIcon` 后已修正。若任务栏仍显示旧图标，退出全部 PolyChat/Electron 进程后重开，或取消固定再固定以刷新缓存。
-- 注意：已经发布的 v1.0.0 资源仍是旧图标；新图标会随下一次构建/发布（建议 1.0.1）生效，不能只改本地文件。
+- 注意：v1.0.0 已发布资源仍是旧图标；v1.0.1 起安装包、快捷方式与运行时窗口均使用新品牌图标（人/河流/星辰）。已发布版本不可覆盖资产，图标变更随新版本生效。
 
 ## 3.6 · 在线更新
 
@@ -98,7 +99,7 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 - 打包版优先使用内置 `app-update.yml`；手动源会覆盖为 generic provider，可正常下载/安装；清除手动源后回到内置源。
 - 已验证：开发版对本地临时 feed（latest.yml 9.9.9）检查返回 `status=available`、`devProbe=true`，说明文案不含 feed 地址；用户版/开发版均显示自定义源输入。
 - 已验证：打包版 1.0.0 对本地 HTTP feed（latest.yml 1.0.1）检查返回 `status=available`；未执行下载/安装。
-- 未签名安装包更新时 Windows 会提示风险；正式发布需代码签名。
+- 已验证（真实链路，2026-12-10）：1.0.0 打包版对内置 GitHub 源检查到 1.0.1，下载、安装、重启后版本为 1.0.1；新版启动后检查返回 `none`。安装包未签名，Windows 会提示风险。
 - 当前安装包 201MB；用户下载体验需考虑分发/CDN。
 
 ## 4 · 数据与升级
