@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, safeStorage, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -14,7 +14,36 @@ const CLEAN_UA =
 
 let win = null;
 
+// 开发版专属能力（开发视图、原始 HTML、热刷新）只在源码运行启用；安装包（用户版）默认全部关闭。
+// 还需同时满足：已登录（非游客）且当前处于开发版视图。内部验证用户版形态可用 POLYCHAT_EDITION=user。
+const DEV_BUILD = !app.isPackaged && process.env.POLYCHAT_EDITION !== 'user';
+let devView = false;   // 渲染层上报：已登录 + 当前开发版视图
+function devActive() { return DEV_BUILD && devView; }
+
+// 开发热刷新：仅开发版启用；安装包不含 dev-reload.js，用户版形态也不加载。
+let devReload = null;
+if (DEV_BUILD) {
+  try { devReload = require('./dev-reload.js').createDevReload({ app, root: __dirname, getWin: () => win, isEnabled: devActive }); }
+  catch (e) { console.warn('[dev] 热刷新未启用：' + e.message); }
+}
+ipcMain.on('edition-info-sync', (event) => {
+  event.returnValue = {
+    devBuild: DEV_BUILD,
+    hotReload: !!devReload && process.env.POLYCHAT_DEV_WATCH !== '0'
+  };
+});
+ipcMain.handle('dev-view-set', (event, on) => {
+  devView = !!on && DEV_BUILD;
+  return devActive();
+});
+
 try { app.setAppUserModelId((PKG.build && PKG.build.appId) || 'com.polychat.desktop'); } catch (_) {}
+
+// 源码运行默认使用项目内独立档案，避免与安装版共用 userData。
+// 显式 --user-data-dir（测试/调试）或 POLYCHAT_USE_DEFAULT_USERDATA=1 时保持原行为。
+if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir') && process.env.POLYCHAT_USE_DEFAULT_USERDATA !== '1') {
+  try { app.setPath('userData', path.join(__dirname, '.pc-run', 'dev')); } catch (_) {}
+}
 
 /* ================= 持久化档案（主进程加密保险箱） =================
    渲染进程 localStorage 易被清空/受配额限制；这里以 userData 下的加密文件
@@ -576,6 +605,7 @@ function createWindow() {
   try { win.setIcon(APP_ICON); } catch (_) {}
   win.webContents.setUserAgent(CLEAN_UA);
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  if (devReload) devReload.installWindow(win);
 
   // Every embedded <webview> guest: clean UA, popup login windows share the same session.
   win.webContents.on('did-attach-webview', (event, guest) => {
@@ -1327,6 +1357,9 @@ ipcMain.on('account-id-sync', (event) => { event.returnValue = currentAccountId(
 
 // Permissions inside provider sessions (clipboard paste of images, media, notifications).
 app.whenReady().then(() => {
+  // 移除默认菜单：避免用户版仍能用 Ctrl+R / Ctrl+Shift+I 等菜单快捷键。
+  // 开发版的快捷键由 dev-reload.js 按开发视图状态自行注册。
+  try { Menu.setApplicationMenu(null); } catch (_) {}
   const allow = new Set(['clipboard-read', 'clipboard-sanitized-write', 'clipboard-write', 'media', 'notifications', 'fullscreen']);
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
     callback(allow.has(permission));
@@ -1382,6 +1415,7 @@ app.whenReady().then(() => {
       appId: (PKG.build && PKG.build.appId) || 'com.polychat.desktop',
       electron: process.versions.electron || '', chrome: process.versions.chrome || '', node: process.versions.node || '',
       platform: process.platform, arch: process.arch, packaged: app.isPackaged,
+      devEdition: DEV_BUILD, hotReload: !!devReload && process.env.POLYCHAT_DEV_WATCH !== '0',
       userData: app.getPath('userData'),
       embeddedUpdate, updateProvider, buildCommit: process.env.POLYCHAT_BUILD_COMMIT || ''
     };
@@ -1390,7 +1424,7 @@ app.whenReady().then(() => {
   ipcMain.handle('update-status', () => updateState);
   ipcMain.handle('update-check', async (event, payload) => {
     if (!autoUpdater) return { ok: false, error: '更新组件不可用（electron-updater 未加载）', state: updateEmit({ status: 'error', error: '更新组件不可用' }) };
-    const feed = String((payload && payload.feedUrl) || process.env.POLYCHAT_UPDATE_URL || '').trim();
+    const feed = String((payload && payload.feedUrl) || (app.isPackaged ? process.env.POLYCHAT_UPDATE_URL : '') || '').trim();
     const devProbe = !app.isPackaged && !!feed;
     updateState.devProbe = devProbe;
     if (feed) {
@@ -1399,7 +1433,9 @@ app.whenReady().then(() => {
       updateEmit({ feed, status: 'checking', error: '', progress: null });
     } else {
       const embedded = path.join(process.resourcesPath || '', 'app-update.yml');
-      if (!fs.existsSync(embedded)) return { ok: false, error: '未配置更新源：请在关于页填写自定义源，或使用打包版', state: updateEmit({ status: 'error', error: '未配置更新源' }) };
+      if (!fs.existsSync(embedded)) return { ok: false, error: app.isPackaged ? '未配置更新源：请在关于页填写自定义源' : '源码运行未设置更新源：请填写自定义源；下载与安装请使用安装包', state: updateEmit({ status: 'error', error: '未配置更新源' }) };
+      // 清除手动源后丢弃已缓存的 provider，重新读取内置 app-update.yml。
+      try { autoUpdater.clientPromise = null; } catch (_) {}
     }
     if (devProbe) {
       // 开发目录不做升级替换；仅允许手动填写源做版本检查（dev-app-update 模式）。
@@ -1414,14 +1450,14 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('update-download', async () => {
     if (!autoUpdater) return { ok: false, error: '更新组件不可用' };
-    if (updateState.devProbe) return { ok: false, error: '开发模式仅支持检查版本；请使用打包版下载安装' };
+    if (updateState.devProbe) return { ok: false, error: '源码运行仅支持检查版本；请使用安装包下载安装' };
     if (updateState.status !== 'available') return { ok: false, error: '当前没有可下载的更新' };
     try { await autoUpdater.downloadUpdate(); return { ok: true, state: updateState }; }
     catch (e) { return { ok: false, error: e.message || String(e), state: updateEmit({ status: 'error', error: e.message || String(e) }) }; }
   });
   ipcMain.handle('update-install', () => {
     if (!autoUpdater || updateState.status !== 'downloaded') return { ok: false, error: '更新尚未下载完成' };
-    if (updateState.devProbe) return { ok: false, error: '开发模式不执行安装；请使用打包版' };
+    if (updateState.devProbe) return { ok: false, error: '源码运行不执行安装；请使用安装包' };
     setImmediate(() => { try { autoUpdater.quitAndInstall(false, true); } catch (_) {} });
     return { ok: true };
   });
@@ -1582,10 +1618,15 @@ app.whenReady().then(() => {
     } catch (e) { return { ok: false, error: e.message }; }
   });
   ipcMain.handle('restart-app', () => { app.relaunch(); app.exit(0); });
+  // 仅自动化测试用：把按键送进窗口，走与真实键盘相同的 before-input-event 链路。
+  if (devReload && process.env.POLYCHAT_DEV_TEST === '1') {
+    ipcMain.handle('dev-test-key', (e, key, modifiers) => devReload.sendTestKey(String(key || ''), Array.isArray(modifiers) ? modifiers : []));
+  }
 
   // 011 S2：先把旧根 profile.vault / profile-<sub>.vault 迁入账号目录，再创建窗口。
   migrateLegacyProfile();
   createWindow();
+  if (devReload) devReload.start();
   // MCP/供给任一处于开启态，启动即恢复监听（端口候选重探）
   mcpEnsureCfg();
   if (mcpCfg.enabled || mcpCfg.supply) mcpStart().then((r) => { if (!r.ok) console.log('[mcp] 启动失败：' + r.error); });
@@ -1593,3 +1634,4 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => { if (devReload) devReload.dispose(); });

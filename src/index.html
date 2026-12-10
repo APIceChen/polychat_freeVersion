@@ -574,6 +574,24 @@
       <p class="acct-status-note">只监听 127.0.0.1；点击方块可展开对应配置。</p>
     </section>
 
+    <details class="acct-card" id="acctCardDevTools">
+      <summary>
+        <span class="acct-card-title">开发工具</span>
+        <span class="pill ok" id="devHotPill">热刷新已启用</span>
+        <span class="acct-card-brief">源码运行 · 仅开发版</span>
+        <span class="acct-caret" aria-hidden="true"></span>
+      </summary>
+      <div class="acct-card-body">
+        <p class="tuner-sub">保存 <code class="mono">src/</code> 下代码自动重载窗口；对话档案与站点登录会话保留，生成中的问答会等本轮结束后再刷新。</p>
+        <div class="dev-keys">
+          <span><kbd>Ctrl</kbd> + <kbd>R</kbd> / <kbd>F5</kbd><em>重载窗口</em></span>
+          <span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd><em>重启应用（改主进程后）</em></span>
+          <span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>I</kbd><em>开发者工具</em></span>
+        </div>
+        <p class="acct-path">回复卡片右键「复制站点原始 HTML」仅开发版可用；用户版不启用以上功能。</p>
+      </div>
+    </details>
+
     <details class="acct-card" id="acctCardAppearance" open>
       <summary>
         <span class="acct-card-title">外观</span>
@@ -990,7 +1008,7 @@
       <div><span>Node</span><b id="aboutNode">—</b></div>
       <div><span>Chromium</span><b id="aboutChrome">—</b></div>
       <div><span>平台</span><b id="aboutPlatform">—</b></div>
-      <div><span>运行形态</span><b id="aboutPackaged">—</b></div>
+      <div><span>安装形态</span><b id="aboutPackaged">—</b></div>
       <div class="wide about-dev" id="aboutDataRow"><span>数据目录</span><b class="mono" id="aboutDataDir">—</b></div>
       <div class="wide about-dev" id="aboutCommitRow"><span>构建</span><b class="mono" id="aboutCommit">—</b></div>
     </div>
@@ -999,9 +1017,9 @@
       <p class="about-update-note" id="aboutUpdateNote">正在读取更新状态…</p>
       <div class="about-feed" id="aboutFeedRow">
         <span class="about-feed-label">自定义更新源</span>
-        <input id="aboutFeed" placeholder="https://你的更新源/polychat/" spellcheck="false">
+        <input id="aboutFeed" placeholder="填写自定义更新源（可选）" spellcheck="false">
         <button class="btn ghost small" id="aboutFeedClear" hidden>清除</button>
-        <span class="about-feed-hint">可选，仅本机保存；需托管 latest.yml、安装包与 blockmap</span>
+        <span class="about-feed-hint">仅本机保存；需托管 latest.yml、安装包与 blockmap</span>
       </div>
       <div class="about-update-acts">
         <button class="btn ghost small" id="aboutCheckUpdate">检查更新</button>
@@ -1055,6 +1073,7 @@
   </div>
 </div>
 
+<script src="reply-render.js"></script>
 <script src="adapters/base.js"></script>
 <script src="adapters/site-deepseek.js"></script>
 <script src="adapters/site-kimi.js"></script>
@@ -1068,6 +1087,7 @@
 <script src="adapters.js"></script>
 <script src="core.js"></script>
 <script src="logos.js"></script>
+<script src="caps.js"></script>
 <script src="topbar.js"></script>
 <script src="appearance.js"></script>
 <script src="sessions.js"></script>

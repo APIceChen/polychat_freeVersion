@@ -58,6 +58,8 @@
     accountLinked = !!st.linked;
     paintIdentity(st);
     paintSaveBadge();
+    // 登录/退出会改变开发视图可用性：立即回收或恢复开发视图，并同步给主进程。
+    applyAcctMode();
     const box = $('#oauthState');
     if (st.linked) {
       box.innerHTML = '<div class="oauth-id">' +
@@ -157,19 +159,34 @@
     const sy = await window.polychat.giteaSyncStatus();
     if (sy.url) window.polychat.openExternal(sy.url);
   });
+  function pushDevView() {
+    try { window.polychat.devViewSet(devAvailable() && store.get('acctMode', 'user') === 'dev'); } catch (_) {}
+  }
   function applyAcctMode(mode) {
-    const m = mode || store.get('acctMode', 'user');
+    // 开发视图需要：开发版构建 + 已登录 + 用户主动切到开发版；游客/用户版一律强制 user。
+    const allowed = devAvailable();
+    const m = allowed ? (mode || store.get('acctMode', 'user')) : 'user';
     const scr = $('#acctScrim');
     if (!scr) return;
-    const devSelectors = ['#acctPath', '#mcpScope', '.mcp-details', '#recArchives', '#oauthRedirectVal', '#oauthRedirectCopy', '.acct-nested .adv'];
+    const modeBox = $('#acctMode');
+    if (modeBox) modeBox.hidden = !allowed;
+    const devSelectors = ['#acctPath', '#mcpScope', '.mcp-details', '#recArchives', '#oauthRedirectVal', '#oauthRedirectCopy', '.acct-nested .adv', '#acctCardDevTools'];
     document.querySelectorAll(devSelectors.join(',')).forEach((el) => el.classList.add('dev-only'));
+    const devCard = $('#acctCardDevTools');
+    if (devCard) devCard.hidden = !(allowed && HOT_RELOAD);
     scr.dataset.acctMode = m === 'dev' ? 'dev' : 'user';
     document.querySelectorAll('#acctMode [data-acctmode]').forEach((b) => b.classList.toggle('on', b.dataset.acctmode === scr.dataset.acctMode));
     const hint = $('#acctModeHint');
-    if (hint) hint.textContent = scr.dataset.acctMode === 'dev'
-      ? '开发版：显示端点作用域、本机路径、原始示例与 OAuth 高级配置。'
-      : '用户版隐藏路径、原始示例和高级设置；需要排障时切到开发版。';
-    store.set('acctMode', scr.dataset.acctMode);
+    if (hint) {
+      hint.hidden = !allowed;
+      hint.textContent = scr.dataset.acctMode === 'dev'
+        ? '开发版：显示端点作用域、本机路径、原始示例、开发工具与 OAuth 高级配置。'
+        : '用户版隐藏路径、原始示例和高级设置；需要排障时切到开发版。';
+    }
+    /* 未解锁（游客/用户版）时不写回偏好：避免登录前把开发版偏好冲掉；
+       解锁后仍按用户上次选择恢复（老用户重新登录可直接回到开发版）。 */
+    if (allowed) store.set('acctMode', scr.dataset.acctMode);
+    pushDevView();
   }
   document.querySelectorAll('#acctMode [data-acctmode]').forEach((b) => {
     b.addEventListener('click', () => applyAcctMode(b.dataset.acctmode));
@@ -288,6 +305,7 @@
     try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
     await window.polychat.oauthSignout();
     accountLinked = false;
+    applyAcctMode();
     toast('已退出登录；本机游客数据保留', 'ok');
     paintAccount(); paintRecord();
   }
@@ -304,4 +322,5 @@
     accountLinked = !!st.linked;
     paintIdentity(st);
     paintSaveBadge();
+    applyAcctMode();
   }).catch(() => {});

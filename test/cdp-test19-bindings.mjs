@@ -272,7 +272,7 @@ try { ws.close(); } catch (_) {}
 await connectCDP(); await sleep(2500);
 const fin = await ev(`(()=>{const D=window.PolyChatDebug;return JSON.stringify({rounds:D.getHistory().length,ui:document.querySelectorAll('#thread .round').length,sessions:D.getSessions().length,bindings:D.getBindings().length,mem:D.getMemories().length,joined:localStorage.getItem('pc.joined'),focused:localStorage.getItem('pc.focused')})})()`);
 const F = JSON.parse(fin);
-check('恢复后历史/会话/记忆/加入站点完好且关联还原', F.rounds === hist0 && F.ui === hist0 && F.sessions === sess0 && F.bindings === bind0 && F.mem === mem0 && F.joined === joined0 && F.focused === focused0, fin);
+check('恢复后历史/会话/记忆/加入站点完好且关联还原', F.rounds === hist0 && F.ui === hist0 && F.sessions === sess0 && F.bindings === bind0 && F.mem === mem0 && (F.joined || null) === (joined0 || null) && (F.focused || null) === (focused0 || null), fin);
 const pcRun = await ev(`window.polychat.harness.list({path:'.pc-run'})`);
 check('沙箱无残留运行脚本（空目录或不存在）', pcRun.ok ? (pcRun.entries || []).length === 0 : /ENOENT/.test(pcRun.error || ''), JSON.stringify(pcRun).slice(0, 120));
 console.log('==== ' + pass + ' passed, ' + fail + ' failed ====');

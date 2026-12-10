@@ -23,7 +23,7 @@
 
 | 文档 | 内容 | 适合谁 |
 | --- | --- | --- |
-| [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、本地大脑独立窗口（零站点对话 / 自动接管）、右键快捷菜单、顶栏收起/更多菜单、游客/登录身份、关于与在线更新、外观与主题（系统深浅 / 背景 / 自定义图片 / 阅读密度与字号）、站点品牌 Logo、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
+| [01-polychat.md](01-polychat.md) | 聚言本体操作：聚合对话、流式过程条与 Harness 时间线（分段说明 → 工具步 → 末尾终答、步骤折叠/待确认）、在网页里自己新开/切换会话与上下文补发、本地大脑独立窗口（零站点对话 / 自动接管）、右键快捷菜单、顶栏收起/更多菜单、游客/登录身份、账号视图（用户版 / 开发版）与开发热刷新、关于与在线更新、外观与主题（系统深浅 / 背景 / 自定义图片 / 阅读密度与字号）、站点品牌 Logo 与站点能力图标（文本 / 识图 / 生图 / 视频 / 联网 / 思考，需登录标注）、会话接力、记忆库、Agent 工作台、治理看板；**重点：如何把聚言作为 MCP Server / OpenAI 兼容供给接入其它工具** | 所有用户 |
 | [02-ollama.md](02-ollama.md) | Ollama 本地部署：安装、启动、拉取两套基座（Qwen3 8B 主力 / Qwen2.5-Coder 7B 写代码）、GPU 验证；接入聚言"本地大脑"与 Hermes / OpenCode | 想零成本离线推理的用户 |
 | [03-hermes-opencode.md](03-hermes-opencode.md) | Hermes 与 OpenCode 基础操作；两者与聚言 MCP / 模型池、Ollama 本地模型、Qwen4 fallback / provider 的对接配置与验证 | 想把聚言挂进 Agent 平台的用户 |
 | [04-local-models.md](04-local-models.md) | **本地模型配置总览**：Ollama ↔ 聚言 / Hermes / OpenCode 的字段与配置片段；Open WebUI 图形界面的安装、启动、环境变量与 Windows 坑；令牌轮换、验证清单与地址表 | 要把本地模型接入所有平台的用户 |
@@ -41,7 +41,8 @@
 | `img/polychat-main-light.png` | 浅色主题下的聚言主界面（极光背景、单会话示例） |
 | `img/polychat-appearance-card-light.png` | 外观卡特写（浅色，主题/背景/阅读/字号与说明） |
 | `img/polychat-appearance-card-dark.png` | 外观卡特写（深色，主题/背景/阅读/字号与说明） |
-| `img/polychat-provider-logos.png` | 链接窗口 · 站点品牌 Logo（DeepSeek / Kimi / 豆包 / 元宝 / 千问 / ChatGPT / Claude / Gemini / 演示 / 本地大脑） |
+| `img/polychat-provider-logos.png` | 链接窗口 · 站点品牌 Logo + 能力图标条（文本 / 识图 / 生图 / 视频 / 联网 / 思考 / 本地） |
+| `img/polychat-site-caps-tip.png` | 站点能力图标特写：豆包「图片生成 · 需登录」悬停 Tooltip 与锁标 |
 | `img/polychat-brain-window.png` | 本地大脑独立窗口（配置摘要 / 本机对话 / 发送区） |
 | `img/polychat-ctx-menu.png` | 回复卡右键快捷菜单 |
 | `img/polychat-acct-mcp.png` | 账号与同步 · 运行状态 + 本机服务卡片（MCP/供给开关、端点、令牌、示例） |
@@ -50,6 +51,14 @@
 | `img/polychat-acct-qwen4.png` | 模型后端卡片新增 Qwen4 35B 预设（Strata 8080、当前大脑摘要） |
 | `img/polychat-gov.png` | 治理看板（三桶账本、供给统计、站点健康、封禁复盘） |
 | `img/polychat-harness.png` | Agent 工作台（Harness 循环 timeline） |
+| `img/polychat-stream-live.png` | 生成中的回复卡：卡底流式过程条（已接收字数 / 用时） |
+| `img/polychat-hx-timeline.png` | Harness 时间线：分段说明 → 工具步 → 末尾终答块（工具步折叠为一行） |
+| `img/polychat-hx-fold.png` | 待确认步骤默认展开并高亮（批准 / 拒绝） |
+| `img/polychat-hx-fold-all.png` | 同一张时间线点「展开全部」后（参数与观察摊开） |
+| `img/polychat-web-newconv.png` | 网页侧新开会话后发送第二轮：提示「本轮已补发上一轮问答」 |
+| `img/polychat-web-reseed-site.png` | 站点窗口里实际注入的补发内容（上一轮问答 + 本轮问题） |
+| `img/polychat-acct-view-dev.png` | 账号与同步 · 开发版视图（视图切换器 + 开发工具卡） |
+| `img/polychat-acct-view-user.png` | 账号与同步 · 用户版视图（开发工具与开发字段全部隐藏） |
 | `img/hermes-chat.png` | Hermes Dashboard · Chat 页 |
 | `img/hermes-models.png` | Hermes Dashboard · Models 页 |
 | `img/hermes-mcp.png` | Hermes Dashboard · MCP 页（polychat 已连接） |

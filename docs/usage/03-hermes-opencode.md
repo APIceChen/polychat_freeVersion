@@ -240,7 +240,7 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 
 | 平台 | 地址 | 说明 |
 | --- | --- | --- |
-| 聚言 PolyChat | 桌面窗口（`启动聚言.bat`） | 本体；MCP / `/v1` 端口随本体启动 |
+| 聚言 PolyChat | 桌面窗口（`启动源码开发版.bat` / `启动已安装版.bat`） | 本体；MCP / `/v1` 端口随本体启动 |
 | Ollama Chat UI（Open WebUI） | <http://127.0.0.1:3000> | 图形化聊天；首次打开创建本地管理员 |
 | Hermes Dashboard | <http://127.0.0.1:9119> | 主模型走聚言 `polychat-web`，失败先回退 Qwen4，再回退 `qwen3:8b` |
 | OpenCode Web | <http://127.0.0.1:41730> | 模型下拉同时有 `polychat/polychat-web`、两个 `ollama/*` 与 `strata/Qwen4` |

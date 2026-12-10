@@ -127,8 +127,9 @@
         '</div>';
       const body = $('[data-role="rbody"]', card);
       const rst = $('[data-role="rst"]', card);
-      renderReplyBody(body, r);
+      renderReplyBody(body, r, pid);
       setRStatus(rst, r.status, p);
+      updateReplyLive(round, pid);
       card.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-ra]');
         const act = btn && btn.dataset.ra;
@@ -148,7 +149,7 @@
         e.preventDefault();
         const rNow = round.replies[pid] || {};
         const can = rNow.status === 'done' && !!rNow.text;
-        openCtxMenu(e.clientX, e.clientY, [
+        const menu = [
           { label: '复制回复文本', disabled: !rNow.text, fn: () => { navigator.clipboard.writeText(rNow.text || '').then(() => toast('已复制 ' + p.name + ' 的回复', 'ok')); } },
           { label: round.primary === pid ? '取消主回复' : '设为主回复', disabled: !can, fn: () => setPrimary(round, pid) },
           { label: card.classList.contains('expanded') ? '收起全文' : '展开全文', fn: () => { card.classList.toggle('expanded'); syncExpand(round, pid); } },
@@ -157,7 +158,16 @@
           { sep: true },
           { label: '重试这条回复', disabled: !!(RT[pid] && RT[pid].busy), fn: () => retryReply(round, pid) },
           { label: '送入 Agent 工作台', disabled: !can, fn: () => bridgeToAgent(round, pid) }
-        ]);
+        ];
+        // 开发版诊断：复制站点原始 HTML，便于逐站点更新响应选择器/渲染适配；游客/用户版不启用。
+        if (devAvailable() && store.get('acctMode', 'user') === 'dev') {
+          menu.push({ sep: true }, {
+            label: '复制站点原始 HTML',
+            disabled: !rNow.html,
+            fn: () => copyText(rNow.html || '').then(() => toast('已复制原始 HTML（' + p.name + ' · ' + (rNow.html || '').length + ' 字符）', 'ok')).catch(() => toast('复制失败：剪贴板不可用', 'warn'))
+          });
+        }
+        openCtxMenu(e.clientX, e.clientY, menu);
       });
       grid.appendChild(card);
       cardRefs[round.id][pid] = { card, body, rst };
@@ -177,14 +187,38 @@
     else if (status === 'stale') rst.innerHTML = '<span class="spin"></span>待更新';
     else rst.textContent = '✕ 失败';
   }
+  /* 流式过程条：等待/生成期间显示用时、已接收字数与站点进度，避免长回复看起来「卡住」。
+     Harness 静默轮（协议原文不上屏）同样更新，只是不渲染正文。 */
+  function updateReplyLive(round, pid) {
+    const refs = cardRefs[round.id] && cardRefs[round.id][pid];
+    if (!refs) return;
+    let el = refs.card.querySelector('.rcard-live');
+    const r = round.replies[pid] || {};
+    if (r.status !== 'streaming' && r.status !== 'queued') { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'rcard-live';
+      const foot = refs.card.querySelector('.rcard-foot');
+      if (foot) refs.card.insertBefore(el, foot); else refs.card.appendChild(el);
+    }
+    const lv = r.live || {};
+    const parts = [r.status === 'queued' ? '排队中' : '生成中'];
+    if (lv.chars) parts.push('已接收 ' + lv.chars + ' 字');
+    else if (r.status === 'streaming') parts.push('等待站点输出');
+    if (lv.ms) parts.push(Math.max(1, Math.round(lv.ms / 1000)) + 's');
+    if (lv.progress) parts.push(lv.progress);
+    el.innerHTML = '<i></i><span>' + esc(parts.join(' · ')) + '</span>' + (lv.quiet ? '<em>协议原文收敛后渲染</em>' : '');
+  }
+
   function updateReplyCard(round, pid) {
     const refs = cardRefs[round.id] && cardRefs[round.id][pid];
     if (!refs) return;
     const r = round.replies[pid];
     const p = provOf(pid);
     refs.card.className = 'rcard ' + (r.status === 'done' ? 'done' : r.status === 'failed' ? 'failed' : r.status === 'stale' ? 'stale' : 'streaming');
-    renderReplyBody(refs.body, r);
+    renderReplyBody(refs.body, r, pid);
     renderHxSteps(round, pid);
+    updateReplyLive(round, pid);
     setRStatus(refs.rst, r.status, p);
     paintMemButton(round, pid);
     if (r.status === 'streaming') refs.body.scrollTop = refs.body.scrollHeight;
@@ -272,8 +306,8 @@
     }
   }
   /* ---- 输出第二层：高保真 PNG（主进程离屏 Chromium 渲染同一套排版） ---- */
-  async function buildPngBodyHtml(r) {
-    const html = sanitizeHtml(r.html || '');
+  async function buildPngBodyHtml(r, pid) {
+    const html = sanitizeHtml(r.html || '', pid);
     const isRich = /<(p|div|pre|ul|ol|table|h[1-6]|blockquote|br|li|math)\b/i.test(html);
     const doc = new DOMParser().parseFromString(isRich ? html : '<p>' + esc(r.text || '') + '</p>', 'text/html');
     // 静态装饰：代码块语言头（无交互按钮）、表格滚动容器在 PNG 中改为自适应
@@ -317,7 +351,7 @@
     btns.forEach((b) => { b.disabled = true; });
     if (btns[0]) { btns[0].innerHTML = isvg(ICONS.spin); btns[0].classList.add('busy'); }
     try {
-      const html = await buildPngBodyHtml(r);
+      const html = await buildPngBodyHtml(r, p.id);
       const lg = providerLogo(p.id);
       const res = await window.polychat.renderHtmlPng({ html, hue: p.hue, name: p.name, short: p.short, logo: lg ? lg.src : '', logoBg: lg ? lg.bg : p.hue, ts: round.ts || '', status: r.status });
       if (!res || !res.ok) throw new Error((res && res.error) || '渲染失败');

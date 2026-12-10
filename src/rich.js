@@ -19,43 +19,60 @@
   const RT_ALLOW = new Set(('P BR H1 H2 H3 H4 H5 H6 UL OL LI BLOCKQUOTE PRE CODE EM STRONG B I U S DEL INS A TABLE THEAD TBODY TFOOT TR TH TD HR IMG SPAN DIV SUP SUB DETAILS SUMMARY KBD MARK FIGURE FIGCAPTION DL DT DD SECTION ARTICLE SMALL ABBR CITE Q VAR SAMP TIME WBR CAPTION COLGROUP COL ' +
     'MATH MI MO MN MROW MSUP MSUB MFRAC MSQRT MTEXT MUNDER MOVER MTABLE MTR MTD MSPACE SEMANTICS ANNOTATION').split(' '));
   const RT_DROP = new Set(('SCRIPT STYLE IFRAME OBJECT EMBED FORM INPUT BUTTON SELECT TEXTAREA SVG PATH LINK META BASE NOSCRIPT TEMPLATE SLOT CANVAS VIDEO AUDIO SOURCE TRACK MAP AREA DIALOG').split(' '));
-  function sanitizeHtml(html) {
+  function sanitizeHtml(html, pid) {
     if (!html) return '';
     let doc;
     try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (_) { return ''; }
-    const walk = (root) => {
-      Array.from(root.children).forEach((el) => {
-        const tag = el.tagName;
-        if (RT_DROP.has(tag)) { el.remove(); return; }
-        if (!RT_ALLOW.has(tag)) { while (el.firstChild) root.insertBefore(el.firstChild, el); el.remove(); return; }
-        // 站方引用徽章（元宝 ref-list）：站内是「远程图标 + 悬停来源卡」，捕获后只剩图标，
-        // 会被宿主 CSP 拦成破图。转为自有引用 chip（编号取 data-idx-list），点击跳站点看来源原文。
-        if (/ref-list__(trigger|item)/.test(String(el.className || ''))) {
-          const idx = (el.getAttribute('data-idx-list') || '').split(',').map((s) => s.trim()).filter(Boolean).join(',');
-          const chip = doc.createElement('span');
-          chip.className = 'pc-ref';
-          chip.setAttribute('data-tip', idx ? '引用来源 ' + idx + ' · 点击到站点查看原文' : '引用来源 · 点击到站点查看原文');
-          chip.innerHTML = '<span class="pc-ref-ico"></span>' + (idx ? '<span class="pc-ref-n">' + idx.replace(/[<>&"]/g, '') + '</span>' : '');
-          root.insertBefore(chip, el); el.remove(); return;
-        }
-        // 清属性：仅保留安全/排版所需
-        Array.from(el.attributes).forEach((at) => {
-          const n = at.name.toLowerCase();
-          const keep =
-            (tag === 'A' && n === 'href' && /^(https?:|mailto:)/i.test(at.value)) ||
-            (tag === 'IMG' && n === 'src' && /^(https?:|data:image\/)/i.test(at.value)) ||
-            (n === 'alt' || n === 'title') ||
-            (n === 'class' && (tag === 'CODE' || tag === 'PRE' || tag === 'SPAN')) ||
-            ((tag === 'TD' || tag === 'TH') && (n === 'colspan' || n === 'rowspan')) ||
-            (tag === 'OL' && n === 'start');
-          if (!keep) el.removeAttribute(at.name);
-        });
-        if (tag === 'A') { el.setAttribute('rel', 'noopener noreferrer'); el.dataset.external = '1'; }
-        if (tag === 'SPAN' && /sr-only|visually-hidden|screen-reader/i.test(el.className)) { el.remove(); return; }
-        walk(el);
+    const clean = (el) => {
+      if (!el || !el.parentNode) return;
+      const tag = el.tagName;
+      if (RT_DROP.has(tag)) { el.remove(); return; }
+      if (!RT_ALLOW.has(tag)) {
+        // 展开未知/不安全的包裹层后，必须继续净化被搬出的子元素；
+        // 否则 <picture> 里的 <img style="max-height:100%"> 会绕过属性白名单与宿主图片限高。
+        const parent = el.parentNode;
+        const kids = Array.from(el.children);
+        while (el.firstChild) parent.insertBefore(el.firstChild, el);
+        el.remove();
+        kids.forEach(clean);
+        return;
+      }
+      // 站方引用徽章（元宝 ref-list）：站内是「远程图标 + 悬停来源卡」，捕获后只剩图标，
+      // 会被宿主 CSP 拦成破图。转为自有引用 chip（编号取 data-idx-list），点击跳站点看来源原文。
+      if (/ref-list__(trigger|item)/.test(String(el.className || ''))) {
+        const idx = (el.getAttribute('data-idx-list') || '').split(',').map((s) => s.trim()).filter(Boolean).join(',');
+        const chip = doc.createElement('span');
+        chip.className = 'pc-ref';
+        chip.setAttribute('data-tip', idx ? '引用来源 ' + idx + ' · 点击到站点查看原文' : '引用来源 · 点击到站点查看原文');
+        chip.innerHTML = '<span class="pc-ref-ico"></span>' + (idx ? '<span class="pc-ref-n">' + idx.replace(/[<>&"]/g, '') + '</span>' : '');
+        el.parentNode.insertBefore(chip, el); el.remove(); return;
+      }
+      // 清属性：仅保留安全/排版所需
+      Array.from(el.attributes).forEach((at) => {
+        const n = at.name.toLowerCase();
+        const keep =
+          (tag === 'A' && n === 'href' && /^(https?:|mailto:)/i.test(at.value)) ||
+          (tag === 'IMG' && n === 'src' && /^(https?:|data:image\/)/i.test(at.value)) ||
+          (n === 'alt' || n === 'title') ||
+          (n === 'class' && (tag === 'CODE' || tag === 'PRE' || tag === 'SPAN')) ||
+          ((tag === 'TD' || tag === 'TH') && (n === 'colspan' || n === 'rowspan')) ||
+          (tag === 'OL' && n === 'start');
+        if (!keep) el.removeAttribute(at.name);
       });
+      if (tag === 'A') { el.setAttribute('rel', 'noopener noreferrer'); el.dataset.external = '1'; }
+      if (tag === 'IMG') {
+        // 站方懒加载占位：data:image/svg+xml 里只有画布尺寸、没有任何图形，保留会变成空白大块。
+        const src = el.getAttribute('src') || '';
+        if (/^data:image\/svg\+xml/i.test(src) && !el.getAttribute('alt')) {
+          let svg = '';
+          try { svg = decodeURIComponent(src.split(',')[1] || ''); } catch (_) {}
+          if (!/<(path|rect|circle|ellipse|line|polyline|polygon|text|image|use|g)\b/i.test(svg)) { el.remove(); return; }
+        }
+      }
+      if (tag === 'SPAN' && /sr-only|visually-hidden|screen-reader/i.test(el.className)) { el.remove(); return; }
+      Array.from(el.children).forEach(clean);
     };
-    walk(doc.body);
+    Array.from(doc.body.children).forEach(clean);
     // 站方壳嵌套 pre（元宝 pre.ybc-pre-component > div > 真实 pre）：保留外层会让每层都挂一个
     // 自有代码头，出现「空壳头堆叠 + 代码重复」。展开外层壳，只留最内层真实代码块；
     // 展开后站方头部条落到真实 pre 的前邻位置，交由下面的前邻净化转存语言并清除。
@@ -110,6 +127,11 @@
     Array.from(doc.body.querySelectorAll('pre')).forEach((pre) => {
       if (!(pre.textContent || '').trim() && !pre.querySelector('img,br,hr')) pre.remove();
     });
+    // 通用净化完成后交给站点渲染适配（未注册站点跳过），最后再清理空壳容器。
+    const renderAdapter = typeof replyRenderAdapterOf === 'function' ? replyRenderAdapterOf(pid) : null;
+    if (renderAdapter) {
+      try { renderAdapter.apply(doc, { pid }); } catch (e) { console.warn('[reply-render] ' + (pid || '?') + ':', e && e.message); }
+    }
     Array.from(doc.body.querySelectorAll('div,span')).forEach((el) => {
       // 引用/兜底 chip 无文字也保留（图标即内容）
       if (/^(pc-ref|pc-ref-ico|pc-ref-n|img-fallback|img-fallback-ico)$/.test(String(el.className))) return;
@@ -349,12 +371,14 @@
     flush();
     return out.join('') || '<p></p>';
   }
-  function renderReplyBody(body, r) {
+  function renderReplyBody(body, r, pid) {
     // 签名缓存：内容没变就不重建 DOM（流式刷新每秒多次，重建会重放装饰/动画并引起抖动）
-    const sig = r.status + '|' + (r.error || '') + '|' + (r.html || '') + '|' + (r.text || '');
+    const sig = r.status + '|' + (r.error || '') + '|' + (pid || '') + '|' + (r.html || '') + '|' + (r.text || '');
     if (body.__sig === sig) return;
     body.__sig = sig;
-    const html = sanitizeHtml(r.html || '');
+    const html = sanitizeHtml(r.html || '', pid);
+    const renderAdapter = typeof replyRenderAdapterOf === 'function' ? replyRenderAdapterOf(pid) : null;
+    try { body.dataset.renderAdapter = renderAdapter ? renderAdapter.id : 'base'; } catch (_) {}
     const isRich = /<(p|div|pre|ul|ol|table|h[1-6]|blockquote|br|li|math)\b/i.test(html);
     if (r.status === 'failed') { body.classList.remove('rich'); body.innerHTML = '<span class="err">⚠ ' + esc(r.error || '失败') + '</span>'; return; }
     if (r.status === 'stale') {
@@ -367,6 +391,9 @@
       body.classList.add('rich');
       body.innerHTML = html;
       decorateRich(body);
+      if (renderAdapter) {
+        try { renderAdapter.afterRender(body, { pid, r }); } catch (e) { console.warn('[reply-render] decorate ' + (pid || '?') + ':', e && e.message); }
+      }
     } else {
       body.classList.remove('rich');
       body.textContent = r.text || '等待响应…';
@@ -409,10 +436,10 @@
       default: return kids();
     }
   }
-  function replyMarkdown(r) {
+  function replyMarkdown(r, pid) {
     if (r.html) {
       try {
-        const doc = new DOMParser().parseFromString(sanitizeHtml(r.html), 'text/html');
+        const doc = new DOMParser().parseFromString(sanitizeHtml(r.html, pid), 'text/html');
         const md = htmlToMd(doc.body).replace(/\n{3,}/g, '\n\n').trim();
         if (md) return md;
       } catch (_) {}

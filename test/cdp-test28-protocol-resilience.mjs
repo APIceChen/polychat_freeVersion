@@ -34,7 +34,7 @@ const realClick = async (sel) => {
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: r.x, y: r.y, button: 'left', clickCount: 1 });
   return true;
 };
-const fxClick = async (sel) => { await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(el)el.scrollIntoView({block:'center',behavior:'instant'});return !!el})()`); await sleep(200); return realClick(sel); };
+const fxClick = async (sel) => { await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(!el)return false;const d=el.closest('details');if(d&&!d.open){const s=d.querySelector('summary');if(s)s.click();}el.scrollIntoView({block:'center',behavior:'instant'});return !!el})()`); await sleep(250); return realClick(sel); };
 const shotSteps = async (n) => {
   await ev(`(()=>{const th=document.querySelector('#thread');const el=document.querySelector('.round:last-child .hx-steps');if(!th||!el)return false;th.style.scrollBehavior='auto';const tr=th.getBoundingClientRect(),er=el.getBoundingClientRect();th.scrollTop+=(er.top-tr.top)-30;return true})()`);
   await sleep(400); await shot(n);

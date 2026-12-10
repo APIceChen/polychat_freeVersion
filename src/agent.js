@@ -385,7 +385,7 @@
         await sleep(500);
         try { pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
       }
-      const onLogin = (p.loginHosts || []).some((h) => pre.url.includes(h));
+      const onLogin = isLoginUrl(pre.url, p.loginHosts);
       if (onLogin || (!pre.loggedIn && pre.loginHint)) throw new Error('未登录：请先在站点窗口完成登录');
       if (!pre.loggedIn) throw new Error('站点加载受限（网络/地区），可尝试刷新或更换站点');
       const sendRes = await execGuest(rt.wv,
@@ -445,7 +445,7 @@
     const r = round.replies[pid];
     const p = PROVIDERS.find((x) => x.id === pid);
     if (!p || !r || r.status !== 'done') { toast('仅已完成的回复可送入 Agent 循环', 'warn'); return; }
-    const md = replyMarkdown(r);
+    const md = replyMarkdown(r, pid);
     if (!md.trim()) { toast('这条回复没有可导入的内容', 'warn'); return; }
     const seed = '【聚合回复种子 · ' + p.name + '】\n' + truncStr(md, 6000) +
       '\n\n任务：核实并落地以上回复中可在本机验证的部分。优先只读工具核对；写入/执行逐步决策（经我批准）；回复含代码时先评估再决定是否运行；完成后给终答。';

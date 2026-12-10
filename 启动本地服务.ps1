@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File "D:\北京象新力项目\个人文档\创意开发\polychat\启动本地服务.ps1"
 #
 # 访问地址（启动完成后）：
-#   聚言 PolyChat 桌面本体（另开「启动聚言.bat」）
+#   聚言 PolyChat 桌面本体（另开「启动源码开发版.bat」或「启动已安装版.bat」）
 #   Open WebUI（Ollama 图形界面） http://127.0.0.1:3000
 #   Hermes Dashboard              http://127.0.0.1:9119
 #   OpenCode Web                  http://127.0.0.1:41730

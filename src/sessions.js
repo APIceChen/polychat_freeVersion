@@ -223,6 +223,26 @@
     persistHistory(); paintBind(); paintAgBind();
     toast('已设为 ' + relayName(b.pid) + ' 的默认关联会话', 'ok');
   }
+  /* 跟随网页侧当前会话：用户在站点里自己新开/切换了会话时，把它设为该站默认关联，
+     避免下一轮发送又被导航回旧会话（长对话换新会话以省额度是允许的）。 */
+  function followBinding(pid, info, sid) {
+    if (!info || !info.cid) return null;
+    const list = bindingsOf(sid);
+    let b = list.find((x) => x.pid === pid && x.cid === info.cid);
+    if (!b) {
+      b = { id: 'b' + Date.now() + Math.random().toString(36).slice(2, 5), pid, cid: info.cid, url: info.url || '', title: info.title || '', ts: Date.now() };
+      list.push(b);
+    }
+    const idx = list.indexOf(b);
+    let first = list.findIndex((x) => x.pid === pid);
+    if (idx !== first) {
+      list.splice(idx, 1);
+      first = list.findIndex((x) => x.pid === pid);
+      list.splice(first < 0 ? list.length : first, 0, b);
+    }
+    persistHistory(); paintBind(); paintSessionBar(); paintAgBind();
+    return b;
+  }
   async function convInfoOf(pid) {
     const p = PROVIDERS.find((x) => x.id === pid); const rt = RT[pid];
     if (!p || !rt.wv || !rt.ready) return null;
@@ -241,6 +261,7 @@
     if (!rt.wv) connect(p);
     if (rt.wv.getURL().split('#')[0] === b.url.split('#')[0]) return b;
     rt.ready = false; rt.state = 'loading';
+    rt.selfNavUntil = Date.now() + 6000;   // 本应用主动导航，不算用户手动换会话
     rt.wv.loadURL(b.url);
     bindTrace.push(pid + ' -> ' + b.url);
     if (bindTrace.length > 60) bindTrace.shift();

@@ -6,6 +6,9 @@ class DoubaoAdapter extends SiteAdapter {
     this.cfg = {
       id: 'doubao', name: '豆包', short: 'DB', hue: '#ff4d6d',
       url: 'https://www.doubao.com/chat/',
+      // 能力声明：文本/识图可用；图片、视频生成需登录账号（游客模式站点会提示不支持并拦截）。
+      caps: ['chat', 'vision', 'image', 'video', 'search', 'think'],
+      capsLogin: ['image', 'video'],
       convRe: '\\/chat\\/([0-9]{6,})', convPath: '/chat/',
       loginHosts: ['login', 'signin', 'passport', 'auth'],
       // live 取证（2026-12-04 .tmp-db-post）：输入区已从 textarea.semi-input-textarea 迁移为
@@ -24,3 +27,8 @@ class DoubaoAdapter extends SiteAdapter {
   }
 }
 registerAdapter(DoubaoAdapter);
+
+// 渲染适配：搜索/阅读过程行压成小 chip；其余结构交给通用底座。
+registerReplyRenderAdapter('doubao', {
+  processLine: /^(已搜索|搜索|阅读|浏览|查阅|参考)\s*\d*\s*个?(关键词|网页|页面|篇|资料|来源)/
+});

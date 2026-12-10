@@ -6,6 +6,9 @@ class ChatGPTAdapter extends SiteAdapter {
     this.cfg = {
       id: 'chatgpt', name: 'ChatGPT', short: 'GP', hue: '#10a37f',
       url: 'https://chatgpt.com/',
+      // 能力声明：文本 + 识图 + 图片生成 + 联网 + 深度思考；整站需登录 OpenAI 账号。
+      caps: ['chat', 'vision', 'image', 'search', 'think'],
+      capsLoginAll: true,
       convRe: '\\/c\\/([0-9a-f]{8}-[0-9a-f-]{27,})', convPath: '/c/',
       loginHosts: ['auth.openai', 'auth0', 'login', 'signin'],
       composer: ['#prompt-textarea', 'div[contenteditable="true"]', 'textarea'],

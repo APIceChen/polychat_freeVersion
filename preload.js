@@ -64,6 +64,9 @@ contextBridge.exposeInMainWorld('polychat', {
     exec: (args) => ipcRenderer.invoke('harness-exec', args)
   },
   restartApp: () => ipcRenderer.invoke('restart-app'),
+  editionInfoSync: () => ipcRenderer.sendSync('edition-info-sync'),
+  devViewSet: (on) => ipcRenderer.invoke('dev-view-set', !!on),
+  devTestKey: (key, modifiers) => ipcRenderer.invoke('dev-test-key', key, modifiers),
   // OAuth 2.0 PKCE（Gitea）
   oauthRedirect: () => ipcRenderer.invoke('oauth-redirect'),
   oauthStart: (cfg) => ipcRenderer.invoke('oauth-start', cfg),

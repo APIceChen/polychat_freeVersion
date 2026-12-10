@@ -27,6 +27,59 @@
   const hxStopped = new Set();     // round.id 用户停止
   const hxPermResolve = new Map(); // key -> 批准/拒绝 resolver
   const hxQuiet = new Set();       // key -> 循环期间协议原文不上屏（避免回复卡高度来回跳）
+  /* 步骤折叠：普通工具步默认折叠，待批准与出错步骤默认展开并高亮；终答固定渲染为时间线末尾的可见块。
+     key = round.id:pid:index；一键「展开全部/折叠全部」按 round.id:pid 记忆。 */
+  const hxFold = new Map();        // key -> true 展开 / false 折叠
+  const hxFoldAll = new Map();     // round.id:pid -> 'open' | 'closed'
+  function hxStepPreview(s) {
+    let t = '';
+    if (s.k === 'final' || s.k === 'error' || s.k === 'cap' || s.k === 'stop' || s.k === 'plain') t = s.text;
+    else if (s.obs && s.obs.preview) t = s.obs.preview;
+    else if (s.thought) t = s.thought;
+    else if (s.args && Object.keys(s.args).length) t = JSON.stringify(s.args);
+    return truncStr(String(t || '').replace(/\s+/g, ' ').trim(), 90);
+  }
+  /* 决策 JSON 之外的散文：真实站点常在 JSON 前后写一两句人话（"我先看下目录…"）。
+     这些是时间线里的「分段回复」，保留下来与工具步按发生顺序交错展示。 */
+  function decisionSay(text) {
+    let rest = String(text || '').replace(/```[\s\S]*?```/g, ' ');
+    const start = rest.indexOf('{');
+    if (start >= 0) {
+      let depth = 0, end = -1, inStr = false, escp = false;
+      for (let i = start; i < rest.length; i++) {
+        const ch = rest[i];
+        if (inStr) { if (escp) escp = false; else if (ch === '\\') escp = true; else if (ch === '"') inStr = false; continue; }
+        if (ch === '"') inStr = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}') { depth--; if (!depth) { end = i; break; } }
+      }
+      if (end > start) rest = rest.slice(0, start) + ' ' + rest.slice(end + 1);
+    }
+    rest = rest.replace(/\s+/g, ' ').trim();
+    return rest.length > 320 ? rest.slice(0, 320) + '…' : rest;
+  }
+  function hxDefaultOpen(s, i, steps, running) {
+    if (s.perm === 'pending') return true;                       // 待确认：必须看见
+    if (s.k === 'error' || s.k === 'cap' || s.k === 'stop') return true;   // 出错/中断：需要关注
+    if (running && i === steps.length - 1) return true;          // 进行中的最新一步
+    return false;
+  }
+  function hxApplyFold(box, round, pid, steps, running) {
+    const allKey = round.id + ':' + pid;
+    const all = hxFoldAll.get(allKey);
+    box.querySelectorAll('details.ag-step').forEach((d) => {
+      const i = Number(d.dataset.hxi);
+      const s = steps[i];
+      if (!s) return;
+      const key = allKey + ':' + i;
+      let want;
+      if (s.perm === 'pending') want = true;
+      else if (hxFold.has(key)) want = hxFold.get(key);
+      else if (all) want = all === 'open';
+      else want = hxDefaultOpen(s, i, steps, running);
+      d.open = !!want;
+    });
+  }
   const HX_AUTO_BINS = new Set(['dir', 'ls', 'pwd', 'ver', 'vol', 'systeminfo', 'tasklist', 'hostname']);
   const HX_AUTO_CMD = [/^git\s+(status|log|diff|branch|show)\b/, /^(node|python|npm|npx|pip)\s+--version\b/];
   function hxAutoAllowed(tool, args) {
@@ -244,15 +297,35 @@
     if (!refs) return;
     const steps = (round.hx && round.hx[pid]) || [];
     let box = refs.card.querySelector('.hx-steps');
-    if (!round.hx || !steps.length) { if (box) box.remove(); return; }
+    if (!round.hx || !steps.length) { if (box) box.remove(); refs.card.classList.remove('hx-mode'); return; }
+    // Harness 卡：正文让位给时间线（分段回复 → 工具步 → 终答），避免终答在顶部与末尾重复
+    refs.card.classList.add('hx-mode');
     if (!box) {
       box = document.createElement('div');
       box.className = 'hx-steps';
       refs.card.insertBefore(box, refs.card.querySelector('.rcard-foot'));
       const key = round.id + ':' + pid;
       box.addEventListener('click', async (e) => {
-        const b = e.target.closest('[data-hxperm],[data-hxstop],[data-hxundo],[data-hxresume],[data-hxmem]');
+        const curSteps = (round.hx && round.hx[pid]) || [];
+        // 步骤折叠：点击标题行记录显式状态；待确认步骤不允许收起（批准按钮必须可见）
+        const sum = e.target.closest('summary.ag-step-head');
+        if (sum) {
+          const d = sum.parentElement;
+          const i = Number(d.dataset.hxi);
+          const s = curSteps[i];
+          if (s && s.perm === 'pending') { e.preventDefault(); d.open = true; return; }
+          hxFold.set(key + ':' + i, !d.open);
+          return;
+        }
+        const b = e.target.closest('[data-hxperm],[data-hxstop],[data-hxundo],[data-hxresume],[data-hxmem],[data-hxfold]');
         if (!b) return;
+        if (b.dataset.hxfold) {
+          const next = hxFoldAll.get(key) === 'open' ? 'closed' : 'open';
+          hxFoldAll.set(key, next);
+          [...hxFold.keys()].forEach((k) => { if (k.startsWith(key + ':')) hxFold.delete(k); });
+          renderHxSteps(round, pid);
+          return;
+        }
         if (b.dataset.hxresume) { hxDrive(round, pid, true); return; }
         if (b.dataset.hxstop) { hxStopped.add(round.id); toast('已停止本轮 Harness 循环', 'warn'); renderHxSteps(round, pid); return; }
         if (b.dataset.hxmem != null) {
@@ -278,7 +351,13 @@
           renderHxSteps(round, pid); return;
         }
         const res = hxPermResolve.get(key);
-        if (res) { hxPermResolve.delete(key); res(b.dataset.hxperm === 'yes'); }
+        if (res) {
+          hxPermResolve.delete(key);
+          // 确认/拒绝后默认收起：结果已记录，细节按需再看
+          const d = b.closest('details.ag-step');
+          if (d) hxFold.set(key + ':' + Number(d.dataset.hxi), false);
+          res(b.dataset.hxperm === 'yes');
+        }
       });
     }
     const running = hxActive.has(round.id + ':' + pid);
@@ -291,9 +370,10 @@
     const ctxLeft = HX_CTX_BUDGET - ctxUsed;
     // 续跑按钮：cap 续跑受硬上限与上下文预算双重约束（耗尽后再续跑无意义）；stop 续跑不追加预算，始终可点
     const canResume = lastK === 'stop' || (lastK === 'cap' && resumes < HX_RESUME_MAX && (!hxLiveSite(p) || ctxLeft > HX_CTX_MIN));
-    let h = '<div class="hx-head">HARNESS 循环<span class="hx-sub">' + esc(p ? p.name : pid) + ' · 阶段 ' + ph + '/' + (HX_PHASES + resumes) + ' · ' + tn + '/' + (HX_TOTAL + resumes * HX_MAX) + ' 步 · 上下文 ' + (Math.round(ctxUsed / 100) / 10) + 'k/' + (HX_CTX_BUDGET / 1000) + 'k 字</span><span class="flex-sp"></span>' +
+    let h = '<div class="hx-head"><span class="hx-title">HARNESS 循环</span><span class="hx-sub">' + esc(p ? p.name : pid) + ' · 阶段 ' + ph + '/' + (HX_PHASES + resumes) + ' · ' + tn + '/' + (HX_TOTAL + resumes * HX_MAX) + ' 步 · 上下文 ' + (Math.round(ctxUsed / 100) / 10) + 'k/' + (HX_CTX_BUDGET / 1000) + 'k 字</span><span class="flex-sp"></span>' +
       (running ? '<button class="btn ghost small danger" data-hxstop="1">停止循环</button>'
-        : canResume ? '<button class="btn ghost small" data-hxresume="1" title="保留已执行步骤，从断点压缩续跑' + (lastK === 'cap' ? '并追加一阶段预算（手动续跑上限 ' + HX_RESUME_MAX + ' 次）' : '') + '" aria-label="继续循环">继续循环</button>' : '') + '</div>';
+        : canResume ? '<button class="btn ghost small" data-hxresume="1" title="保留已执行步骤，从断点压缩续跑' + (lastK === 'cap' ? '并追加一阶段预算（手动续跑上限 ' + HX_RESUME_MAX + ' 次）' : '') + '" aria-label="继续循环">继续循环</button>' : '') +
+      '<button class="btn ghost small" data-hxfold="all" title="普通步骤默认折叠，待批准与出错步骤始终展开">' + (hxFoldAll.get(round.id + ':' + pid) === 'open' ? '折叠全部' : '展开全部') + '</button></div>';
     const rows = steps.map((s, i) => {
       // 阶段分隔 / 协议修复 / 上下文收尾：不是工具步，渲染为轻量分隔条，避免步骤轨被噪声撑爆
       if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume' || s.k === 'ctx' || s.k === 'mem') {
@@ -302,18 +382,31 @@
       }
       const hue = s.k === 'final' ? 'final' : (s.k === 'error' || s.k === 'cap' || s.k === 'stop' || s.k === 'plain') ? 'err' : 'tool';
       const tool = s.tool ? AG_TOOLS[s.tool] : null;
-      let c = '<div class="ag-step ' + hue + (s.perm === 'pending' ? ' pending' : '') + '" style="--i:' + i + '">';
-      c += '<div class="ag-step-head"><span class="ag-idx mono">' + (i + 1) + '</span>' +
+      // 分段回复：决策 JSON 外的散文优先，其次模型给的 thought；与工具步按发生顺序交错
+      const sayRaw = String(s.say || s.thought || '').replace(/\s+/g, ' ').trim();
+      const say = sayRaw.length > 360 ? sayRaw.slice(0, 360) + '…' : sayRaw;
+      const sayHtml = say ? '<div class="hx-say" style="--i:' + i + '">' + esc(say) + '</div>' : '';
+      if (s.k === 'final') {
+        const mem = s.memSaved
+          ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库' + (s.memVector ? ' · ' + (s.memVector.synced ? '向量已同步' : (s.memVector.pending ? '向量同步中' : '回退关键词')) : '') + '</span></div>'
+          : '<div class="hx-mem-actions"><button class="btn ghost small" data-hxmem="' + i + '">存入记忆库</button></div>';
+        return sayHtml + '<div class="hx-final" style="--i:' + i + '">' +
+          '<div class="hx-final-head"><span class="ag-idx mono">' + (i + 1) + '</span><span class="ag-tool mono">final</span><span class="ag-kind">终答</span><span class="flex-sp"></span></div>' +
+          '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' + mem + '</div>';
+      }
+      let c = '<details class="ag-step ' + hue + (s.perm === 'pending' ? ' pending' : '') + '" data-hxi="' + i + '" style="--i:' + i + '">';
+      c += '<summary class="ag-step-head"><span class="ag-caret" aria-hidden="true"></span><span class="ag-idx mono">' + (i + 1) + '</span>' +
         '<span class="ag-tool mono">' + esc(s.tool || s.k) + '</span>' +
         (tool ? '<span class="ag-kind">' + tool.label + '</span>' : '') +
+        '<span class="ag-sum">' + esc(hxStepPreview(s)) + '</span>' +
         '<span class="flex-sp"></span>' +
         (s.obs ? '<span class="ag-ms mono">' + s.obs.ms + 'ms</span>' : '') +
-        (s.perm === 'pending' ? '<span class="pill warn">待批准</span>'
+        (s.perm === 'pending' ? '<span class="pill warn ag-need">需要你确认</span>'
           : s.perm === 'approved' ? '<span class="pill ok">已批准</span>'
           : s.perm === 'denied' ? '<span class="pill idle">已拒绝</span>'
           : s.perm === 'auto' ? '<span class="pill info">自动</span>' : '') +
-        '</div>';
-      if (s.thought) c += '<div class="ag-thought">' + esc(s.thought) + '</div>';
+        '</summary>';
+      c += '<div class="ag-step-body">';
       if (s.args && Object.keys(s.args).length) c += '<pre class="ag-args mono">' + esc(truncStr(JSON.stringify(s.args, null, 2), 600)) + '</pre>';
       if (s.perm === 'pending') c += '<div class="ag-perm"><span>该操作将' + (tool && tool.kind === 'exec' ? '在本机执行命令' : tool && tool.kind === 'write' ? '修改本机文件' : '读取本机文件') + '，是否批准？</span>' +
         '<button class="btn primary small" data-hxperm="yes">批准</button><button class="btn ghost small danger" data-hxperm="no">拒绝</button></div>';
@@ -321,14 +414,13 @@
         '<pre class="mono">' + esc(truncStr(s.obs.preview, 1200)) + '</pre>' +
         (s.obs.undoId ? '<button class="btn ghost small" data-hxundo="' + esc(s.obs.undoId) + '"' + (s.obs.undone ? ' disabled' : '') + '>' + (s.obs.undone ? '已撤销' : '撤销写入') + '</button>' : '') +
         '</div>';
-      if (s.k === 'final') c += '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' +
-        (s.memSaved ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库' + (s.memVector ? ' · ' + (s.memVector.synced ? '向量已同步' : (s.memVector.pending ? '向量同步中' : '回退关键词')) : '') + '</span></div>' : '<div class="hx-mem-actions"><button class="btn ghost small" data-hxmem="' + i + '">存入记忆库</button></div>');
       if (s.k === 'error' || s.k === 'cap' || s.k === 'stop' || s.k === 'plain') c += '<div class="ag-final err">' + esc(s.text || '') + '</div>';
-      return c + '</div>';
+      return sayHtml + c + '</div></details>';
     });
     const htmls = [h].concat(rows);
     if (running) htmls.push('<div class="ag-thinking"><i></i><i></i><i></i><span>大脑推理 / 工具执行 / 观察回灌中…</span></div>');
     patchChildren(box, htmls);
+    hxApplyFold(box, round, pid, steps, running);
     renderMonRail();
   }
   // 首命中精度：免费站点流式存在「假稳定」（网络抖动、思考/代码块切换停顿 >2.4s），
@@ -482,7 +574,7 @@
             if (!await ask(pmsg, '批准语义修复 ' + repairs + '/' + HX_REPAIR + ' · 要工具决策')) break;
             continue;
           }
-          steps.push({ k: 'final', thought: d.thought || '', text: ftxt });
+          steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: ftxt });
           r.text = ftxt;
           r.html = mdToHtml(ftxt);
           updateReplyCard(round, pid);
@@ -501,7 +593,7 @@
           continue;
         }
         const tool = AG_TOOLS[d.tool];
-        const s = { k: 'tool', phase, thought: d.thought || '', tool: d.tool, args: d.args || {}, perm: null, obs: null, in: rawLen };
+        const s = { k: 'tool', phase, thought: d.thought || '', say: decisionSay(r.text), tool: d.tool, args: d.args || {}, perm: null, obs: null, in: rawLen };
         steps.push(s); step++; used++;
         // 正文收敛为思考一句话，命令与观察交给步骤轨，避免大段 JSON 糊在回复卡里
         r.text = d.thought ? String(d.thought) : '（Harness 决策命令见下方步骤轨）';

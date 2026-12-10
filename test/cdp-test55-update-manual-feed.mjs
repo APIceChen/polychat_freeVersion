@@ -43,22 +43,25 @@ fs.writeFileSync(path.resolve('test/.pre-55-backup.json'), JSON.stringify(S));
 
 await ev(`store.set('updateFeed','');store.set('acctMode','user');true`);
 await ev(`document.querySelector('#aboutBtn').click();true`); await sleep(700);
-const userAbout = JSON.parse(await ev(`(()=>{const row=document.querySelector('#aboutFeedRow'),inp=document.querySelector('#aboutFeed'),note=document.querySelector('#aboutUpdateNote');return JSON.stringify({open:!document.querySelector('#aboutScrim').hidden,rowHidden:row.hidden,input:inp.value,note:note.textContent,dataHidden:document.querySelector('#aboutDataRow').hidden})})()`));
-check('用户版显示自定义更新源且默认不暴露地址', userAbout.open && !userAbout.rowHidden && userAbout.input === '' && userAbout.dataHidden && !/https?:\/\//i.test(userAbout.note), JSON.stringify(userAbout));
+const userAbout = JSON.parse(await ev(`(()=>{const row=document.querySelector('#aboutFeedRow'),inp=document.querySelector('#aboutFeed'),note=document.querySelector('#aboutUpdateNote');return JSON.stringify({open:!document.querySelector('#aboutScrim').hidden,rowHidden:row.hidden,input:inp.value,ph:inp.placeholder,note:note.textContent,dataHidden:document.querySelector('#aboutDataRow').hidden})})()`));
+check('用户版显示自定义更新源且默认不暴露地址', userAbout.open && !userAbout.rowHidden && userAbout.input === '' && !/^https?:\/\//i.test(userAbout.ph) && !/^https?:\/\//i.test(userAbout.note) && userAbout.dataHidden, JSON.stringify(userAbout));
 
 await ev(`document.querySelector('#aboutFeed').value=${JSON.stringify(feedUrl)};document.querySelector('#aboutFeed').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#aboutCheckUpdate').click();true`);
 const got = await waitFor(`(async()=>{const s=await window.polychat.updateStatus();return s.status==='available'&&s.available&&s.available.version==='9.9.9'})()`, 10000);
 await sleep(300);
 const after = JSON.parse(await ev(`(()=>{const note=document.querySelector('#aboutUpdateNote'),dl=document.querySelector('#aboutDownloadUpdate');const st=window.polychat.updateStatus();return JSON.stringify({got:${got},note:note.textContent,dlHidden:dl.hidden,stored:store.get('updateFeed',''),clearHidden:document.querySelector('#aboutFeedClear').hidden})})()`));
-check('开发版手动源可检查到新版本且说明不暴露地址', after.got && /9\.9\.9/.test(after.note) && /开发模式仅检查/.test(after.note) && !/127\.0\.0\.1|https?:\/\//i.test(after.note) && after.dlHidden && after.stored === feedUrl && !after.clearHidden, JSON.stringify(after));
+check('源码运行手动源可检查到新版本且说明不暴露地址', after.got && /9\.9\.9/.test(after.note) && /源码运行仅检查/.test(after.note) && !/127\.0\.0\.1|https?:\/\//i.test(after.note) && after.dlHidden && after.stored === feedUrl && !after.clearHidden, JSON.stringify(after));
 
-await ev(`store.set('acctMode','dev');document.querySelector('#aboutClose').click();document.querySelector('#aboutBtn').click();true`); await sleep(650);
-const devAbout = JSON.parse(await ev(`(()=>{const row=document.querySelector('#aboutFeedRow');return JSON.stringify({open:!document.querySelector('#aboutScrim').hidden,rowHidden:row.hidden,dataHidden:document.querySelector('#aboutDataRow').hidden,input:document.querySelector('#aboutFeed').value})})()`));
-check('开发版同样显示可编辑的自定义更新源', devAbout.open && !devAbout.rowHidden && !devAbout.dataHidden && devAbout.input === feedUrl, JSON.stringify(devAbout));
+await ev(`accountLinked=true;store.set('acctMode','dev');document.querySelector('#aboutClose').click();document.querySelector('#aboutBtn').click();true`); await sleep(650);
+const devAbout = JSON.parse(await ev(`(()=>{const row=document.querySelector('#aboutFeedRow'),inp=document.querySelector('#aboutFeed');return JSON.stringify({open:!document.querySelector('#aboutScrim').hidden,rowHidden:row.hidden,dataHidden:document.querySelector('#aboutDataRow').hidden,input:inp.value,ph:inp.placeholder})})()`));
+check('开发版同样显示可编辑的自定义更新源', devAbout.open && !devAbout.rowHidden && !devAbout.dataHidden && devAbout.input === feedUrl && !/^https?:\/\//i.test(devAbout.ph), JSON.stringify(devAbout));
 
 await ev(`document.querySelector('#aboutFeedClear').click();true`); await sleep(300);
 const cleared = JSON.parse(await ev(`(()=>JSON.stringify({stored:store.get('updateFeed',''),input:document.querySelector('#aboutFeed').value,clearHidden:document.querySelector('#aboutFeedClear').hidden}))()`));
 check('清除自定义源后回到内置/默认源，不残留地址', cleared.stored === '' && cleared.input === '' && cleared.clearHidden, JSON.stringify(cleared));
+
+const blank = JSON.parse(await ev(`(async()=>{const r=await window.polychat.updateCheck();return JSON.stringify({ok:r.ok,error:r.error||'',status:r.state&&r.state.status})})()`));
+check('源码运行留空不使用隐藏默认源并给出明确提示', blank.ok === false && /源码运行|未设置更新源/.test(blank.error) && blank.status === 'error', JSON.stringify(blank));
 
 await ev(`(()=>{const s=${JSON.stringify(S)};Object.keys(localStorage).filter(k=>k.startsWith('pc.')).forEach(k=>localStorage.removeItem(k));Object.entries(s).forEach(([k,v])=>localStorage.setItem(k,v));return true})()`);
 await send('Page.reload', { ignoreCache: true }); await sleep(3500);

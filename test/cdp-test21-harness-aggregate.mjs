@@ -33,7 +33,7 @@ const realClick = async (sel) => {
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: r.x, y: r.y, button: 'left', clickCount: 1 });
   return true;
 };
-const fxClick = async (sel) => { await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(el)el.scrollIntoView({block:'center',behavior:'instant'});return !!el})()`); await sleep(200); return realClick(sel); };
+const fxClick = async (sel) => { await ev(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});if(!el)return false;const d=el.closest('details');if(d&&!d.open){const s=d.querySelector('summary');if(s)s.click();}el.scrollIntoView({block:'center',behavior:'instant'});return !!el})()`); await sleep(250); return realClick(sel); };
 const reload = async () => { await Promise.race([ev(`location.reload();true`).catch(() => {}), sleep(4000)]); await sleep(4500); try { ws.close(); } catch (_) {} await connectCDP(); await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions === 'function'`, 25000); await sleep(1200); };
 const lastRound = `(()=>{const h=window.PolyChatDebug.getHistory();return h[h.length-1]})()`;
 // 终态判定：runProvider 收尾 await 期间 status 已 done 但 hx 尚未起步，仅看 status+hxActive 会误判完成
@@ -75,13 +75,13 @@ await sleep(1500);
 check('真实点击发送 Harness 提问', await sendUi('巡检工作区并确认技术栈（Harness 聚合）'));
 const bDone = await waitFor(chainIdleFor('巡检工作区并确认技术栈（Harness 聚合）'), 90000, 800);
 check('Harness 循环完成（命令→执行→回灌→终答）', bDone);
-const b0 = await ev(`(()=>{const r=${lastRound};const s=r.hx.demo;return JSON.stringify({hx:!!r.hx,meta:document.querySelector('.round:last-child .ub-meta').textContent,n:s.length,tools:s.map(x=>x.tool||x.k),perm0:s[0].perm,obs0:s[0].obs&&s[0].obs.ok,body:r.replies.demo.text,stepsDom:document.querySelectorAll('.round:last-child .hx-steps .ag-step').length,head:(document.querySelector('.round:last-child .hx-head')||{}).textContent||'',autoPill:!!document.querySelector('.round:last-child .hx-steps .pill.info')})})()`);
+const b0 = await ev(`(()=>{const r=${lastRound};const s=r.hx.demo;return JSON.stringify({hx:!!r.hx,meta:document.querySelector('.round:last-child .ub-meta').textContent,n:s.length,tools:s.map(x=>x.tool||x.k),perm0:s[0].perm,obs0:s[0].obs&&s[0].obs.ok,body:r.replies.demo.text,stepsDom:document.querySelectorAll('.round:last-child .hx-steps .ag-step').length,finalOut:!!document.querySelector('.round:last-child .hx-steps .hx-final .ag-final'),head:(document.querySelector('.round:last-child .hx-head')||{}).textContent||'',autoPill:!!document.querySelector('.round:last-child .hx-steps .pill.info')})})()`);
 const B0 = JSON.parse(b0);
 check('轮次标记 Harness 且用户气泡带徽标', B0.hx && B0.meta.includes('Harness 执行'), b0);
 check('步骤轨 = fs.list → fs.read → 终答（3 步）', B0.n === 3 && B0.tools.join(',') === 'fs.list,fs.read,final', b0);
 check('只读工具自动执行（无需批准）且观察成功', B0.perm0 === 'auto' && B0.obs0 === true, b0);
 check('回复正文收敛为终答（不再糊大段 JSON）', B0.body.includes('巡检完成') && !B0.body.includes('```'), b0);
-check('卡内步骤轨渲染 3 步 + HARNESS 头 + 自动徽标', B0.stepsDom === 3 && B0.head.includes('HARNESS') && B0.autoPill, b0);
+check('卡内时间线渲染 2 个工具步 + 末尾可见终答块 + HARNESS 头 + 自动徽标', B0.stepsDom === 2 && B0.finalOut === true && B0.head.includes('HARNESS') && B0.autoPill, b0);
 check('底部状态栏记录 Harness 循环完成', await ev(`window.PolyChatDebug.getActivity().some(a=>a.label==='Harness 循环'&&a.state==='ok')`));
 check('步骤轨持久化到会话存档', await ev(`(()=>{const ss=JSON.parse(localStorage.getItem('pc.sessions'));const s=ss.find(x=>x.id===localStorage.getItem('pc.activeSession').replace(/"/g,''));const r=s.rounds[s.rounds.length-1];return !!r.hx&&r.hx.demo.length===3})()`));
 check('导出 Markdown 含 Harness 步骤轨迹', await ev(`window.PolyChatDebug.buildExportMarkdown().includes('Harness 步骤 1：fs.list · 自动 · 观察成功')`));

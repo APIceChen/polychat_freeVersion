@@ -13,6 +13,8 @@ class QianwenAdapter extends SiteAdapter {
     this.cfg = {
       id: 'qianwen', name: '通义千问', short: 'QW', hue: '#a855f7',
       url: 'https://www.qianwen.com/',
+      // 能力声明：文本 + 识图 + 图片生成 + 联网 + 深度思考；视频生成走独立的通义万相，不计入本站。
+      caps: ['chat', 'vision', 'image', 'search', 'think'],
       convRe: '\\/(?:chat|session)\\/([0-9a-zA-Z_-]{8,})', convPath: '/chat/',
       loginHosts: ['login', 'signin', 'passport', 'auth', 'account.aliyun'],
       composer: ['textarea[placeholder]', 'div[contenteditable="true"]', 'textarea'],

@@ -6,6 +6,8 @@ class DemoAdapter extends SiteAdapter {
     this.cfg = {
       id: 'demo', name: '演示站点', short: '演', hue: '#f5b83d',
       url: 'demo-site.html', local: true,
+      // 能力声明：文本 + 识图（收图回执）+ 图片生成（本地模拟）；免登录。
+      caps: ['chat', 'vision', 'image'],
       loginHosts: [],
       composer: ['textarea#chat-input'],
       send: ['#send-btn'],

@@ -178,8 +178,9 @@
       '<div class="pcard-top">' +
         pavatarHtml(BRAIN_PROV) +
         '<span class="pname">本地大脑 <small style="color:var(--faint);font-weight:400">本地 · 免站点</small></span>' +
+        capStripHtml(BRAIN_PROV) +
         '<span class="pstate" data-role="state"><i></i>待检测</span>' +
-        '<label class="pjoin" data-tip="参与聚合：与站点并列回答；关闭后零站点时仍会自动接管" title="参与聚合：与站点并列回答；关闭后零站点时仍会自动接管"><input type="checkbox" data-act="brainjoin" aria-label="本地大脑参与聚合"><i></i><span>参与聚合</span></label>' +
+        '<label class="pjoin" data-tip="参与聚合：与站点并列回答；关闭后零站点时仍会自动接管"><input type="checkbox" data-act="brainjoin" aria-label="本地大脑参与聚合"><i></i><span>参与聚合</span></label>' +
       '</div>' +
       '<div class="pcard-detail">' +
         '<span class="focus-tag">Ollama / OpenAI</span>' +

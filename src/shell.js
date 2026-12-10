@@ -103,8 +103,9 @@
         '<div class="pcard-top">' +
           pavatarHtml(p) +
           '<span class="pname">' + esc(p.name) + (p.local ? ' <small style="color:var(--faint);font-weight:400">本地</small>' : '') + '</span>' +
+          capStripHtml(p) +
           '<span class="pstate s-' + st + '" data-role="state"><i></i>' + STATE_LABEL[st] + '</span>' +
-          '<label class="pjoin" data-tip="参与聚合发送" title="参与聚合发送"><input type="checkbox" data-act="join" aria-label="参与聚合发送"' + (joined.has(p.id) ? ' checked' : '') + '><i></i><span>参与聚合</span></label>' +
+          '<label class="pjoin" data-tip="参与聚合发送"><input type="checkbox" data-act="join" aria-label="参与聚合发送"' + (joined.has(p.id) ? ' checked' : '') + '><i></i><span>参与聚合</span></label>' +
           '<button class="ibtn star pstar' + (defaultPrimary === p.id ? ' on' : '') + '" data-act="defprimary" data-tip="' + (defaultPrimary === p.id ? '取消默认采用' : '默认采用该站回复为主回复') + '" aria-label="' + (defaultPrimary === p.id ? '取消默认采用' : '默认采用该站回复为主回复') + '">' + isvg(ICONS.star, 13) + '</button>' +
         '</div>' +
         '<div class="pcard-detail">' +
@@ -117,6 +118,7 @@
         '</div>';
       card.addEventListener('click', (e) => {
         if (e.target.closest('.pjoin')) return; // join 开关独立，不触发聚焦
+        if (e.target.closest('.pcaps')) return; // 能力图标只做说明，不触发打开站点
         const actBtn = e.target.closest('[data-act]');
         const act = actBtn && actBtn.dataset.act;
         if (act === 'defprimary') { setDefaultPrimary(p.id); return; }
@@ -180,6 +182,7 @@
     s.innerHTML = '<i></i>' + STATE_LABEL[st];
     card.classList.toggle('connected', !!rt.wv);
     card.classList.toggle('busy', rt.busy);
+    if (typeof applyCapAuth === 'function') applyCapAuth(card, rt.auth || '');
     const dot = $('.tab[data-tab="' + pid + '"] .tdot');
     if (dot) dot.className = 'tdot s-' + st;
     updateTopCounts();
@@ -209,10 +212,19 @@
   }
 
   /* ---------------- webview 连接 ---------------- */
+  /* 网页侧导航来源标记：非发送中、非本应用主动导航的跳转视为「用户在网页里自己换了会话」。
+     下一轮发送据此跟随当前会话并补发上一轮问答（见 lifecycle.prepareSiteSend）。 */
+  function noteGuestNav(pid, url) {
+    const rt = RT[pid];
+    if (!rt) return;
+    if (rt.busy || Date.now() < (rt.selfNavUntil || 0)) return;
+    rt.manualNav = { url: String(url || ''), ts: Date.now() };
+  }
   function connect(p) {
     const rt = RT[p.id];
     if (rt.wv) return rt.wv;
     rt.state = 'loading';
+    rt.selfNavUntil = Date.now() + 6000;   // 首次加载是本应用主动导航，不算用户手动换会话
     const wrap = document.createElement('div');
     wrap.className = 'wv-wrap';
     wrap.dataset.pid = p.id;
@@ -221,6 +233,7 @@
       '<div class="wv-toolbar">' +
         pavatarHtml(p, 'sm') +
         '<b style="color:var(--text)">' + esc(p.name) + '</b>' +
+        capStripHtml(p, { side: true }) +
         '<span class="wv-url" data-role="url">' + esc(p.url) + '</span>' +
         '<button class="pbtn" data-wv="capture">抓取最新回复</button>' +
         '<button class="pbtn" data-wv="newsession" title="在该站点开启新对话，切断站点侧旧上下文">新会话</button>' +
@@ -242,8 +255,8 @@
       rt.ready = true;
       pollOne(p);
     });
-    wv.addEventListener('did-navigate', (e) => { rt.url = e.url; const u = $('[data-role="url"]', wrap); if (u) u.textContent = e.url; pollOne(p); });
-    wv.addEventListener('did-navigate-in-page', (e) => { rt.url = e.url; const u = $('[data-role="url"]', wrap); if (u) u.textContent = e.url; });
+    wv.addEventListener('did-navigate', (e) => { rt.url = e.url; const u = $('[data-role="url"]', wrap); if (u) u.textContent = e.url; noteGuestNav(p.id, e.url); pollOne(p); });
+    wv.addEventListener('did-navigate-in-page', (e) => { rt.url = e.url; const u = $('[data-role="url"]', wrap); if (u) u.textContent = e.url; noteGuestNav(p.id, e.url); });
     wv.addEventListener('did-fail-load', (e) => {
       if (e.errorCode === -3) return; // aborted
       rt.ready = false; rt.state = 'error'; rt.failCode = e.errorCode;
@@ -358,12 +371,17 @@
     if (!rt.wv || !rt.ready || rt.busy) return;
     try {
       const r = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
-      rt.url = r.url; rt.lastText = r.text;
-      const onLogin = (p.loginHosts || []).some((h) => r.url.includes(h));
-      rt.state = onLogin ? 'login' : (r.loggedIn ? 'ready' : (r.loginHint ? 'login' : 'loading'));
+      rt.url = r.url; rt.lastText = r.text; rt.auth = r.auth || '';
+      const onLoginPage = isLoginUrl(r.url, p.loginHosts) || (!r.loggedIn && r.loginHint);
+      // 游客可聊的站点（输入框还在）只要检测到可见「登录」按钮就提示未登录，但不当成登录页、不拦发送
+      const guest = !!r.loggedIn && r.auth === 'out';
+      rt.state = (onLoginPage || guest) ? 'login' : (r.loggedIn ? 'ready' : (r.loginHint ? 'login' : 'loading'));
       const wrap = $('.wv-wrap[data-pid="' + p.id + '"]');
       if (wrap) {
-        if (rt.state === 'login') banner(wrap, '检测到登录页：请在此窗口完成登录，登录后状态会自动变为「就绪」。', false);
+        if (typeof applyCapAuth === 'function') applyCapAuth(wrap, r.auth || '');
+        if (rt.state === 'login') banner(wrap, guest
+          ? '未登录：可先游客使用；登录后解锁图片 / 视频生成等完整能力。'
+          : '检测到登录页：请在此窗口完成登录，登录后状态会自动变为「就绪」。', false);
         else if (rt.state === 'ready') banner(wrap, '', false);
       }
     } catch (_) { /* 页面跳转中，忽略 */ }
@@ -448,6 +466,23 @@
     }
     const pasteFiles = atts.filter((a) => a.kind !== 'text').map((a) => ({ name: a.name, type: a.type, dataUrl: a.dataUrl }));
     return { text, files: pasteFiles, ctxSrc };
+  }
+  /* 站点侧已新开会话时补发上一轮问答：网页侧没有历史，只带上一轮问题会让模型答非所问。
+     回答优先取该站上一轮自己的回复，其次主回复，再次任一已完成回复。 */
+  function buildReseedPayload(prompt, atts, prevRound, pid) {
+    let text = prompt;
+    const inline = atts.filter((a) => a.kind === 'text');
+    if (inline.length) text += '\n\n' + inline.map((a) => '【附件文件：' + a.name + '】\n```\n' + a.text + '\n```').join('\n\n');
+    const rep = prevRound.replies || {};
+    const own = rep[pid];
+    let src = own && own.status === 'done' && own.text ? pid : (ctxSourceOf(prevRound) || '');
+    if (!src) src = Object.keys(rep).find((k) => rep[k] && rep[k].status === 'done' && rep[k].text) || '';
+    let body = '上一轮我的问题：\n' + prevRound.prompt;
+    const ans = src ? rep[src].text : '';
+    if (ans) body += '\n\n上一轮回答（' + ((provOf(src) || {}).name || src) + '）：\n' + (ans.length > 1600 ? ans.slice(0, 1600) + '…(截断)' : ans);
+    text = '【上下文 · 上一轮问答（网页侧已新开会话，这里补发以便衔接）】\n' + body + '\n\n【我的问题】\n' + text;
+    const pasteFiles = atts.filter((a) => a.kind !== 'text').map((a) => ({ name: a.name, type: a.type, dataUrl: a.dataUrl }));
+    return { text, files: pasteFiles, ctxSrc: src };
   }
 
   function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 140; }

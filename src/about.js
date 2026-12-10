@@ -4,7 +4,7 @@
   let aboutOauth = null;
   let aboutUpdateState = null;
 
-  function aboutDev() { return store.get('acctMode', 'user') === 'dev'; }
+  function aboutDev() { return devAvailable() && store.get('acctMode', 'user') === 'dev'; }
   function aboutPill(st) {
     const s = st && st.status || 'idle';
     return {
@@ -35,7 +35,7 @@
     const note = $('#aboutUpdateNote');
     if (note) {
       if (s.status === 'available') note.textContent = devProbe
-        ? '发现新版本 ' + aboutVersionText(s.available && s.available.version) + '（开发模式仅检查，不下载安装）。'
+        ? '发现新版本 ' + aboutVersionText(s.available && s.available.version) + '（源码运行仅检查版本，不下载安装）。'
         : '发现新版本 ' + aboutVersionText(s.available && s.available.version) + ' · 当前 ' + aboutVersionText(aboutInfo && aboutInfo.version) + '；下载后可安装并重启。';
       else if (s.status === 'none') note.textContent = '当前已是最新版本（' + aboutVersionText(aboutInfo && aboutInfo.version) + '）。';
       else if (s.status === 'downloading') note.textContent = '正在下载更新… ' + Math.round((s.progress && s.progress.percent) || 0) + '%';
@@ -43,8 +43,8 @@
       else if (s.status === 'error') note.textContent = '更新检查失败：' + (s.error || '未知错误');
       else if (s.status === 'checking') note.textContent = '正在检查更新源…';
       else if (manual) note.textContent = '将使用下方自定义源检查版本；地址仅保存在本机。';
-      else if (aboutInfo && aboutInfo.embeddedUpdate) note.textContent = '内置更新源已配置（地址不展示）。如需测试或自定义，可在下方填写后检查。';
-      else if (aboutInfo && !aboutInfo.packaged) note.textContent = '开发模式：可填写自定义源检查版本；下载与安装请使用打包版。';
+      else if (aboutInfo && aboutInfo.embeddedUpdate) note.textContent = '内置更新源已配置（地址不展示），可直接检查更新。';
+      else if (aboutInfo && !aboutInfo.packaged) note.textContent = '当前是源码运行，更新仅支持检查版本；请填写自定义源，或使用安装包下载安装。';
       else note.textContent = '未配置内置更新源；可填写自定义源后检查。';
     }
     const check = $('#aboutCheckUpdate'), dl = $('#aboutDownloadUpdate'), inst = $('#aboutInstallUpdate');
@@ -63,7 +63,7 @@
     if ($('#aboutNode')) $('#aboutNode').textContent = info.node || '—';
     if ($('#aboutChrome')) $('#aboutChrome').textContent = info.chrome || '—';
     if ($('#aboutPlatform')) $('#aboutPlatform').textContent = (info.platform || '—') + (info.arch ? ' · ' + info.arch : '');
-    if ($('#aboutPackaged')) $('#aboutPackaged').textContent = info.packaged ? '已打包（EXE）' : '开发模式';
+    if ($('#aboutPackaged')) $('#aboutPackaged').textContent = info.devEdition ? '开发版（源码运行）' : '用户版（安装包）';
     if ($('#aboutDataDir')) $('#aboutDataDir').textContent = info.userData || '—';
     if ($('#aboutCommit')) $('#aboutCommit').textContent = info.buildCommit || '未注入构建提交（可用 POLYCHAT_BUILD_COMMIT）';
     const dev = aboutDev();
@@ -71,6 +71,9 @@
     if ($('#aboutFeed')) {
       const saved = String(store.get('updateFeed', '') || '');
       $('#aboutFeed').value = saved;
+      $('#aboutFeed').placeholder = info.packaged
+        ? (info.embeddedUpdate ? '留空使用内置更新源' : '填写自定义更新源（http/https）')
+        : '填写自定义源（源码运行必填）';
       const clear = $('#aboutFeedClear');
       if (clear) clear.hidden = !saved;
     }
@@ -105,7 +108,8 @@
     const input = $('#aboutFeed');
     if (input) input.value = '';
     $('#aboutFeedClear').hidden = true;
-    toast('已清除自定义更新源；下次检查将使用内置源（如有）', 'ok');
+    const hasBuiltin = !!(aboutInfo && aboutInfo.packaged && aboutInfo.embeddedUpdate);
+    toast(hasBuiltin ? '已清除自定义源；下次检查将使用内置源' : '已清除自定义源', 'ok');
   });
   $('#aboutDownloadUpdate').addEventListener('click', async () => {
     const r = await window.polychat.updateDownload();

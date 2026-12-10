@@ -186,6 +186,30 @@ function guestPoll(cfg) {
     loginHint = !!document.querySelector('a[href*="login"],a[href*="signin"],a[href*="auth"]');
     if (!loginHint) loginHint = /登录|Log in|Sign in|登录后/.test((document.body && document.body.innerText || '').slice(0, 2500));
   }
+  /* 登录态探测（只用于状态提示，不阻断游客聊天）：先找账号头像（登录后的锚点），
+     再找可见的「登录 / Log in / Sign in」按钮或链接；都没有则返回空，沿用输入框可用性。
+     站点差异可在 cfg.userMark / cfg.loginMark 里补选择器。 */
+  let auth = '';
+  const vis = (el) => !!(el && el.getClientRects().length > 0);
+  const qv = (sels) => { for (const s of (sels || [])) { let el = null; try { el = document.querySelector(s); } catch (_) {} if (vis(el)) return el; } return null; };
+  if (qv(cfg.userMark)) auth = 'in';
+  if (!auth) {
+    const av = qv(['img[class*="avatar" i]', 'img[alt*="avatar" i]', 'img[src*="avatar" i]', '[class*="avatar" i] img', '[data-testid*="avatar" i] img']);
+    if (av) { const w = av.getBoundingClientRect().width; if (w >= 14 && w <= 120) auth = 'in'; }
+  }
+  if (!auth) {
+    if (qv(cfg.loginMark)) auth = 'out';
+    else {
+      const cands = document.querySelectorAll('button,a,[role="button"],[data-testid*="login" i]');
+      let scanned = 0;
+      for (const el of cands) {
+        if (++scanned > 200) break;   // 长对话页链接很多：登录入口通常在页首，扫前 200 个即可
+        if (!vis(el)) continue;
+        const t = (el.innerText || '').trim();
+        if (t && t.length <= 10 && /^(登录|立即登录|登录\/注册|注册\/登录|Log ?in|Sign ?in|Sign ?up)$/i.test(t)) { auth = 'out'; break; }
+      }
+    }
+  }
   // 规范化文本：去掉零宽字符与流式光标块，避免「光标闪烁」导致永远判定为仍在生成
   const rawText = last ? (last.innerText || '') : '';
   const text0 = rawText
@@ -223,6 +247,7 @@ function guestPoll(cfg) {
     count: nodes.length,
     text,
     html,
+    thinkHead,
     stopVisible,
     idleSig: cfg.idle ? !!q(cfg.idle) : null,
     streamCursor,
@@ -230,6 +255,7 @@ function guestPoll(cfg) {
     generating: stopVisible || thinkOnly || thinkingActive || placeholder || streamCursor,
     loggedIn: !!composer,
     loginHint,
+    auth,
     composerEmpty,
     url: location.href,
     title: document.title

@@ -8,7 +8,7 @@
 - Release：`https://github.com/APIceChen/polychat_releaseVersion/releases/tag/v1.0.1`
 - 资产：`polychat-setup-1.0.1.exe`（210,979,018 字节，约 201MB）、`.exe.blockmap`（221,411 字节）、`latest.yml`
 - 状态：Published（非 Draft / 非 Pre-release）；Release ID 476020255。
-- 1.0.1 包含新品牌图标（人/河流/星辰合一）、对话状态图标切换动画、关于页手动更新源与开发版检查。
+- 1.0.1 包含新品牌图标（人/河流/星辰合一）、对话状态图标切换动画、关于页手动更新源与源码运行检查。
 - 打包版内置 `app-update.yml`，检查 GitHub Release 返回 `status=none`（已是最新），无 Token、无额外更新源配置。
 - 实测链路：1.0.0 打包版检查到 1.0.1 → 下载完成（缓存文件字节数与资产一致）→ 安装重启 → 安装目录 ProductVersion `1.0.1.0`、FileVersion `1.0.1`；新版检查更新返回 `none`。
 - 1.0.0 仍保留为上一版基线，便于回滚和旧版验证。

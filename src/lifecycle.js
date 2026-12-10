@@ -144,9 +144,11 @@
       r.status = status;
       if (text !== undefined) r.text = text;
       r.error = error;
+      r.live = null;
       rt.busy = false; patchCard(p.id);
       // Harness 循环期间协议原文不上屏：由 hxDrive 收敛为思考/终答后统一渲染，避免卡片高度来回跳
       if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
+      else updateReplyLive(round, p.id);
       persistHistory();
     };
     // 禁言/限制硬拦截（#31）：受限站点一律不发（人工/自动/重试同闸），卡片如实报错
@@ -159,7 +161,7 @@
       if (!rt.ready) throw new Error('站点尚未加载完成');
       // 直接探测一次（pollOne 在 busy 时会跳过）
       const pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
-      const onLogin = (p.loginHosts || []).some((h) => pre.url.includes(h));
+      const onLogin = isLoginUrl(pre.url, p.loginHosts);
       if (onLogin || (!pre.loggedIn && pre.loginHint)) throw new Error('未登录：请先在站点窗口完成登录');
       if (!pre.loggedIn) throw new Error('站点加载受限（网络/地区），可尝试刷新或更换站点');
 
@@ -167,16 +169,31 @@
         '(' + guestSend.toString() + ')(' + JSON.stringify(cfgOf(p)) + ',' + JSON.stringify(payload) + ')', 30000);
       if (!sendRes || !sendRes.ok) throw new Error(sendRes && sendRes.error === 'NO_COMPOSER' ? '找不到输入框：请在「调校」中更新选择器' : '注入失败');
       const before = sendRes.before || 0;
+      // 发送成功即进入「生成中」：过程条从这一刻开始计时，不再停留在「排队中」
+      r.status = 'streaming';
+      r.live = { ms: 0, chars: 0, progress: '', quiet: hxQuiet.has(round.id + ':' + p.id) };
+      updateReplyLive(round, p.id);
 
       const t0 = Date.now();
       const baseText = pre.text || '';
       const baseStop = !!pre.stopVisible;
       let lastText = '', lastHtml = '', stable = 0;
+      let firstPoll = true;
       while (Date.now() - t0 < timeoutMs) {
-        await sleep(800);
+        // 首轮尽快探测，之后 500ms 一轮：长回复期间能更早看到增量文本与站点进度
+        await sleep(firstPoll ? 250 : 500);
+        firstPoll = false;
         let s;
         try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); }
         catch (_) { continue; }
+        // 过程条：即使还没有正文，也把用时/已收字数/站点进度上屏，避免长回复看起来卡死
+        r.live = {
+          ms: Date.now() - t0,
+          chars: (s.text || '').length,
+          progress: s.thinkHead || '',
+          quiet: hxQuiet.has(round.id + ':' + p.id)
+        };
+        updateReplyLive(round, p.id);
         // 「有新内容」= 回复节点增多，或末条回复文本相对发送前发生变化
         const changed = s.count > before || (!!s.text && s.text !== baseText);
         // 停止按钮只有在「发送后才出现」时才作为生成中信号；
@@ -217,6 +234,54 @@
     } catch (e) {
       finish('failed', r.text || '', e.message || String(e));
     }
+  }
+
+  /* 发送前对齐网页侧会话：
+     - 用户在网页里自己换了会话（manualNav 且会话 id 变化，或落到还没分配 id 的新会话页）→ 跟随当前会话，
+       不再导航回旧绑定（长对话换新会话省额度是允许的）；
+     - 否则保持原有确定性导航（进入已关联会话）；
+     - 跟随用户切换时返回 reseed：网页侧没有历史，发送时补发上一轮问答。 */
+  async function prepareSiteSend(pid) {
+    const rt = RT[pid];
+    if (!rt) return { reseed: false, cid: '', userSwitched: false };
+    // 尚未连接：沿用原行为（连接并进入已关联会话）
+    if (!rt.wv) await ensureBindingNav(pid);
+    const hadPrev = !!rt.lastSendTs;
+    const manual = !!(rt.manualNav && rt.manualNav.ts > (rt.lastSendTs || 0));
+    let pre = null;
+    try { pre = await convInfoOf(pid); } catch (_) {}
+    const preCid = (pre && pre.cid) || '';
+    const userSwitched = manual && hadPrev && (preCid ? preCid !== (rt.lastCid || '') : true);
+    const hold = !!rt.holdBind && !preCid;   // 上次跟随到无 id 的新会话页，站点还没分配会话 id：继续不导航
+    if (userSwitched || hold) {
+      if (preCid) { const b = bindingFor(pid); if (!b || b.cid !== preCid) followBinding(pid, pre); }
+      rt.holdBind = !preCid;
+    } else {
+      rt.holdBind = false;
+      await ensureBindingNav(pid);
+    }
+    const info = userSwitched || hold ? pre : await convInfoOf(pid);
+    const cid = (info && info.cid) || '';
+    rt.lastCid = cid || (userSwitched ? '' : (rt.lastCid || ''));
+    rt.lastSendTs = Date.now();
+    rt.manualNav = null;
+    return { reseed: userSwitched, cid, userSwitched };
+  }
+  /* 发送后复核：站点常在首条消息后分配会话 id，此时把默认关联跟到当前会话，避免下一轮又被导航回旧会话。 */
+  async function afterSiteSend(pid) {
+    const rt = RT[pid];
+    if (!rt || !rt.wv) return;
+    try {
+      const post = await convInfoOf(pid);
+      const cid = (post && post.cid) || '';
+      if (cid && cid !== (rt.lastCid || '')) {
+        rt.lastCid = cid;
+        const b = bindingFor(pid);
+        if (!b || b.cid !== cid) followBinding(pid, post);
+      }
+      if (cid) rt.holdBind = false;
+    } catch (_) {}
+    rt.lastSendTs = Date.now();
   }
 
   async function sendPrompt(rawPrompt, atts, targets) {
@@ -295,10 +360,18 @@
       // AI 模式：站点只作 UI host（首个真实站点），其余站点普通回复不静默；网页协议模式全部静默等收敛
       const quiet = !!round.hx && (!aiCfg || pid === siteTargets[0]);
       return async () => {
-        await ensureBindingNav(pid);
+        const prep = await prepareSiteSend(pid);
+        let sendPayload = payload;
+        if (prep.reseed && !round.hx && prevRound) {
+          if ($('#ctxToggle').checked) {
+            sendPayload = buildReseedPayload(prompt, atts, prevRound, pid);
+            toast(p.name + ' 网页侧已是新会话：本轮已补发上一轮问答', 'ok');
+          } else toast(p.name + ' 网页侧已是新会话，但「共享上下文」已关闭，本轮不带历史', 'warn');
+        }
         // Harness 首轮也静默：协议 JSON 不糊上屏，收敛后由 hxDrive 渲染思考/终答
         if (quiet) hxQuiet.add(round.id + ':' + pid);
-        await runProvider(p, round, payload, timeoutMs);
+        await runProvider(p, round, sendPayload, timeoutMs);
+        await afterSiteSend(pid);
         if (quiet) { hxQuiet.delete(round.id + ':' + pid); if (round.replies[pid].status !== 'done') updateReplyCard(round, pid); }
       };
     });
@@ -344,16 +417,25 @@
       updateReplyCard(round, 'brain'); persistHistory(); return;
     }
     try {
-      const backend = new OpenAICompatBackend(cfg);
-      const msgs = [
-        { role: 'system', content: '你是聚言 PolyChat 的本地大脑（在本机运行的 OpenAI 兼容模型）。回答直接、准确、条理清晰；不确定时如实说明。' },
-        { role: 'user', content: String(payload.text || '') }
-      ];
-      const res = await backend.chat(msgs, { timeoutMs: 300000 });
-      if (!res.ok) throw new Error(res.error || ('HTTP ' + (res.status || '?')));
-      r.text = res.text || '（模型返回空内容）';
-      r.html = mdToHtml(r.text);
-      r.status = 'done';
+      // 本地大脑整段返回，期间只有过程条在动：用时上屏，避免长时间无反馈
+      const bT0 = Date.now();
+      const bIv = setInterval(() => {
+        r.live = { ms: Date.now() - bT0, chars: (r.text || '').length, progress: '本地模型推理中', quiet: false };
+        updateReplyLive(round, 'brain');
+      }, 500);
+      const bStop = () => { clearInterval(bIv); r.live = null; };
+      try {
+        const backend = new OpenAICompatBackend(cfg);
+        const msgs = [
+          { role: 'system', content: '你是聚言 PolyChat 的本地大脑（在本机运行的 OpenAI 兼容模型）。回答直接、准确、条理清晰；不确定时如实说明。' },
+          { role: 'user', content: String(payload.text || '') }
+        ];
+        const res = await backend.chat(msgs, { timeoutMs: 300000 });
+        if (!res.ok) throw new Error(res.error || ('HTTP ' + (res.status || '?')));
+        r.text = res.text || '（模型返回空内容）';
+        r.html = mdToHtml(r.text);
+        r.status = 'done';
+      } finally { bStop(); }
     } catch (e) {
       r.status = 'failed';
       r.error = '本地大脑调用失败：' + ((e && e.message) || String(e)) + '（检查 Ollama 是否启动 / 基地址与模型名）';
@@ -428,6 +510,10 @@
     if (!rt.wv) { if (!silent) toast('请先连接该站点', 'warn'); return false; }
     if (rt.busy) { if (!silent) toast(p.name + ' 正在生成中，稍后再开新会话', 'warn'); return false; }
     rt.ready = false; rt.state = 'loading'; rt.lastText = '';
+    // 本应用主动开新会话：下一轮发送按「用户换了会话」处理（不导航回旧绑定，并补发上一轮问答）
+    rt.selfNavUntil = Date.now() + 6000;
+    rt.manualNav = { url: p.url, ts: Date.now() };
+    rt.holdBind = true;
     if (p.local) rt.wv.reload();
     else rt.wv.loadURL(p.url);
     patchCard(p.id);
@@ -586,7 +672,7 @@
       (r.atts || []).forEach((a) => lines.push('> 附件：' + a.name));
       Object.entries(r.replies).forEach(([pid, x]) => {
         const p = provOf(pid);
-        lines.push('### ' + (p ? p.name : pid) + (x.status === 'failed' ? '（失败：' + (x.error || '') + '）' : x.status === 'stale' ? '（待更新：历史思考占位）' : ''), '', replyMarkdown(x), '');
+        lines.push('### ' + (p ? p.name : pid) + (x.status === 'failed' ? '（失败：' + (x.error || '') + '）' : x.status === 'stale' ? '（待更新：历史思考占位）' : ''), '', replyMarkdown(x, pid), '');
         const hs = (r.hx && r.hx[pid]) || [];
         hs.forEach((s, i) => lines.push('> Harness 步骤 ' + (i + 1) + '：' + (s.tool || s.k) +
           (s.perm ? ' · ' + ({ auto: '自动', approved: '已批准', denied: '已拒绝', pending: '待批准' }[s.perm] || s.perm) : '') +

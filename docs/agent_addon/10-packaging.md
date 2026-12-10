@@ -10,6 +10,28 @@ npm run pack:dir   # 目录包：dist/win-unpacked
 npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 ```
 
+源码与安装版分离启动：
+
+| 方式 | 入口 | 数据目录 |
+| --- | --- | --- |
+| 源码开发版 | `启动源码开发版.bat` 或 `npm start` | `.pc-run/dev/` |
+| 已安装版 | `启动已安装版.bat` 或开始菜单 | 安装版默认 userData |
+
+源码开发版不再使用安装版的默认 userData，可同时运行；需要原始默认数据时用 `npm run start:raw`。
+
+开发热刷新（仅源码运行，`dev-reload.js` 不进安装包）：保存 `src/` 下代码自动重载窗口；`Ctrl+R`/`F5` 重载，`Ctrl+Shift+R` 重启，`Ctrl+Shift+I` 开发者工具。改 `main.js`/`preload.js` 只提示重启，不自动打断。
+
+开发版界面按「源码运行 + 已登录 + 当前开发视图」启用：切到用户版、退出登录（游客）或正式安装包都不显示开发视图/开发工具卡，不启用原始 HTML 右键、关于页开发信息、内部调试面与热刷新快捷键。源码里可用 `POLYCHAT_EDITION=user` 模拟用户版做回归。为避免用户版仍能用菜单快捷键，主进程启动时移除了 Electron 默认菜单（复制粘贴等仍由 Chromium 处理）。
+
+清理临时构建产物（或双击 `清理临时打包文件.bat`）：
+
+```bash
+rm -rf build-gh-* build-out* build-installer* dist
+rm -rf test/.tmp-* test/.pre-*.json test/shots
+```
+
+若 Windows 提示 `app.asar` 被占用，通常是编辑器/索引器仍持有句柄；完全退出 Qoder 后重试即可。
+
 本机为了避开 Windows 杀毒/索引对 `default_app.asar` 的临时锁，`build.electronDist` 指向 `node_modules/electron/dist`，使用已安装的 Electron 发行版而不是重新解压下载包；构建输出目录可用 `--config.directories.output=...` 改到临时目录。
 
 ## 2 · 配置要点
@@ -91,13 +113,15 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
   - `.exe.blockmap`
 - `build.artifactName` 固定为 ASCII `polychat-setup-${version}.${ext}`，避免中文产品名导致 latest.yml URL 对不上。
 - 正式版两种配置方式：
-  1. `POLYCHAT_UPDATE_URL=https://你的源/polychat/` 环境变量（main 读取）；
+  1. 打包版可设置 `POLYCHAT_UPDATE_URL=https://你的源/polychat/` 环境变量作为兜底（main 读取）；源码运行不读取该变量，必须手动填写；
   2. 构建时 `--config.publish.provider=generic --config.publish.url=...` 生成 `app-update.yml`。
-- 未内置 feed 时「关于聚言」显示自定义更新源输入；开发模式只允许检查版本，不允许下载/安装，打包版才启用完整更新流程。
-- 关于页现在始终提供「自定义更新源」输入，用户版/开发版都可手动填写；默认不预填、不展示内置源地址，只显示「内置更新源已配置（地址不展示）」。
-- 开发版填写手动源后通过 `autoUpdater.forceDevUpdateConfig` 仅检查版本，返回 `devProbe=true`；下载/安装按钮隐藏，主进程也拒绝执行，避免替换开发目录。
+- 未内置 feed 时「关于聚言」显示自定义更新源输入；源码运行只允许检查版本，不允许下载/安装，安装包才启用完整更新流程。
+- 关于页现在始终提供「自定义更新源」输入，安装版/源码运行都可手动填写；默认不预填、不展示内置源地址。输入框占位文案不再使用具体 URL：安装版提示「留空使用内置更新源」，源码运行提示「填写自定义源（源码运行必填）」。
+- 源码运行填写手动源后通过 `autoUpdater.forceDevUpdateConfig` 仅检查版本，返回 `devProbe=true`；下载/安装按钮隐藏，主进程也拒绝执行，避免替换开发目录。
 - 打包版优先使用内置 `app-update.yml`；手动源会覆盖为 generic provider，可正常下载/安装；清除手动源后回到内置源。
-- 已验证：开发版对本地临时 feed（latest.yml 9.9.9）检查返回 `status=available`、`devProbe=true`，说明文案不含 feed 地址；用户版/开发版均显示自定义源输入。
+- 「安装形态」显示「用户版（安装包）」或「开发版（源码运行）」，与游客/登录账号身份相互独立，避免把账号模式误读为开发模式。
+- 已验证：源码运行对本地临时 feed（latest.yml 9.9.9）检查返回 `status=available`、`devProbe=true`，说明文案不含 feed 地址；安装版/源码运行均显示自定义源输入，占位文案不含 URL。
+- 已验证：源码运行留空检查不使用隐藏默认源，返回「源码运行未设置更新源」提示。
 - 已验证：打包版 1.0.0 对本地 HTTP feed（latest.yml 1.0.1）检查返回 `status=available`；未执行下载/安装。
 - 已验证（真实链路，2026-12-10）：1.0.0 打包版对内置 GitHub 源检查到 1.0.1，下载、安装、重启后版本为 1.0.1；新版启动后检查返回 `none`。安装包未签名，Windows 会提示风险。
 - 当前安装包 201MB；用户下载体验需考虑分发/CDN。

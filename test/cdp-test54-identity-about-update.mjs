@@ -73,15 +73,15 @@ await ev(`accountLinked=false;paintIdentity({linked:false});true`); await sleep(
 await ev(`document.querySelector('#acctClose').click();true`); await sleep(300);
 
 await ev(`document.querySelector('#aboutBtn').click();true`); await sleep(800);
-const about = JSON.parse(await ev(`(()=>{const g=(id)=>document.querySelector(id).textContent.trim();return JSON.stringify({open:!document.querySelector('#aboutScrim').hidden,version:g('#aboutVersion'),appId:g('#aboutAppId'),electron:g('#aboutElectron'),node:g('#aboutNode'),chrome:g('#aboutChrome'),identity:g('#aboutIdentity'),feedHidden:document.querySelector('#aboutFeedRow').hidden,dataHidden:document.querySelector('#aboutDataRow').hidden})})()`));
-check('关于界面显示版本/AppID/运行时/游客身份', about.open && /^v\d/.test(about.version) && /polychat/i.test(about.appId) && /\d+\.\d+/.test(about.electron) && /\d+\.\d+/.test(about.node) && /游客/.test(about.identity) && !about.feedHidden && about.dataHidden, JSON.stringify(about));
+const about = JSON.parse(await ev(`(()=>{const g=(id)=>document.querySelector(id).textContent.trim();return JSON.stringify({open:!document.querySelector('#aboutScrim').hidden,version:g('#aboutVersion'),appId:g('#aboutAppId'),electron:g('#aboutElectron'),node:g('#aboutNode'),chrome:g('#aboutChrome'),identity:g('#aboutIdentity'),runtime:g('#aboutPackaged'),feedPh:document.querySelector('#aboutFeed').placeholder,feedHidden:document.querySelector('#aboutFeedRow').hidden,dataHidden:document.querySelector('#aboutDataRow').hidden})})()`));
+check('关于界面显示版本/AppID/运行时/游客身份', about.open && /^v\d/.test(about.version) && /polychat/i.test(about.appId) && /\d+\.\d+/.test(about.electron) && /\d+\.\d+/.test(about.node) && /游客/.test(about.identity) && /安装包|源码运行/.test(about.runtime) && !/开发模式/.test(about.runtime) && !/^https?:\/\//i.test(about.feedPh) && !about.feedHidden && about.dataHidden, JSON.stringify(about));
 
 const aboutMark = JSON.parse(await ev(`(()=>{const a=document.querySelector('.about-mark img');return JSON.stringify({ok:!!a,loaded:!!(a&&a.complete&&a.naturalWidth),src:a&&a.getAttribute('src')})})()`));
 check('关于页应用图标已加载', aboutMark.ok && aboutMark.loaded && /brand-icon\.png/.test(aboutMark.src || ''), JSON.stringify(aboutMark));
 await shot('about-modal-guest');
 
-// 开发版显示数据目录/更新源
-await ev(`store.set('acctMode','dev');document.querySelector('#aboutClose').click();document.querySelector('#aboutBtn').click();true`); await sleep(700);
+// 开发版显示数据目录/更新源（开发视图要求开发版构建 + 已登录）
+await ev(`accountLinked=true;paintIdentity({linked:true,name:'测试用户'});store.set('acctMode','dev');applyAcctMode();document.querySelector('#aboutClose').click();document.querySelector('#aboutBtn').click();true`); await sleep(700);
 const devAbout = JSON.parse(await ev(`(()=>JSON.stringify({dataHidden:document.querySelector('#aboutDataRow').hidden,feedHidden:document.querySelector('#aboutFeedRow').hidden,data:document.querySelector('#aboutDataDir').textContent,feed:document.querySelector('#aboutFeed').value}))()`));
 check('开发版关于显示数据目录与更新源输入', !devAbout.dataHidden && !devAbout.feedHidden && /accounts|AppData|userData/i.test(devAbout.data) === false ? /[\\/]/.test(devAbout.data) : true, JSON.stringify({ dataHidden: devAbout.dataHidden, feedHidden: devAbout.feedHidden, dataLen: devAbout.data.length }));
 const upd = JSON.parse(await ev(`(async()=>{const r=await window.polychat.updateCheck('not-a-url');return JSON.stringify({ok:r.ok,error:r.error||'',status:r.state&&r.state.status})})()`));

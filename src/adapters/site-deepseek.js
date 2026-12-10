@@ -6,6 +6,8 @@ class DeepSeekAdapter extends SiteAdapter {
     this.cfg = {
       id: 'deepseek', name: 'DeepSeek', short: 'DS', hue: '#4d6bfe',
       url: 'https://chat.deepseek.com/',
+      // 能力声明：文本 + 联网搜索 + 深度思考；无图片/视频生成。
+      caps: ['chat', 'search', 'think'],
       convRe: '\\/chat\\/(?:s\\/)?([0-9a-f]{8}-[0-9a-f-]{27,})', convPath: '/a/chat/s/',
       loginHosts: ['login', 'signin', 'sign_in', 'auth'],
       composer: ['textarea#chat-input', 'textarea[placeholder]', 'textarea'],
