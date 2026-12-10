@@ -55,6 +55,7 @@
 | `img/polychat-hx-timeline.png` | Harness 时间线：分段说明 → 工具步 → 末尾终答块（工具步折叠为一行） |
 | `img/polychat-hx-fold.png` | 待确认步骤默认展开并高亮（批准 / 拒绝） |
 | `img/polychat-hx-fold-all.png` | 同一张时间线点「展开全部」后（参数与观察摊开） |
+| `img/polychat-hx-filelink.png` | Harness 终答里的本机文件路径可点击定位 + 工具步「定位」按钮 |
 | `img/polychat-web-newconv.png` | 网页侧新开会话后发送第二轮：提示「本轮已补发上一轮问答」 |
 | `img/polychat-web-reseed-site.png` | 站点窗口里实际注入的补发内容（上一轮问答 + 本轮问题） |
 | `img/polychat-acct-view-dev.png` | 账号与同步 · 开发版视图（视图切换器 + 开发工具卡） |

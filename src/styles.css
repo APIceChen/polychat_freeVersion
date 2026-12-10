@@ -1255,6 +1255,20 @@ details.ag-step[open] > summary .flex-sp { display: block; flex: 1; }
 .ag-final { margin-top: 8px; font-size: 13.5px; line-height: 1.75; color: var(--text); white-space: pre-wrap; }
 .ag-final.err { color: var(--danger); font-size: 12.5px; }
 .ag-final.rich { white-space: normal; } /* 终答 Markdown 富文本：覆盖 pre-wrap */
+/* 本机路径定位（Harness/Agent）：终答/观察里的文件路径可点击，工具步头带「定位」chip */
+.filelink {
+  color: var(--indigo); cursor: pointer; border-radius: 2px;
+  border-bottom: 1px dotted rgba(109, 139, 255, .65);
+  word-break: break-all;
+}
+.filelink:hover { background: rgba(109, 139, 255, .12); border-bottom-style: solid; }
+.filelink:focus-visible { outline: 1px dashed var(--indigo); outline-offset: 1px; }
+.filechip {
+  flex: none; font-size: 10px; line-height: 16px; padding: 0 7px; border-radius: 999px;
+  color: var(--dim); background: transparent; border: 1px solid var(--line);
+  cursor: pointer; letter-spacing: .5px; font-family: var(--font);
+}
+.filechip:hover { color: var(--indigo); border-color: rgba(109, 139, 255, .55); background: rgba(109, 139, 255, .08); }
 .ag-thinking { display: flex; align-items: center; gap: 5px; padding: 4px 6px; color: var(--faint); font-size: 12px; }
 .ag-thinking span { margin-left: 6px; }
 .ag-thinking i { width: 6px; height: 6px; border-radius: 50%; background: var(--indigo); animation: agThink 1s ease-in-out infinite; }
@@ -1911,6 +1925,9 @@ details.ag-step[open] > summary .flex-sp { display: block; flex: 1; }
   border-color: rgba(245, 184, 61, .45);
   background: linear-gradient(90deg, rgba(245, 184, 61, .08), rgba(109, 139, 255, .05));
 }
+/* 已失效关联（账号切换后旧游客会话）：变灰提示，不再参与默认导航 */
+.bind-row.stale { opacity: .55; }
+.bind-row-main b .pill.warn { font-size: 9.5px; padding: 0 7px; color: var(--warn); border-color: rgba(245, 184, 61, .4); flex: none; }
 .bind-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bind-row-main b { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--text); }
 .bind-row-main b .pill.ok { font-size: 9.5px; padding: 0 7px; color: var(--ok); border-color: rgba(52, 211, 153, .4); flex: none; }

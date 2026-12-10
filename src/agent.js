@@ -257,6 +257,7 @@
         '<span class="ag-tool mono">' + esc(s.tool || (s.k === 'final' ? 'final' : 'protocol')) + '</span>' +
         (tool ? '<span class="ag-kind">' + tool.label + '</span>' : '') +
         '<span class="flex-sp"></span>' +
+        (typeof fileLocateChip === 'function' ? fileLocateChip(s) : '') +
         (s.obs ? '<span class="ag-ms mono">' + s.obs.ms + 'ms</span>' : '') +
         (s.perm === 'pending' ? '<span class="pill warn">待批准</span>'
           : s.perm === 'approved' ? '<span class="pill ok">已批准</span>'
@@ -279,6 +280,7 @@
     if (agRun.status === 'running') htmls.push('<div class="ag-thinking"><i></i><i></i><i></i><span>大脑推理 / 工具执行中…</span></div>');
     patchChildren(tl, htmls);
     tl.scrollTop = tl.scrollHeight;
+    if (typeof linkifyLocalPaths === 'function') linkifyLocalPaths(tl);
   }
 
   /* 决策解析：优先取最后一个 ```json 围栏；否则在全文中找首个配平的大括号对象 */
@@ -385,9 +387,8 @@
         await sleep(500);
         try { pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
       }
-      const onLogin = isLoginUrl(pre.url, p.loginHosts);
-      if (onLogin || (!pre.loggedIn && pre.loginHint)) throw new Error('未登录：请先在站点窗口完成登录');
-      if (!pre.loggedIn) throw new Error('站点加载受限（网络/地区），可尝试刷新或更换站点');
+      // 等待输入框就绪（登录跳转/账号切换后整页重载，直接报「加载受限」会误伤）
+      pre = await waitSendReady(rt, p, stopped);
       const sendRes = await execGuest(rt.wv,
         '(' + guestSend.toString() + ')(' + JSON.stringify(cfgOf(p)) + ',' + JSON.stringify({ text }) + ')', 30000);
       if (!sendRes || !sendRes.ok) throw new Error(sendRes && sendRes.error === 'NO_COMPOSER' ? '找不到输入框：请在「调校」中更新选择器' : '注入失败');

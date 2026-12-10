@@ -97,6 +97,13 @@ try {
   check('移除按钮并注入头像', await ev(guest(`(()=>{const b=document.getElementById('tmp-login');if(b)b.remove();const im=document.createElement('img');im.id='tmp-av';im.className='avatar';im.alt='avatar';im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="11" fill="%23a78bfa"/></svg>');im.style.cssText='position:fixed;left:8px;bottom:8px;width:24px;height:24px;z-index:9999';document.body.appendChild(im);return true})()`)));
   check('登录后回到就绪', await waitFor(`window.PolyChatDebug.getRT().demo.state === 'ready' && window.PolyChatDebug.getRT().demo.auth === 'in'`, 10000), JSON.stringify(await ev(`({state:window.PolyChatDebug.getRT().demo.state,auth:window.PolyChatDebug.getRT().demo.auth})`)));
 
+  // 5) 登录跳转/切换账号时输入框会晚几秒出现：发送前应等待恢复，不得直接报「站点加载受限」
+  check('移除输入框并计划 2.5s 后放回（模拟登录重载）', await ev(guest(`(()=>{const ed=document.querySelector('textarea#chat-input');if(!ed)return false;const par=ed.parentNode,next=ed.nextSibling;ed.remove();setTimeout(()=>{par.insertBefore(ed,next);},2500);return true})()`)));
+  const P2 = '登录重载中发送（等待输入框恢复）';
+  await ev(`window.PolyChatDebug.sendPrompt(${JSON.stringify(P2)}, [], ['demo']);true`);
+  const sent2 = await waitFor(`(()=>{const h=window.PolyChatDebug.getHistory();const r=h[h.length-1];return r&&r.prompt===${JSON.stringify(P2)}&&r.replies.demo&&r.replies.demo.status==='done'&&!r.replies.demo.error})()`, 90000);
+  check('输入框短暂缺失时等待恢复而非直接失败', sent2, await ev(`(()=>{const h=window.PolyChatDebug.getHistory();const r=h[h.length-1];return JSON.stringify(r&&r.replies.demo)})()`));
+
   // 清理注入节点
   await ev(guest(`(()=>{const b=document.getElementById('tmp-login');if(b)b.remove();const a=document.getElementById('tmp-av');if(a)a.remove();return true})()`));
   check('全程无控制台异常', errs.length === 0, errs.slice(0, 2).join(' | '));

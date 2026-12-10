@@ -1,7 +1,7 @@
 # 01 · 聚言 PolyChat 本体使用（含 MCP 接入重点）
 
 > 前置：Windows 10/11 · 已安装并启动聚言（Electron 桌面应用）· 至少一个免费站点账号（豆包 / 通义千问等，可选；仅用演示站点或本地大脑则不需要）。
-> 本篇截图：`img/polychat-main.png`、`img/polychat-main-light.png`、`img/polychat-topbar-more.png`、`img/polychat-provider-logos.png`、`img/polychat-site-caps-tip.png`、`img/polychat-account-guest.png`、`img/polychat-about.png`、`img/polychat-brain-window.png`、`img/polychat-ctx-menu.png`、`img/polychat-appearance-card-light.png`、`img/polychat-appearance-card-dark.png`、`img/polychat-acct-mcp.png`、`img/polychat-acct-brain.png`、`img/polychat-gov.png`、`img/polychat-harness.png`、`img/polychat-stream-live.png`、`img/polychat-hx-timeline.png`、`img/polychat-hx-fold.png`、`img/polychat-hx-fold-all.png`、`img/polychat-web-newconv.png`、`img/polychat-web-reseed-site.png`、`img/polychat-acct-view-dev.png`、`img/polychat-acct-view-user.png`。
+> 本篇截图：`img/polychat-main.png`、`img/polychat-main-light.png`、`img/polychat-topbar-more.png`、`img/polychat-provider-logos.png`、`img/polychat-site-caps-tip.png`、`img/polychat-account-guest.png`、`img/polychat-about.png`、`img/polychat-brain-window.png`、`img/polychat-ctx-menu.png`、`img/polychat-appearance-card-light.png`、`img/polychat-appearance-card-dark.png`、`img/polychat-acct-mcp.png`、`img/polychat-acct-brain.png`、`img/polychat-gov.png`、`img/polychat-harness.png`、`img/polychat-stream-live.png`、`img/polychat-hx-timeline.png`、`img/polychat-hx-fold.png`、`img/polychat-hx-fold-all.png`、`img/polychat-hx-filelink.png`、`img/polychat-web-newconv.png`、`img/polychat-web-reseed-site.png`、`img/polychat-acct-view-dev.png`、`img/polychat-acct-view-user.png`。
 
 ## 界面总览
 
@@ -132,6 +132,7 @@
 6. **终答在末尾**：终答只出现一次，固定为时间线末尾的可见块（长答在 420px 内滚动），底部带「存入记忆库」；不再在卡片顶部重复。
 7. 出错 / 中断步骤与循环中的最新一步默认展开。
 8. 步骤轨右上角 `展开全部 / 折叠全部` 一键切换；手动展开或折叠的状态在后续刷新中保持。
+9. **本机文件可定位**：Harness 涉及本机文件变动时，`fs.write / fs.read` 步骤头出现「定位」按钮；终答、观察与参数里的本机绝对路径显示为虚线链接——左键（或回车）直接在资源管理器定位文件，右键可「用默认应用打开 / 复制路径 / 查看文件信息（大小、修改时间）」。脚本与可执行文件只允许定位、不允许启动。
 
 ![生成中的流式过程条](img/polychat-stream-live.png)
 
@@ -149,12 +150,18 @@
 
 上图：点「展开全部」后各步的参数与观察都摊开，可逐条核对；分段说明仍按发生顺序夹在工具步之间。
 
+![Harness 终答里的本机文件路径可点击定位](img/polychat-hx-filelink.png)
+
+上图：终答中的 `D:/poly-workspace/posters/pelican.html` 是虚线链接，点击即在资源管理器定位；上方 `fs.write` 步骤头带「定位」按钮，可直接跳到本次写入的文件。这些只是本机查看，不会把路径回写给网页模型。
+
 #### 验证
 
 - 演示站点发一段长回答：过程条字数与秒数递增，正文长度分多次增长；完成后过程条消失、状态变 `完成`。
 - Harness 轮：分段说明出现在对应工具步之前，终答只在末尾出现一次（卡片顶部不再重复终答）。
 - 待批准步骤点标题行不收起；批准或拒绝后自动收起且高亮消失。
 - 手动展开某一步后，步骤轨重渲染仍保持展开；`展开全部 / 折叠全部` 生效。
+- 终答里的本机路径点击后资源管理器定位到该文件；右键「查看文件信息」返回大小与修改时间；不存在的路径提示「路径不存在」。
+- `fs.write / fs.read` 步骤头的「定位」按钮直达该步写入 / 读取的文件；点击不会误触步骤折叠。
 
 #### 常见坑
 
@@ -162,6 +169,9 @@
 - 折叠状态只存在内存里，窗口重载或重启后回到默认（待确认与出错步骤仍会展开）。
 - 网页协议下模型的核心输出是决策 JSON；时间线里的「分段说明」来自 JSON 外的散文与 `thought` 字段，模型不写就没有这一段，只显示工具步。
 - Agent 工作台的 timeline 仍是全量展开，不受这里的折叠影响。
+- 路径只在 Harness 步骤轨与 Agent 时间线里启用链接；普通聊天正文不铺链接，保持界面干净。相对路径按 Harness 工作区解析，工作区外的绝对路径也可以定位（只读）。
+- 「用默认应用打开」只放行文档 / 图片 / 音视频（txt、md、json、pdf、png 等）；`.js`、`.bat`、`.ps1`、`.exe` 这类脚本与可执行文件只定位、不启动，防止误点执行。
+- **「无法定位：主进程尚未加载本机定位」**：开发时按 `F5` 只重载界面与 preload，`main.js` 的改动要 `Ctrl+Shift+R` 整机重启才生效；按提示点「重启聚言」即可。安装版没有这个问题，但要等包含该功能的新版本。
 
 ### 验证
 
@@ -172,6 +182,7 @@
 ### 常见坑
 
 - **登录状态不准**：在站点窗口刷新一次，聚言会按页面头像 /「登录」入口重新探测；登录成功后状态自动回 `就绪`，`?from_login=1` 这类地址参数不会误判。游客可聊的站点显示 `待登录` 时仍能发送。
+- **登录站点账号后旧对话打不开 / 发送报「站点加载受限」**：网页端的游客会话属于匿名身份，登录账号后站点不再提供这些旧对话，聚言之前关联的会话链接会失效（关联列表里该条标为 `已失效`，不再反复导航）。发送时聚言会自动跟随当前页面或回到站点首页重开新会话，新会话在发送后自动关联；登录跳转后页面重载的几秒里输入框不在，也会等待恢复而不是直接报错。想保留游客期对话，请在登录前用「抓取最新回复」导出。
 - **上一轮仍在生成中**：聚合发送与 MCP 调用互斥（交互优先）。上一轮流式未结束再发送会被拒绝；等卡片 `完成` 再发。
 - **站点禁言 / 限制**：横幅命中后聚言硬拦截该站发送（人工与自动同闸），并在治理看板留取证画像；到期自动解除。勿绕过。
 - **窗口最小化时截图 / 自动化点击失效**：做 UI 自动化或截图前先把窗口还原到前台（最小化状态下 CDP 截图会报 `Unable to capture screenshot`）。

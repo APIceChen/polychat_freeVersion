@@ -63,6 +63,12 @@ contextBridge.exposeInMainWorld('polychat', {
     undo: (id) => ipcRenderer.invoke('harness-undo', id),
     exec: (args) => ipcRenderer.invoke('harness-exec', args)
   },
+  // 本机路径定位（Harness 终答/观察里的文件路径点击）——只读，不提供写入
+  localPath: {
+    info: (p) => ipcRenderer.invoke('path-info', p),
+    reveal: (p) => ipcRenderer.invoke('path-reveal', p),
+    open: (p) => ipcRenderer.invoke('path-open', p)
+  },
   restartApp: () => ipcRenderer.invoke('restart-app'),
   editionInfoSync: () => ipcRenderer.sendSync('edition-info-sync'),
   devViewSet: (on) => ipcRenderer.invoke('dev-view-set', !!on),

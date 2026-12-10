@@ -159,11 +159,8 @@
       // 等待 dom-ready（最多 20s）
       for (let i = 0; i < 40 && !rt.ready; i++) await sleep(500);
       if (!rt.ready) throw new Error('站点尚未加载完成');
-      // 直接探测一次（pollOne 在 busy 时会跳过）
-      const pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
-      const onLogin = isLoginUrl(pre.url, p.loginHosts);
-      if (onLogin || (!pre.loggedIn && pre.loginHint)) throw new Error('未登录：请先在站点窗口完成登录');
-      if (!pre.loggedIn) throw new Error('站点加载受限（网络/地区），可尝试刷新或更换站点');
+      // 等待输入框就绪（登录跳转/账号切换后整页重载，直接报「加载受限」会误伤）
+      const pre = await waitSendReady(rt, p);
 
       const sendRes = await execGuest(rt.wv,
         '(' + guestSend.toString() + ')(' + JSON.stringify(cfgOf(p)) + ',' + JSON.stringify(payload) + ')', 30000);
@@ -234,6 +231,55 @@
     } catch (e) {
       finish('failed', r.text || '', e.message || String(e));
     }
+  }
+
+  /* 发送前等待输入框就绪（2026-12-10 豆包游客→账号登录复现）：
+     账号登录/切换会整页重载，输入框晚几秒出现；旧游客会话在新身份下可能已失效，
+     页面可能被站点重定向走。这里统一等待、必要时刷新或回首页，避免把正常的登录
+     跳转误报成「站点加载受限」。返回可用的 guestPoll 结果；确认是登录页才抛未登录。 */
+  async function waitSendReady(rt, p, isStopped) {
+    const stopped = () => !!(isStopped && isStopped());
+    const cfg = cfgOf(p);
+    const poll = async () => {
+      try { return await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfg) + ')', 8000); }
+      catch (_) { return null; }
+    };
+    const t0 = Date.now();
+    let pre = await poll();
+    let reloaded = false, homed = false;
+    // 登录页判定：地址命中登录路径，或页面只有登录入口（auth='out'）且无输入框。
+    // 仅正文里出现「登录」字样不算（演示站说明文字、页脚协议里都有）。
+    const isLoginPage = (x) => !!x && (isLoginUrl(x.url, p.loginHosts) || (x.loginHint && x.auth === 'out'));
+    while (!pre || !pre.loggedIn) {
+      if (stopped()) throw new Error('STOPPED');
+      if (isLoginPage(pre)) throw new Error('未登录：请先在站点窗口完成登录');
+      if (Date.now() - t0 > 18000) {
+        if (pre && pre.loginHint) throw new Error('未登录：请先在站点窗口完成登录');
+        throw new Error(pre && pre.auth === 'in'
+          ? '已登录但页面没有输入框（账号切换后旧会话可能已失效）：已尝试恢复，请到站点窗口点「新会话」后重试'
+          : '站点加载受限（网络/地区），可尝试刷新或更换站点');
+      }
+      await sleep(800);
+      pre = await poll();
+      // 登录后的 SPA 重载偶发卡死：6s 仍无输入框先刷新当前页
+      if (!reloaded && Date.now() - t0 > 6000 && (!pre || (!pre.loggedIn && pre.auth !== 'out'))) {
+        reloaded = true;
+        try { rt.wv.reload(); } catch (_) {}
+        for (let i = 0; i < 40 && !rt.ready; i++) await sleep(500);
+        await sleep(1000);
+        pre = await poll();
+      }
+      // 刷新仍无效且已登录：当前页很可能是失效的旧游客会话（账号切换），回站点首页恢复输入框
+      if (reloaded && !homed && Date.now() - t0 > 11000 && (!pre || (!pre.loggedIn && pre.auth === 'in'))) {
+        homed = true;
+        rt.selfNavUntil = Date.now() + 6000;
+        try { rt.wv.loadURL(p.url); } catch (_) {}
+        for (let i = 0; i < 40 && !rt.ready; i++) await sleep(500);
+        await sleep(1200);
+        pre = await poll();
+      }
+    }
+    return pre;
   }
 
   /* 发送前对齐网页侧会话：

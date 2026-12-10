@@ -563,6 +563,49 @@ ipcMain.handle('harness-undo', (e, id) => {
     return { ok: true, path: rec.path };
   } catch (err) { return { ok: false, error: err.message }; }
 });
+/* 本机文件定位（只读）：Harness/Agent 终答与观察里的绝对路径可点击定位。
+   与 Harness 沙箱不同，这里不限于工作区（模型可能写到别处），但只做存在性校验 +
+   资源管理器定位/受限打开，没有任何写入通道；脚本/可执行文件一律只定位不启动。 */
+function resolveShownPath(p) {
+  const raw = String(p || '').trim();
+  if (!raw) throw new Error('路径为空');
+  let f = raw;
+  if (/^file:/i.test(raw)) { try { f = require('url').fileURLToPath(raw); } catch (_) {} }
+  if (!path.isAbsolute(f)) f = path.resolve(harnessRoot, f);
+  return f;
+}
+ipcMain.handle('path-info', (e, p) => {
+  try {
+    const f = resolveShownPath(p);
+    if (!fs.existsSync(f)) return { ok: false, error: '路径不存在', path: f };
+    const st = fs.statSync(f);
+    return { ok: true, path: f, dir: st.isDirectory(), size: st.size, mtime: st.mtimeMs };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('path-reveal', (e, p) => {
+  try {
+    const f = resolveShownPath(p);
+    if (!fs.existsSync(f)) return { ok: false, error: '路径不存在', path: f };
+    if (fs.statSync(f).isDirectory()) shell.openPath(f); else shell.showItemInFolder(f);
+    return { ok: true, path: f };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+// 打开白名单：只放文档/图片/媒体，脚本（.js/.bat/.ps1 等）与可执行文件禁止启动，只能定位
+const SHOW_OPEN_EXT = new Set(['.txt', '.md', '.markdown', '.json', '.csv', '.log', '.pdf',
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
+  '.mp4', '.webm', '.mp3', '.wav', '.mov']);
+ipcMain.handle('path-open', async (e, p) => {
+  try {
+    const f = resolveShownPath(p);
+    if (!fs.existsSync(f)) return { ok: false, error: '路径不存在', path: f };
+    const st = fs.statSync(f);
+    if (!st.isDirectory() && !SHOW_OPEN_EXT.has(path.extname(f).toLowerCase())) {
+      return { ok: false, error: '该类型不走「打开」（脚本/可执行文件不允许启动），请用「在资源管理器中显示」', path: f };
+    }
+    const err = await shell.openPath(f);
+    return err ? { ok: false, error: err, path: f } : { ok: true, path: f };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
 const EXEC_BIN = new Set(['node', 'npm', 'npx', 'git', 'python', 'pip', 'dir', 'ls', 'pwd']);
 ipcMain.handle('harness-exec', (e, args) => {
   const cmd = String((args && args.cmd) || '').trim();

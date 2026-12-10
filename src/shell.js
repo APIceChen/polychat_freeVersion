@@ -372,7 +372,9 @@
     try {
       const r = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
       rt.url = r.url; rt.lastText = r.text; rt.auth = r.auth || '';
-      const onLoginPage = isLoginUrl(r.url, p.loginHosts) || (!r.loggedIn && r.loginHint);
+      // auth === 'in'（已见账号头像）时，即使找不到输入框也不当登录页——多半是登录后整页重载中；
+      // 仅正文出现「登录」字样也不算登录页（需同时是未登录入口 auth==='out'）
+      const onLoginPage = isLoginUrl(r.url, p.loginHosts) || (!r.loggedIn && r.loginHint && r.auth === 'out');
       // 游客可聊的站点（输入框还在）只要检测到可见「登录」按钮就提示未登录，但不当成登录页、不拦发送
       const guest = !!r.loggedIn && r.auth === 'out';
       rt.state = (onLoginPage || guest) ? 'login' : (r.loggedIn ? 'ready' : (r.loginHint ? 'login' : 'loading'));
@@ -383,6 +385,7 @@
           ? '未登录：可先游客使用；登录后解锁图片 / 视频生成等完整能力。'
           : '检测到登录页：请在此窗口完成登录，登录后状态会自动变为「就绪」。', false);
         else if (rt.state === 'ready') banner(wrap, '', false);
+        else if (r.auth === 'in' && /[?&]from_login=1/.test(r.url)) banner(wrap, '登录成功，页面正在恢复…', false);
       }
     } catch (_) { /* 页面跳转中，忽略 */ }
     patchCard(p.id);

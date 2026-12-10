@@ -400,6 +400,7 @@
         (tool ? '<span class="ag-kind">' + tool.label + '</span>' : '') +
         '<span class="ag-sum">' + esc(hxStepPreview(s)) + '</span>' +
         '<span class="flex-sp"></span>' +
+        (typeof fileLocateChip === 'function' ? fileLocateChip(s) : '') +
         (s.obs ? '<span class="ag-ms mono">' + s.obs.ms + 'ms</span>' : '') +
         (s.perm === 'pending' ? '<span class="pill warn ag-need">需要你确认</span>'
           : s.perm === 'approved' ? '<span class="pill ok">已批准</span>'
@@ -421,6 +422,8 @@
     if (running) htmls.push('<div class="ag-thinking"><i></i><i></i><i></i><span>大脑推理 / 工具执行 / 观察回灌中…</span></div>');
     patchChildren(box, htmls);
     hxApplyFold(box, round, pid, steps, running);
+    // 终答/观察/参数里的本机绝对路径 → 可点击定位（只做 UI，不改步骤数据，不回写网页）
+    if (typeof linkifyLocalPaths === 'function') linkifyLocalPaths(box);
     renderMonRail();
   }
   // 首命中精度：免费站点流式存在「假稳定」（网络抖动、思考/代码块切换停顿 >2.4s），

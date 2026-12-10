@@ -184,7 +184,11 @@
     if (!s) return [];
     return s.bindings || (s.bindings = []);
   }
-  function bindingFor(pid, sid) { return bindingsOf(sid).find((b) => b.pid === pid) || null; }
+  function bindingFor(pid, sid) {
+    const l = bindingsOf(sid).filter((b) => b && b.pid === pid);
+    // bad：账号切换后已失效的旧游客会话，跳过，避免每次发送都导航到一个不存在的对话
+    return l.find((b) => !b.bad) || l[0] || null;
+  }
   function bindConversation(pid, info, sid) {
     const p = PROVIDERS.find((x) => x.id === pid);
     if (!p) { toast('未知站点：' + pid, 'warn'); return null; }
@@ -268,6 +272,18 @@
     for (let i = 0; i < 40 && !rt.ready; i++) await sleep(500);
     for (let i = 0; i < 12 && rt.wv.getURL().split('#')[0] !== b.url.split('#')[0]; i++) await sleep(400);
     patchCard(pid);
+    // 账号切换后旧游客会话对站点已不存在：导航过去会被重定向走、页面丢失输入框与历史。
+    // 这时把该关联标记失效（不再反复导航），跟随当前页面继续，发送后 afterSiteSend 会关联新会话。
+    try {
+      const info = await convInfoOf(pid);
+      const curCid = (info && info.cid) || '';
+      if (!curCid || curCid !== b.cid) {
+        b.bad = true;
+        toast(p.name + '：关联会话已不可用（账号切换后旧游客会话失效），已跟随当前页面，发送后会关联新会话', 'warn');
+        patchCard(pid);
+        return null;
+      }
+    } catch (_) {}
     return b;
   }
   const bindState = { sid: null, pid: 'deepseek', hist: [], histQ: '', cur: null, busy: false };
@@ -302,12 +318,14 @@
       : hist.length ? hist.map((h) => '<div class="bind-hrow"><div class="bind-hmain"><b>' + esc(h.title || h.cid) + '</b><code class="mono">' + esc(h.cid) + '</code></div><button class="btn ghost small" data-hbind="' + esc(h.cid) + '">关联</button></div>').join('')
       : '<p class="bind-none">' + (bindState.hist.length ? '没有匹配的历史会话' : (RT[bindState.pid].wv ? '未读取到历史会话：站点可能未登录或侧栏未展开。可点「重新读取」，或在下方手动粘贴链接。' : '站点未连接：连接后自动读取历史会话列表。')) + '</p>';
     const mine = list.filter((b) => b.pid === bindState.pid);
+    const defId = ((mine.find((b) => !b.bad) || mine[0]) || {}).id;   // 默认＝首条未失效关联
     $('#bindCount').textContent = mine.length ? mine.length + ' 条' : '';
-    $('#bindList').innerHTML = mine.length ? mine.map((b, i) =>
-      '<div class="bind-row' + (i === 0 ? ' def' : '') + '" data-brow="' + b.id + '">' +
-      '<div class="bind-row-main"><b>' + esc(b.title || b.cid) + (i === 0 ? '<span class="pill ok">默认</span>' : '') + '</b>' +
+    $('#bindList').innerHTML = mine.length ? mine.map((b) =>
+      '<div class="bind-row' + (b.id === defId ? ' def' : '') + (b.bad ? ' stale' : '') + '" data-brow="' + b.id + '">' +
+      '<div class="bind-row-main"><b>' + esc(b.title || b.cid) + (b.id === defId ? '<span class="pill ok">默认</span>' : '') +
+      (b.bad ? '<span class="pill warn">已失效</span>' : '') + '</b>' +
       '<code class="mono">' + esc(b.cid) + '</code><span class="bind-url mono">' + esc(b.url || '(无链接：仅记录身份)') + '</span></div>' +
-      '<div class="bind-row-acts">' + (i === 0 ? '' : '<button class="btn ghost small" data-bact="def">设默认</button>') +
+      '<div class="bind-row-acts">' + (b.id === defId ? '' : '<button class="btn ghost small" data-bact="def">设默认</button>') +
       '<button class="btn ghost small" data-bact="open">打开</button>' +
       '<button class="btn ghost small" data-bact="scrape">抓取</button>' +
       '<button class="btn ghost small danger" data-bact="unbind">解绑</button></div></div>').join('')
