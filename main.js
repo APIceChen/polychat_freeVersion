@@ -640,7 +640,7 @@ function migrateLegacyVectorFile() {
 }
 const MCP_PORTS = [17322, 17323, 17324, 17325, 17326];   // 17321 已被 OAuth 回调占用
 const MCP_PROTOCOL = '2025-06-18';
-const MCP_SERVER_INFO = { name: 'polychat', title: '聚言 PolyChat', version: '1.0.0' };
+const MCP_SERVER_INFO = { name: 'polychat', title: '聚言 PolyChat', version: '1.0.1' };
 const MCP_TOOLS = [
   {
     name: 'site_status',
