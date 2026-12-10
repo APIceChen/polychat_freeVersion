@@ -25,6 +25,7 @@
   });
   if (hxMdHeal) persistHistory();
   restoreHistory();
+  syncConversationChrome();
   paintSessionBar();
   // 历史镜像自愈：旧版本切换会话不写穿 pc.history，启动时若镜像与当前会话轮数不同源立即修复
   if ((store.get('history', []) || []).length !== history.length) persistHistory();

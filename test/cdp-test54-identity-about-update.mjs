@@ -34,9 +34,25 @@ try { ws.close(); } catch (_) {} await connectCDP();
 await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions === 'function'`, 25000);
 const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('pc.'))o[k]=localStorage.getItem(k);}return o})()`);
 fs.writeFileSync(path.resolve('test/.pre-54-backup.json'), JSON.stringify(S));
+await ev(`store.set('acctMode','user');true`);
 
 const top = JSON.parse(await ev(`(()=>JSON.stringify({actions:document.querySelectorAll('.top-actions .btn').length,about:!!document.querySelector('#aboutBtn'),tail:!!document.querySelector('#aboutBtn').closest('#topbarTail')}))()`));
 check('关于按钮位于固定尾栏，不占用 6 个动作', top.actions === 6 && top.about && top.tail, JSON.stringify(top));
+
+const brandMark = JSON.parse(await ev(`(()=>{const m=document.querySelector('.brand .mark'),h=document.querySelector('.hero-glyph img');return JSON.stringify({ok:!!m,loaded:!!(m&&m.complete&&m.naturalWidth),w:m&&m.offsetWidth,disp:m&&getComputedStyle(m).display,src:m&&m.getAttribute('src'),conv:document.documentElement.dataset.conv,hero:!!h,heroLoaded:!!(h&&h.complete&&h.naturalWidth)})})()`));
+check('空会话：顶栏图标隐藏、欢迎卡显示品牌图标', brandMark.ok && brandMark.loaded && brandMark.w === 0 && brandMark.disp === 'none' && brandMark.conv === 'empty' && brandMark.hero && brandMark.heroLoaded && /brand-icon\.png/.test(brandMark.src || ''), JSON.stringify(brandMark));
+
+// 模拟进入一轮会话：图标回到左上角并触发进入动画（不发送站点、不写历史）
+await send('Page.bringToFront').catch(() => {});
+await sleep(300);
+await ev(`(()=>{const h=PolyChatDebug.getHistory();const r={id:'test-chrome-'+Date.now(),ts:'test',prompt:'chrome test',replies:{}};h.push(r);renderRound(r,true);return true})()`);
+await sleep(350);
+const activeChrome = JSON.parse(await ev(`(()=>{const m=document.querySelector('.brand .mark');return JSON.stringify({conv:document.documentElement.dataset.conv,w:m.offsetWidth,disp:getComputedStyle(m).display,hero:!!document.querySelector('#hero'),anim:getComputedStyle(m).animationName})})()`));
+check('进入会话：顶栏图标出现并播放切换动画', activeChrome.conv === 'active' && activeChrome.w === 42 && activeChrome.disp !== 'none' && !activeChrome.hero && /convMarkIn/.test(activeChrome.anim), JSON.stringify(activeChrome));
+await ev(`(()=>{const h=PolyChatDebug.getHistory();h.pop();document.querySelector('#thread').innerHTML='';restoreHero();syncConversationChrome();return true})()`);
+await sleep(250);
+const emptyAgain = JSON.parse(await ev(`(()=>{const m=document.querySelector('.brand .mark');return JSON.stringify({conv:document.documentElement.dataset.conv,w:m.offsetWidth,disp:getComputedStyle(m).display,hero:!!document.querySelector('#hero')})})()`));
+check('回到空会话：顶栏图标收起、欢迎卡恢复', emptyAgain.conv === 'empty' && emptyAgain.w === 0 && emptyAgain.disp === 'none' && emptyAgain.hero, JSON.stringify(emptyAgain));
 
 await ev(`document.querySelector('#acctBtn').click();true`); await sleep(700);
 const guest = JSON.parse(await ev(`(()=>{const c=document.querySelector('#acctScrim');const cloud=document.querySelector('#acctCloud');return JSON.stringify({auth:c.dataset.auth,guestClass:document.querySelector('#acctIdentity').classList.contains('guest'),name:document.querySelector('#acctIdName').textContent,login:!document.querySelector('#acctLogin').hidden,logout:!document.querySelector('#acctLogout').hidden,cloudDisp:getComputedStyle(cloud).display,note:!document.querySelector('#acctGuestNote').hidden,backupDisabled:document.querySelector('#giteaBackup').disabled})})()`));
@@ -59,14 +75,17 @@ await ev(`document.querySelector('#acctClose').click();true`); await sleep(300);
 await ev(`document.querySelector('#aboutBtn').click();true`); await sleep(800);
 const about = JSON.parse(await ev(`(()=>{const g=(id)=>document.querySelector(id).textContent.trim();return JSON.stringify({open:!document.querySelector('#aboutScrim').hidden,version:g('#aboutVersion'),appId:g('#aboutAppId'),electron:g('#aboutElectron'),node:g('#aboutNode'),chrome:g('#aboutChrome'),identity:g('#aboutIdentity'),feedHidden:document.querySelector('#aboutFeedRow').hidden,dataHidden:document.querySelector('#aboutDataRow').hidden})})()`));
 check('关于界面显示版本/AppID/运行时/游客身份', about.open && /^v\d/.test(about.version) && /polychat/i.test(about.appId) && /\d+\.\d+/.test(about.electron) && /\d+\.\d+/.test(about.node) && /游客/.test(about.identity) && !about.feedHidden && about.dataHidden, JSON.stringify(about));
+
+const aboutMark = JSON.parse(await ev(`(()=>{const a=document.querySelector('.about-mark img');return JSON.stringify({ok:!!a,loaded:!!(a&&a.complete&&a.naturalWidth),src:a&&a.getAttribute('src')})})()`));
+check('关于页应用图标已加载', aboutMark.ok && aboutMark.loaded && /brand-icon\.png/.test(aboutMark.src || ''), JSON.stringify(aboutMark));
 await shot('about-modal-guest');
 
 // 开发版显示数据目录/更新源
 await ev(`store.set('acctMode','dev');document.querySelector('#aboutClose').click();document.querySelector('#aboutBtn').click();true`); await sleep(700);
 const devAbout = JSON.parse(await ev(`(()=>JSON.stringify({dataHidden:document.querySelector('#aboutDataRow').hidden,feedHidden:document.querySelector('#aboutFeedRow').hidden,data:document.querySelector('#aboutDataDir').textContent,feed:document.querySelector('#aboutFeed').value}))()`));
 check('开发版关于显示数据目录与更新源输入', !devAbout.dataHidden && !devAbout.feedHidden && /accounts|AppData|userData/i.test(devAbout.data) === false ? /[\\/]/.test(devAbout.data) : true, JSON.stringify({ dataHidden: devAbout.dataHidden, feedHidden: devAbout.feedHidden, dataLen: devAbout.data.length }));
-const upd = JSON.parse(await ev(`(async()=>{const r=await window.polychat.updateCheck('http://127.0.0.1:9/polychat/');return JSON.stringify({ok:r.ok,error:r.error||'',status:r.state&&r.state.status})})()`));
-check('开发模式检查更新返回明确提示且不崩溃', upd.ok === false && /开发模式|更新源/.test(upd.error || '') && upd.status === 'error', JSON.stringify(upd));
+const upd = JSON.parse(await ev(`(async()=>{const r=await window.polychat.updateCheck('not-a-url');return JSON.stringify({ok:r.ok,error:r.error||'',status:r.state&&r.state.status})})()`));
+check('非法更新源返回明确提示且不崩溃', upd.ok === false && /http\(s\)|更新源/.test(upd.error || '') && upd.status === 'error', JSON.stringify(upd));
 const st = await ev(`window.polychat.updateStatus()`);
 check('更新状态 IPC 可读取', !!st && typeof st.status === 'string', JSON.stringify(st && { status: st.status, version: st.currentVersion }));
 await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`); await sleep(300);

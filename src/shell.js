@@ -473,12 +473,20 @@
   $('#topStatus').title = '各站点登录状态汇总 · 点击打开链接窗口';
 
   function cardRefsClear() { Object.keys(cardRefs).forEach((k) => delete cardRefs[k]); }
+  /* 对话空态/会话态切换：空态把品牌 Icon 放在欢迎卡上方，会话态收回顶栏并播放进入动画。
+     history 是当前会话轮次数组；所有切换会话/清空/发送路径最终都会经过 renderRound 或 restoreHero。 */
+  function syncConversationChrome() {
+    const active = !!(typeof history !== 'undefined' && history && history.length);
+    document.documentElement.dataset.conv = active ? 'active' : 'empty';
+  }
   function restoreHero() {
+    syncConversationChrome();
     if ($('#hero') || history.length) return;
     const hero = document.createElement('div');
     hero.className = 'hero'; hero.id = 'hero';
     hero.innerHTML =
-      '<h3 style="margin-top:4vh">开始新的对话</h3><p class="hero-sub">输入问题开始对话；已勾选站点会一起回答。登录与站点选择在左下角「链接窗口」。</p>';
+      '<div class="hero-glyph"><img src="brand-icon.png" alt="" width="84" height="84" draggable="false"></div>' +
+      '<h3>开始新的对话</h3><p class="hero-sub">输入问题开始对话；已勾选站点会一起回答。登录与站点选择在左下角「链接窗口」。</p>';
     $('#thread').appendChild(hero);
   }
 

@@ -7,11 +7,14 @@ const { memoryPolicyCtx, canReadMemory, canWriteMemory } = require('./src/memory
 let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.warn('[update] electron-updater unavailable:', e.message); }
 const PKG = require('./package.json');
+const APP_ICON = path.join(__dirname, 'src', 'brand-icon.ico');
 
 const CLEAN_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
 let win = null;
+
+try { app.setAppUserModelId((PKG.build && PKG.build.appId) || 'com.polychat.desktop'); } catch (_) {}
 
 /* ================= 持久化档案（主进程加密保险箱） =================
    渲染进程 localStorage 易被清空/受配额限制；这里以 userData 下的加密文件
@@ -558,6 +561,7 @@ function createWindow() {
     minHeight: 680,
     backgroundColor: '#0a0d16',
     title: '聚言 PolyChat · 免费 Web 端 AI 聚合对话台',
+    icon: APP_ICON,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -569,6 +573,7 @@ function createWindow() {
     }
   });
 
+  try { win.setIcon(APP_ICON); } catch (_) {}
   win.webContents.setUserAgent(CLEAN_UA);
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 
@@ -582,6 +587,7 @@ function createWindow() {
         height: 820,
         parent: win,
         title: '登录 / 验证',
+        icon: APP_ICON,
         autoHideMenuBar: true,
         backgroundColor: '#0a0d16',
         webPreferences: {
@@ -591,6 +597,7 @@ function createWindow() {
           nodeIntegration: false
         }
       });
+      try { child.setIcon(APP_ICON); } catch (_) {}
       child.webContents.setUserAgent(CLEAN_UA);
       child.loadURL(url);
       // When the login popup finishes and closes itself, nothing else needed —
@@ -1341,7 +1348,7 @@ app.whenReady().then(() => {
   });
 
   /* ---------------- 关于 / 在线更新 ---------------- */
-  const updateState = { status: 'idle', currentVersion: app.getVersion(), available: null, progress: null, error: '', feed: '' };
+  const updateState = { status: 'idle', currentVersion: app.getVersion(), available: null, progress: null, error: '', feed: '', devProbe: false };
   function updateEmit(patch) {
     Object.assign(updateState, patch || {});
     try { if (win && !win.isDestroyed()) win.webContents.send('update-state', updateState); } catch (_) {}
@@ -1375,7 +1382,7 @@ app.whenReady().then(() => {
       appId: (PKG.build && PKG.build.appId) || 'com.polychat.desktop',
       electron: process.versions.electron || '', chrome: process.versions.chrome || '', node: process.versions.node || '',
       platform: process.platform, arch: process.arch, packaged: app.isPackaged,
-      userData: app.getPath('userData'), updateFeed: process.env.POLYCHAT_UPDATE_URL || '',
+      userData: app.getPath('userData'),
       embeddedUpdate, updateProvider, buildCommit: process.env.POLYCHAT_BUILD_COMMIT || ''
     };
   });
@@ -1384,16 +1391,19 @@ app.whenReady().then(() => {
   ipcMain.handle('update-check', async (event, payload) => {
     if (!autoUpdater) return { ok: false, error: '更新组件不可用（electron-updater 未加载）', state: updateEmit({ status: 'error', error: '更新组件不可用' }) };
     const feed = String((payload && payload.feedUrl) || process.env.POLYCHAT_UPDATE_URL || '').trim();
+    const devProbe = !app.isPackaged && !!feed;
+    updateState.devProbe = devProbe;
     if (feed) {
       if (!/^https?:\/\//i.test(feed)) return { ok: false, error: '更新源必须是 http(s) URL', state: updateEmit({ status: 'error', error: '更新源必须是 http(s) URL' }) };
       try { autoUpdater.setFeedURL({ provider: 'generic', url: feed.replace(/\/+$/, '') }); } catch (e) { return { ok: false, error: e.message, state: updateEmit({ status: 'error', error: e.message }) }; }
       updateEmit({ feed, status: 'checking', error: '', progress: null });
     } else {
       const embedded = path.join(process.resourcesPath || '', 'app-update.yml');
-      if (!fs.existsSync(embedded)) return { ok: false, error: '未配置更新源：请在关于页填写，或构建时设置 publish URL', state: updateEmit({ status: 'error', error: '未配置更新源' }) };
+      if (!fs.existsSync(embedded)) return { ok: false, error: '未配置更新源：请在关于页填写自定义源，或使用打包版', state: updateEmit({ status: 'error', error: '未配置更新源' }) };
     }
-    if (!app.isPackaged && process.env.POLYCHAT_ALLOW_DEV_UPDATE !== '1') {
-      return { ok: false, error: '开发模式不执行在线更新；请使用打包版，或设置 POLYCHAT_ALLOW_DEV_UPDATE=1', state: updateEmit({ status: 'error', error: '开发模式不执行在线更新' }) };
+    if (devProbe) {
+      // 开发目录不做升级替换；仅允许手动填写源做版本检查（dev-app-update 模式）。
+      autoUpdater.forceDevUpdateConfig = true;
     }
     try {
       await autoUpdater.checkForUpdates();
@@ -1404,12 +1414,14 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('update-download', async () => {
     if (!autoUpdater) return { ok: false, error: '更新组件不可用' };
+    if (updateState.devProbe) return { ok: false, error: '开发模式仅支持检查版本；请使用打包版下载安装' };
     if (updateState.status !== 'available') return { ok: false, error: '当前没有可下载的更新' };
     try { await autoUpdater.downloadUpdate(); return { ok: true, state: updateState }; }
     catch (e) { return { ok: false, error: e.message || String(e), state: updateEmit({ status: 'error', error: e.message || String(e) }) }; }
   });
   ipcMain.handle('update-install', () => {
     if (!autoUpdater || updateState.status !== 'downloaded') return { ok: false, error: '更新尚未下载完成' };
+    if (updateState.devProbe) return { ok: false, error: '开发模式不执行安装；请使用打包版' };
     setImmediate(() => { try { autoUpdater.quitAndInstall(false, true); } catch (_) {} });
     return { ok: true };
   });

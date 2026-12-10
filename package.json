@@ -61,7 +61,8 @@
           ]
         }
       ],
-      "signAndEditExecutable": false
+      "signAndEditExecutable": true,
+      "icon": "build/icon.ico"
     },
     "electronDist": "node_modules/electron/dist",
     "artifactName": "polychat-setup-${version}.${ext}",

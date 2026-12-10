@@ -68,6 +68,7 @@
 
   function renderRound(round, live) {
     $('#hero') && $('#hero').remove();
+    syncConversationChrome();
     const el = document.createElement('div');
     el.className = 'round';
     el.dataset.rid = round.id;

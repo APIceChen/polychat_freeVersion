@@ -1,6 +1,6 @@
 # 10 · Windows 打包、asarUnpack 与安装包
 
-> 状态：目录包与 NSIS 安装包已构建并验证 LanceDB 原生模块；签名、升级/卸载/回滚仍待完成。日期：2026-12-09。
+> 状态：目录包与 NSIS 安装包已构建并验证 LanceDB 原生模块；应用图标已接入（多尺寸 ICO + 顶栏/关于 UI）；代码签名暂缓，安装/升级/卸载/回滚仍待完成。日期：2026-12-09。
 > 关联：`package.json` · `docs/todo/011-lancedb-multitenant-vector.md` · `docs/agent_addon/06-lancedb-vector-store.md`
 
 ## 1 · 构建命令
@@ -30,14 +30,18 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
     "electronDist": "node_modules/electron/dist",
     "files": ["main.js", "preload.js", "package.json", "src/**/*", "node_modules/**/*",
       "!models/**", "!test/**", "!test-external/**", "!docs/**", "!dist/**"],
-    "win": { "target": [{ "target": "dir", "arch": ["x64"] }], "signAndEditExecutable": false }
+    "win": {
+      "target": [{ "target": "dir", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": true
+    }
   }
 }
 ```
 
 - **asarUnpack 必须包含 LanceDB**：`@lancedb/lancedb-win32-x64-msvc/lancedb.win32-x64-msvc.node` 约 388MB，不能只放在 `app.asar` 内。
 - `npmRebuild:false`：LanceDB 使用官方预编译 N-API，不重编译。
-- `signAndEditExecutable:false`：当前未配置代码签名；安装包会标记为未签名。
+- `signAndEditExecutable:true`：让 electron-builder 写入 exe 图标与版本元数据；未配置证书时会跳过签名并继续构建（当前 OV/EV 证书暂缓购买）。
 - 模型目录 `models/`、测试与文档不打进安装包。
 
 ## 3 · 本机验证（2026-12-09）
@@ -56,7 +60,20 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 
 打包应用的 LanceDB 测试使用独立 userData，不触碰真实用户数据。
 
-## 3.5 · 在线更新
+## 3.5 · 应用图标
+
+- 设计意象：人、河流、星辰合一；深靛夜空底，人物由发光河流塑形，头顶星冠与星座。
+- 源图：`build/icon.png`（1024，透明圆角）；Windows 图标：`build/icon.ico`（16/20/24/32/40/48/64/128/256 共 9 档）。
+- 运行时窗口图标：`src/brand-icon.ico`（从同一 ICO 复制，供 BrowserWindow 在开发/打包态使用）；这是任务栏/标题栏与顶栏统一的关键。
+- UI：
+  - 顶栏：`src/brand-icon.png`（42×42，与安装包/关于页共用同一张品牌图）；
+  - 关于页：`src/brand-icon.png`（56×56 完整图标）；
+  - 窗口图标：`main.js` 的 `APP_ICON = src/brand-icon.ico`，并显式 `win.setIcon(APP_ICON)`；Windows 任务栏分组：`app.setAppUserModelId('com.polychat.desktop')`。
+- 验证：已构建目录包与 NSIS 安装包，PE 资源中均含 9 个 `RT_ICON`；安装包构建时提示 `no code signing certificate configured, signing is skipped`，图标资源仍正常写入。源启动的窗口图标也已提取验证为品牌图。
+- 注意：源启动早期使用 PNG 作为窗口图标时，Windows 会回退到 Electron 默认原子图标；改用 ICO + `setIcon` 后已修正。若任务栏仍显示旧图标，退出全部 PolyChat/Electron 进程后重开，或取消固定再固定以刷新缓存。
+- 注意：已经发布的 v1.0.0 资源仍是旧图标；新图标会随下一次构建/发布（建议 1.0.1）生效，不能只改本地文件。
+
+## 3.6 · 在线更新
 
 - 已配置 GitHub Releases：
   - owner/repo：`APIceChen/polychat_releaseVersion`（Public）
@@ -75,7 +92,11 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 - 正式版两种配置方式：
   1. `POLYCHAT_UPDATE_URL=https://你的源/polychat/` 环境变量（main 读取）；
   2. 构建时 `--config.publish.provider=generic --config.publish.url=...` 生成 `app-update.yml`。
-- 未内置 feed 时「关于聚言」显示管理员更新源输入；开发版可临时检查。开发模式默认拒绝执行更新，打包版才启用。
+- 未内置 feed 时「关于聚言」显示自定义更新源输入；开发模式只允许检查版本，不允许下载/安装，打包版才启用完整更新流程。
+- 关于页现在始终提供「自定义更新源」输入，用户版/开发版都可手动填写；默认不预填、不展示内置源地址，只显示「内置更新源已配置（地址不展示）」。
+- 开发版填写手动源后通过 `autoUpdater.forceDevUpdateConfig` 仅检查版本，返回 `devProbe=true`；下载/安装按钮隐藏，主进程也拒绝执行，避免替换开发目录。
+- 打包版优先使用内置 `app-update.yml`；手动源会覆盖为 generic provider，可正常下载/安装；清除手动源后回到内置源。
+- 已验证：开发版对本地临时 feed（latest.yml 9.9.9）检查返回 `status=available`、`devProbe=true`，说明文案不含 feed 地址；用户版/开发版均显示自定义源输入。
 - 已验证：打包版 1.0.0 对本地 HTTP feed（latest.yml 1.0.1）检查返回 `status=available`；未执行下载/安装。
 - 未签名安装包更新时 Windows 会提示风险；正式发布需代码签名。
 - 当前安装包 201MB；用户下载体验需考虑分发/CDN。
@@ -85,12 +106,13 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 - 用户数据始终在 `app.getPath('userData')/accounts/local/`：profile、`private.lance`、`mcp.vault`、`memory-vectors.json`。
 - 升级安装包不会主动删除该目录；但**卸载/重装是否保留**仍需真机安装验证（S9-3）。
 - LanceDB 不可用时应自动回退 JSON/关键词，不阻塞启动；当前目录包已验证原生模块可加载。
-- 默认图标仍为 Electron 图标；正式发布前需补 `.ico`、签名与版本信息。
+- 品牌图标已接入：安装包/快捷方式使用 `build/icon.ico`；顶栏 42×42、关于页 56×56 与安装包共用 `src/brand-icon.png`。
 
 ## 5 · 待办
 
 - [ ] S9-3 安装/升级/卸载/重装不丢游客目录、向量库、令牌；旧版本回滚。
 - [ ] S9-4 发布策略：现有用户默认 JSON，新安装/验证用户可切 LanceDB；保留开关。
-- [ ] 代码签名、图标、安装器细节（开始菜单/卸载项/静默安装参数）。
+- [ ] 代码签名证书（Authenticode PFX/EV Token）、签名验证与 SmartScreen 观察。
+- [ ] 安装器细节（开始菜单/卸载项/静默安装参数）。
 - [ ] 无权限目录/杀毒拦截专项（当前只验证了中文+空格路径与目录占用故障注入）。
 - [ ] 安装包体积说明进入 README 与安装指引。

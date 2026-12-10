@@ -13,6 +13,8 @@
     if (a.bg) root.dataset.bg = a.bg;
     root.dataset.density = a.density === 'compact' ? 'compact' : 'comfortable';
     root.dataset.readSize = ['small', 'normal', 'large'].includes(a.size) ? a.size : 'normal';
+    var hist = []; try { hist = JSON.parse(localStorage.getItem('pc.history') || '[]') || []; } catch (_) {}
+    root.dataset.conv = Array.isArray(hist) && hist.length ? 'active' : 'empty';
     if (JSON.parse(localStorage.getItem('pc.topbarPinned') || 'true') === false) root.dataset.topbarCollapsed = '1';
   } catch (_) {}
 })();
