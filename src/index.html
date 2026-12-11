@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; script-src 'self'">
 <title>聚言 PolyChat</title>
-<link rel="icon" type="image/png" href="brand-icon.png">
+<link rel="icon" type="image/png" href="assets/brand-icon.png">
 <link rel="stylesheet" href="styles.css">
 <script src="theme-boot.js"></script>
 </head>
@@ -15,7 +15,7 @@
 
 <header class="topbar">
   <div class="brand">
-    <img class="mark" src="brand-icon.png" width="42" height="42" alt="" draggable="false">
+    <img class="mark" src="assets/brand-icon.png" width="42" height="42" alt="" draggable="false">
     <div class="brand-text">
       <h1>聚言 <span>PolyChat</span></h1>
       <p>免费 Web 端 AI 聚合对话台 · 无需 API</p>
@@ -139,7 +139,7 @@
         <div class="thread" id="thread">
           <div class="hero" id="hero">
             <div class="hero-glyph">
-              <img src="brand-icon.png" alt="" width="84" height="84" draggable="false">
+              <img src="assets/brand-icon.png" alt="" width="84" height="84" draggable="false">
             </div>
             <h3>开始新的对话</h3>
             <p class="hero-sub">输入问题开始对话；已勾选站点会一起回答。登录与站点选择在左下角「链接窗口」。</p>
@@ -993,7 +993,7 @@
     <h3>关于聚言<button class="acct-x" id="aboutCloseTop" title="关闭（Esc）" aria-label="关闭">✕</button></h3>
     <div class="about-hero">
       <div class="about-mark">
-        <img src="brand-icon.png" alt="" width="56" height="56" draggable="false">
+        <img src="assets/brand-icon.png" alt="" width="56" height="56" draggable="false">
       </div>
       <div class="about-title">
         <b>聚言 <span>PolyChat</span></b>
@@ -1073,7 +1073,11 @@
   </div>
 </div>
 
-<script src="reply-render.js"></script>
+<!-- 加载顺序即依赖顺序（classic script 共享全局词法作用域，零构建）。
+     新增文件时按所属目录插入对应分组，不要打乱相对次序：基类/工具必须先于使用方。 -->
+
+<!-- 回复渲染底座 + 站点适配插件（顺序敏感：先注册函数，再让各站子类声明） -->
+<script src="chat/reply-render.js"></script>
 <script src="adapters/base.js"></script>
 <script src="adapters/site-deepseek.js"></script>
 <script src="adapters/site-kimi.js"></script>
@@ -1085,30 +1089,42 @@
 <script src="adapters/site-gemini.js"></script>
 <script src="adapters/site-demo.js"></script>
 <script src="adapters.js"></script>
-<script src="core.js"></script>
+
+<!-- 核心骨架：全局工具/存储 → 品牌图标 → 能力图标 → 顶栏/外观 -->
+<script src="core/core.js"></script>
 <script src="logos.js"></script>
-<script src="caps.js"></script>
-<script src="topbar.js"></script>
-<script src="appearance.js"></script>
-<script src="sessions.js"></script>
-<script src="rich.js"></script>
-<script src="shell.js"></script>
-<script src="cards.js"></script>
-<script src="filelinks.js"></script>
-<script src="lifecycle.js"></script>
-<script src="relay.js"></script>
-<script src="memory-index.js"></script>
+<script src="core/caps.js"></script>
+<script src="core/topbar.js"></script>
+<script src="core/appearance.js"></script>
+
+<!-- 会话 / 回复渲染 / 界面外壳 -->
+<script src="chat/sessions.js"></script>
+<script src="chat/rich.js"></script>
+<script src="core/shell.js"></script>
+<script src="chat/cards.js"></script>
+<script src="chat/filelinks.js"></script>
+<script src="chat/lifecycle.js"></script>
+<script src="chat/relay.js"></script>
+
+<!-- 记忆（memory-policy 与主进程共用，固定留在 src 根） -->
+<script src="memory/memory-index.js"></script>
 <script src="memory-policy.js"></script>
-<script src="memory-vector.js"></script>
-<script src="memory.js"></script>
-<script src="backend.js"></script>
-<script src="brainwin.js"></script>
-<script src="harness.js"></script>
-<script src="agent.js"></script>
-<script src="account.js"></script>
-<script src="about.js"></script>
-<script src="mcp-bridge.js"></script>
-<script src="gov.js"></script>
-<script src="app.js"></script>
+<script src="memory/memory-vector.js"></script>
+<script src="memory/memory.js"></script>
+
+<!-- 服务：模型后端 / 本地大脑 -->
+<script src="services/backend.js"></script>
+<script src="services/brainwin.js"></script>
+
+<!-- Harness 循环与 Agent 工作台 -->
+<script src="harness/harness.js"></script>
+<script src="harness/agent.js"></script>
+
+<!-- 账号 / 关于 / MCP 桥 / 治理 → 启动入口 -->
+<script src="services/account.js"></script>
+<script src="services/about.js"></script>
+<script src="services/mcp-bridge.js"></script>
+<script src="services/gov.js"></script>
+<script src="core/app.js"></script>
 </body>
 </html>

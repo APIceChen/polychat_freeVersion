@@ -7,7 +7,7 @@ const { memoryPolicyCtx, canReadMemory, canWriteMemory } = require('./src/memory
 let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.warn('[update] electron-updater unavailable:', e.message); }
 const PKG = require('./package.json');
-const APP_ICON = path.join(__dirname, 'src', 'brand-icon.ico');
+const APP_ICON = path.join(__dirname, 'src', 'assets', 'brand-icon.ico');
 
 const CLEAN_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';

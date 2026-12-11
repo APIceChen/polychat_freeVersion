@@ -87,11 +87,11 @@ rm -rf test/.tmp-* test/.pre-*.json test/shots
 
 - 设计意象：人、河流、星辰合一；深靛夜空底，人物由发光河流塑形，头顶星冠与星座。
 - 源图：`build/icon.png`（1024，透明圆角）；Windows 图标：`build/icon.ico`（16/20/24/32/40/48/64/128/256 共 9 档）。
-- 运行时窗口图标：`src/brand-icon.ico`（从同一 ICO 复制，供 BrowserWindow 在开发/打包态使用）；这是任务栏/标题栏与顶栏统一的关键。
+- 运行时窗口图标：`src/assets/brand-icon.ico`（从同一 ICO 复制，供 BrowserWindow 在开发/打包态使用）；这是任务栏/标题栏与顶栏统一的关键。
 - UI：
-  - 顶栏：`src/brand-icon.png`（42×42，与安装包/关于页共用同一张品牌图）；
-  - 关于页：`src/brand-icon.png`（56×56 完整图标）；
-  - 窗口图标：`main.js` 的 `APP_ICON = src/brand-icon.ico`，并显式 `win.setIcon(APP_ICON)`；Windows 任务栏分组：`app.setAppUserModelId('com.polychat.desktop')`。
+  - 顶栏：`src/assets/brand-icon.png`（42×42，与安装包/关于页共用同一张品牌图）；
+  - 关于页：`src/assets/brand-icon.png`（56×56 完整图标）；
+  - 窗口图标：`main.js` 的 `APP_ICON = src/assets/brand-icon.ico`，并显式 `win.setIcon(APP_ICON)`；Windows 任务栏分组：`app.setAppUserModelId('com.polychat.desktop')`。
 - 验证：已构建目录包与 NSIS 安装包，PE 资源中均含 9 个 `RT_ICON`；安装包构建时提示 `no code signing certificate configured, signing is skipped`，图标资源仍正常写入。源启动的窗口图标也已提取验证为品牌图。
 - 注意：源启动早期使用 PNG 作为窗口图标时，Windows 会回退到 Electron 默认原子图标；改用 ICO + `setIcon` 后已修正。若任务栏仍显示旧图标，退出全部 PolyChat/Electron 进程后重开，或取消固定再固定以刷新缓存。
 - 注意：v1.0.0 已发布资源仍是旧图标；v1.0.1 起安装包、快捷方式与运行时窗口均使用新品牌图标（人/河流/星辰）。已发布版本不可覆盖资产，图标变更随新版本生效。
@@ -131,7 +131,7 @@ rm -rf test/.tmp-* test/.pre-*.json test/shots
 - 用户数据始终在 `app.getPath('userData')/accounts/local/`：profile、`private.lance`、`mcp.vault`、`memory-vectors.json`。
 - 升级安装包不会主动删除该目录；但**卸载/重装是否保留**仍需真机安装验证（S9-3）。
 - LanceDB 不可用时应自动回退 JSON/关键词，不阻塞启动；当前目录包已验证原生模块可加载。
-- 品牌图标已接入：安装包/快捷方式使用 `build/icon.ico`；顶栏 42×42、关于页 56×56 与安装包共用 `src/brand-icon.png`。
+- 品牌图标已接入：安装包/快捷方式使用 `build/icon.ico`；顶栏 42×42、关于页 56×56 与安装包共用 `src/assets/brand-icon.png`。
 
 ## 5 · 待办
 

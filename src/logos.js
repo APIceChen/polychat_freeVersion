@@ -2,16 +2,16 @@
  * 统一由 pavatarHtml(provider) 生成头像；渲染侧与 PNG 导出共用同一套源文件。 */
 'use strict';
   const PROVIDER_LOGOS = {
-    deepseek: { src: 'logos/deepseek.svg', bg: '#4d6bfe' },
-    qianwen: { src: 'logos/qwen.svg', bg: '#6950ef' },
-    kimi: { src: 'logos/kimi.png', bg: '#0b0b0d' },
-    doubao: { src: 'logos/doubao.png', bg: '#e8f1ff' },
-    yuanbao: { src: 'logos/yuanbao.png', bg: '#ffffff' },
-    chatgpt: { src: 'logos/chatgpt.svg', bg: '#101214' },
-    claude: { src: 'logos/claude.svg', bg: '#d97757' },
-    gemini: { src: 'logos/gemini.svg', bg: 'linear-gradient(135deg,#4285f4,#9b72cb)' },
-    demo: { src: 'logos/demo.svg', bg: '#b45309' },
-    brain: { src: 'logos/brain.svg', bg: '#7c3aed' }
+    deepseek: { src: 'assets/logos/deepseek.svg', bg: '#4d6bfe' },
+    qianwen: { src: 'assets/logos/qwen.svg', bg: '#6950ef' },
+    kimi: { src: 'assets/logos/kimi.png', bg: '#0b0b0d' },
+    doubao: { src: 'assets/logos/doubao.png', bg: '#e8f1ff' },
+    yuanbao: { src: 'assets/logos/yuanbao.png', bg: '#ffffff' },
+    chatgpt: { src: 'assets/logos/chatgpt.svg', bg: '#101214' },
+    claude: { src: 'assets/logos/claude.svg', bg: '#d97757' },
+    gemini: { src: 'assets/logos/gemini.svg', bg: 'linear-gradient(135deg,#4285f4,#9b72cb)' },
+    demo: { src: 'assets/logos/demo.svg', bg: '#b45309' },
+    brain: { src: 'assets/logos/brain.svg', bg: '#7c3aed' }
   };
   function providerLogo(pid) { return PROVIDER_LOGOS[pid] || null; }
   function pavatarHtml(p, cls) {

@@ -1,6 +1,6 @@
 # 01 · 记忆库实现审计：保存、检索与注入
 
-> 审计对象：`src/memory.js`、`src/core.js`、`src/agent.js`、`src/harness.js`、`src/mcp-bridge.js`、`main.js`、`src/sessions.js`。
+> 审计对象：`src/memory/memory.js`、`src/core/core.js`、`src/harness/agent.js`、`src/harness/harness.js`、`src/services/mcp-bridge.js`、`main.js`、`src/chat/sessions.js`。
 > 面向用户的操作手册见 [../usage/06-memory.md](../usage/06-memory.md)。
 
 ## 0 · 一句话结论
@@ -47,14 +47,14 @@
 新建记忆时默认关联当前会话：
 
 ```js
-// src/memory.js
+// src/memory/memory.js
 const m = { ..., sid: activeSid, ts: Date.now(), updatedAt: Date.now(), source: 'manual', draft: true };
 ```
 
 保存时 `sid` 取自下拉框，可改为「不关联会话」：
 
 ```js
-// src/memory.js:59-61
+// src/memory/memory.js:59-61
 m.title = title || '(无标题)'; m.body = body; delete m.draft;
 m.tags = $('#memTags').value.split(/[,，]/).map(...).filter(Boolean);
 m.sid = $('#memSession').value || ''; m.ts = Date.now();
@@ -62,7 +62,7 @@ m.sid = $('#memSession').value || ''; m.ts = Date.now();
 
 ### 1.2 内存态与持久化态
 
-- 内存态：`let memories = store.get('memory', [])`（`src/memory.js:5`）。
+- 内存态：`let memories = store.get('memory', [])`（`src/memory/memory.js:5`）。
 - 持久化态：`pc.memory`（`localStorage`）＋ `profile.vault`（主进程加密档案）。
 - 草稿：只存在内存态，`persistMemory()` 写入时过滤 `draft`，关闭弹窗时 `pruneMemDrafts()` 清理空草稿。
 
@@ -82,7 +82,7 @@ m.sid = $('#memSession').value || ''; m.ts = Date.now();
 `store` 的实现很薄：
 
 ```js
-// src/core.js:16-19
+// src/core/core.js:16-19
 const store = {
   get(k, d) { ... JSON.parse(localStorage.getItem('pc.' + k)) ... },
   set(k, v) { localStorage.setItem('pc.' + k, JSON.stringify(v)); scheduleVaultSave(); }
@@ -98,7 +98,7 @@ const store = {
 ### 2.2 主进程：350ms 后写穿加密档案
 
 ```js
-// src/core.js:31-38
+// src/core/core.js:31-38
 function scheduleVaultSave() {
   clearTimeout(vaultTimer);
   vaultTimer = setTimeout(async () => {
@@ -136,7 +136,7 @@ function vaultWrite(file, obj) {
 ### 2.3 启动恢复
 
 ```js
-// src/core.js:39-50
+// src/core/core.js:39-50
 function hydrateFromVault() {
   if (localStorage.getItem('pc.joined') !== null) return false;  // 本地缓存存在就不回灌
   const mirror = window.polychat.profileLoadSync();
@@ -165,7 +165,7 @@ function hydrateFromVault() {
 实现与 UI 同源，但 MCP 路径必须带主进程下发的访问上下文：
 
 ```js
-// src/mcp-bridge.js：task.accessContext 来自主进程，渲染进程不能伪造 accountId（恒 local）
+// src/services/mcp-bridge.js：task.accessContext 来自主进程，渲染进程不能伪造 accountId（恒 local）
 const r = memoryWriteResult(args, 'mcp', task.accessContext);
 // memoryWriteResult 内：memStamp(record, ctx) 写入 tenantId/accountId/ownerId
 memories.push(m);
@@ -189,12 +189,12 @@ persistMemory();
 
 ## 3 · 检索：关键词倒排索引，不是语义
 
-S2 已把 UI/MCP 的子串扫描换成纯 JS 倒排索引（`src/memory-index.js`），索引仍是派生数据，source of truth 仍是 `pc.memory`。
+S2 已把 UI/MCP 的子串扫描换成纯 JS 倒排索引（`src/memory/memory-index.js`），索引仍是派生数据，source of truth 仍是 `pc.memory`。
 
 ### 3.1 索引结构
 
 ```js
-// src/memory-index.js
+// src/memory/memory-index.js
 class MemoryIndex {
   entries  // id -> { record, titleSet, tagSet, bodySet, text }
   tokenIds // token -> Set<id>
@@ -215,7 +215,7 @@ class MemoryIndex {
 ### 3.2 UI 搜索
 
 ```js
-// src/memory.js
+// src/memory/memory.js
 const saved = memoryIndex.search(q, { limit: Math.max(memories.length, 1), scope: 'all' }).items;
 const drafts = memories.filter((m) => m.draft && (...));
 const list = drafts.concat(saved);
@@ -228,7 +228,7 @@ const list = drafts.concat(saved);
 ### 3.3 MCP `memory_search`
 
 ```js
-// src/mcp-bridge.js → await memorySearchResult(args, defaults, ctx)
+// src/services/mcp-bridge.js → await memorySearchResult(args, defaults, ctx)
 // 关键词候选 + memoryVector.search 向量候选；0.5/0.5 混合，返回 mode/vector/match
 const kw = idx.search(q, opts);
 const vr = await memoryVector.search(q, { ...opts, limit: 20 });
@@ -300,7 +300,7 @@ pc.memory 变化
 ### 4.1 手动：注入 Agent 目标
 
 ```js
-// src/memory.js:80-89
+// src/memory/memory.js:80-89
 function memInject() {
   const m = memories.find((x) => x.id === memEditing);
   const g = $('#agGoal');
@@ -321,7 +321,7 @@ function memInject() {
 ### 4.2 自动：`agentMemLine(goal)` 拼段落
 
 ```js
-// src/memory.js（S1 后）
+// src/memory/memory.js（S1 后）
 function agentMemLine(goal) {
   const g = String(goal || '');
   const manualCount = (g.match(/【记忆 · /g) || []).length;
@@ -358,7 +358,7 @@ function agentMemLine(goal) {
 聚合栏新增「关联记忆」开关 `#memToggle`，默认开启，持久化 `pc.memAuto`。发送时：
 
 ```js
-// src/memory.js
+// src/memory/memory.js
 function memoryQueryLine(prompt, opts) {
   const res = memoryIndex.search(prompt, {
     limit: 24, scope: 'session', sid: activeSid, includeGlobal: true
@@ -383,7 +383,7 @@ function memoryQueryLine(prompt, opts) {
 #### 路径 A：Agent 工作台（网页站点大脑）
 
 ```js
-// src/agent.js
+// src/harness/agent.js
 let memLine = '';
 if ($('#agMem').checked) {
   const mem = memoryQueryLine(goal, { fallback: true });
@@ -411,10 +411,10 @@ sys.info{} ...
 
 #### 路径 B：Harness 循环（聚合台）
 
-`src/lifecycle.js` 在发送前只检索一次：
+`src/chat/lifecycle.js` 在发送前只检索一次：
 
 ```js
-// src/lifecycle.js
+// src/chat/lifecycle.js
 const mem = memAutoOn() ? memoryQueryLine(prompt) : { line: '', titles: [], mode: 'off' };
 if (!hxOn && mem.line) payload.text = mem.line + '\n\n' + payload.text;
 if (hxOn && !aiCfg) {
@@ -435,7 +435,7 @@ const round = { ..., memLine: mem.line, memTitles: mem.titles, ... };
 S1 已接入。`hxDrive()` 在首轮把记忆存到 `round.hxMem`，并把注入清单写进步骤轨：
 
 ```js
-// src/harness.js
+// src/harness/harness.js
 if (!resume && !steps.length) {
   if (!round.memLine && memAutoOn()) {
     const m = memoryQueryLine(round.prompt);
@@ -456,7 +456,7 @@ if (aiB && !resume && !steps.some((s) => s.k !== 'mem')) {
 `hxAIStep()` 只在会话初始化时构造 system 消息，并带上 `round.hxMem`：
 
 ```js
-// src/harness.js
+// src/harness/harness.js
 if (!st.messages.length) {
   st.messages.push({ role: 'system', content: hxAISystem(round.hxAIEnv || '', round.hxMem || '') });
   st.messages.push({ role: 'user', content: '目标：' + goal + '\n请开始执行……' });
@@ -578,11 +578,11 @@ S3 起，记忆成为 Agent 可主动调用的工具，而不是只能靠首轮�
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/memory.js` | 记忆库 UI、草稿、保存、删除、检索、注入、会话关联事件 |
-| `src/core.js` | `store`、localStorage、档案写穿与启动回灌 |
-| `src/agent.js` | Agent 工作台的记忆注入与循环 |
-| `src/harness.js` | `hxProtocol()`、`hxAISystem()`、`hxAIStep()`、Harness 循环 |
-| `src/lifecycle.js` | 聚合发送时的记忆注入 |
-| `src/mcp-bridge.js` | `memory_search` / `memory_write` 的渲染进程实现 |
+| `src/memory/memory.js` | 记忆库 UI、草稿、保存、删除、检索、注入、会话关联事件 |
+| `src/core/core.js` | `store`、localStorage、档案写穿与启动回灌 |
+| `src/harness/agent.js` | Agent 工作台的记忆注入与循环 |
+| `src/harness/harness.js` | `hxProtocol()`、`hxAISystem()`、`hxAIStep()`、Harness 循环 |
+| `src/chat/lifecycle.js` | 聚合发送时的记忆注入 |
+| `src/services/mcp-bridge.js` | `memory_search` / `memory_write` 的渲染进程实现 |
 | `main.js` | `profile.vault` 加密、MCP 服务、Bearer 鉴权 |
-| `src/sessions.js` | 会话 id、切换、删除；记忆 `sid` 的上下文 |
+| `src/chat/sessions.js` | 会话 id、切换、删除；记忆 `sid` 的上下文 |

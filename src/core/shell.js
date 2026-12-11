@@ -523,7 +523,7 @@
     const hero = document.createElement('div');
     hero.className = 'hero'; hero.id = 'hero';
     hero.innerHTML =
-      '<div class="hero-glyph"><img src="brand-icon.png" alt="" width="84" height="84" draggable="false"></div>' +
+      '<div class="hero-glyph"><img src="assets/brand-icon.png" alt="" width="84" height="84" draggable="false"></div>' +
       '<h3>开始新的对话</h3><p class="hero-sub">输入问题开始对话；已勾选站点会一起回答。登录与站点选择在左下角「链接窗口」。</p>';
     $('#thread').appendChild(hero);
   }
