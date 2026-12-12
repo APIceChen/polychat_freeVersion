@@ -1090,10 +1090,10 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
       object: 'list',
       data: [{
         id: 'polychat-web', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'polychat-web-pool',
-        // 诚实边界：供给是文本补全，不支持 function calling / 多模态输入；需要工具调用的 Agent 请走 MCP
-        context_length: 8000, max_output_tokens: 4096,
-        capabilities: { text: true, vision: false, tools: false, streaming: true },
-        supports_tools: false
+        // 032：工具调用由 PolyChat 做「OpenAI tool_calls ↔ 网页文本决策」翻译，客户端执行工具
+        context_length: 12000, max_output_tokens: 4096,
+        capabilities: { text: true, vision: false, tools: true, streaming: true },
+        supports_tools: true
       }]
     });
     return;
@@ -1109,19 +1109,28 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
   const promptText = String(lastUserText(msgs) || '').trim();
   if (!promptText) { oaError(res, 400, 'messages 中没有 user 文本内容', 'invalid_request_error'); return; }
   if (promptText.length > 20000) { oaError(res, 400, '最后一条 user 消息过长（' + promptText.length + ' > 20000 字）', 'invalid_request_error'); return; }
-  // 工具调用不支持：在响应里明示（正文照常返回，避免打断只做文本的客户端）
-  const toolsUnsupported = Array.isArray(body.tools) && body.tools.length > 0;
+  // 032：OpenAI tool calling 翻译层。tool_choice:"none" 时按文本处理；工具请求绕过文本缓存。
+  const toolsReq = (Array.isArray(body.tools) ? body.tools : [])
+    .filter((t) => t && t.type === 'function' && t.function && t.function.name)
+    .slice(0, 24);
+  const toolChoice = body.tool_choice === undefined ? 'auto' : body.tool_choice;
+  const toolMode = toolsReq.length > 0 && toolChoice !== 'none';
+  const toolBypass = toolsReq.length > 0 || msgs.some((m) => m && (m.role === 'tool' || (Array.isArray(m.tool_calls) && m.tool_calls.length)));
   const traceId = supplyNewId('tr_');
   const clientSession = String((req && req.headers && req.headers['x-polychat-session']) || '').trim();
   const provisionalSession = clientSession || supplyNewId('ps_');
-  const extraH = Object.assign({ 'X-Polychat-Trace-Id': traceId }, toolsUnsupported ? { 'X-Polychat-Tools': 'unsupported' } : {});
+  const extraH = Object.assign({ 'X-Polychat-Trace-Id': traceId },
+    toolsReq.length ? { 'X-Polychat-Tools': toolMode ? 'emulated' : 'off' } : {});
   const reqMeta = {
     messages: msgs.length,
     user_turns: msgs.filter((m) => m && m.role === 'user').length,
     chars: msgs.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : Array.isArray(m.content) ? JSON.stringify(m.content).length : 0), 0),
     last_user_chars: promptText.length,
     prompt_truncated: false,
-    dropped_turns: 0
+    dropped_turns: 0,
+    tool_mode: toolMode,
+    tools_offered: toolsReq.length,
+    tool_choice: typeof toolChoice === 'string' ? toolChoice : (toolChoice && toolChoice.function && toolChoice.function.name) || 'auto'
   };
   const traceBase = (over) => Object.assign({
     v: 1, trace: traceId, ts: Date.now(), account: actx.accountId, model: String(model), stream: wantStream,
@@ -1134,7 +1143,7 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
   const key = crypto.createHash('sha256')
     .update(actx.accountId + '\n' + model + '\n' + 'v2-messages' + '\n' + JSON.stringify(msgs))
     .digest('hex');
-  const hit = oaCacheGet(key, c);
+  const hit = toolBypass ? null : oaCacheGet(key, c);
   if (hit) {
     oaStats.hit++;
     const hContent = String((((hit.body || {}).choices || [])[0] || {}).message ? hit.body.choices[0].message.content : '');
@@ -1204,8 +1213,9 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
   try {
     const call = mcpCallRenderer('openai_completion', {
       messages: msgs, timeout_ms: Number(body.timeout_ms) || undefined,
+      tools: toolsReq, tool_choice: toolChoice, tool_mode: toolMode,
       client_session: clientSession, client_ua: String((req && req.headers && req.headers['user-agent']) || '').slice(0, 160), account_id: actx.accountId, trace_id: traceId
-    }, 660000, actx, wantStream ? (ev) => {
+    }, 660000, actx, (wantStream && !toolMode) ? (ev) => {
       if (ev.meta) {
         Object.assign(streamMeta, ev.meta);
         if (ev.meta.context) ctxMode = ev.meta.context;
@@ -1252,19 +1262,28 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
     ctxMode = (tr.decision && tr.decision.mode) || pl.data.context || ctxMode;
     const nowSec = Math.floor(Date.now() / 1000);
     const content = String(pl.data.content || '');
+    const toolCalls = Array.isArray(pl.data.tool_calls) ? pl.data.tool_calls : [];
+    const toolUsed = toolCalls.length > 0;
+    const toolParse = String(pl.data.tool_parse || (toolUsed ? 'ok' : ''));
+    const toolRepair = Number(pl.data.tool_repair) || 0;
     oaStats.miss++;
     const qms = Number(pl.data.queued_ms) || 0;
     if (qms >= 0) { oaStats.queue_sum += qms; oaStats.queue_n++; if (qms > oaStats.queue_max) oaStats.queue_max = qms; }
     if (firstTokenMs) { oaStats.ft_sum = (oaStats.ft_sum || 0) + firstTokenMs; oaStats.ft_n = (oaStats.ft_n || 0) + 1; if (firstTokenMs > (oaStats.ft_max || 0)) oaStats.ft_max = firstTokenMs; }
     const trRun = tr.run || {};
-    const finishReason = trRun.timeout_partial ? 'length' : 'stop';
+    const finishReason = toolUsed ? 'tool_calls' : (trRun.timeout_partial ? 'length' : 'stop');
+    const completionChars = toolUsed ? JSON.stringify(toolCalls).length : content.length;
     const out = {
       id: outId, object: 'chat.completion', created: nowSec, model: 'polychat-web',
-      choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finishReason }],
-      usage: { prompt_tokens: Math.ceil(promptText.length / 4), completion_tokens: Math.ceil(content.length / 4), total_tokens: Math.ceil((promptText.length + content.length) / 4) }
+      choices: [{ index: 0, message: toolUsed
+        ? { role: 'assistant', content: null, tool_calls: toolCalls }
+        : { role: 'assistant', content }, finish_reason: finishReason }],
+      usage: { prompt_tokens: Math.ceil(promptText.length / 4), completion_tokens: Math.ceil(completionChars / 4), total_tokens: Math.ceil((promptText.length + completionChars) / 4) }
     };
-    if (oaCache.size > 200) oaCache.delete(oaCache.keys().next().value);
-    oaCache.set(key, { ts: Date.now(), body: out, site: pl.data.site });
+    if (!toolBypass && !toolUsed) {
+      if (oaCache.size > 200) oaCache.delete(oaCache.keys().next().value);
+      oaCache.set(key, { ts: Date.now(), body: out, site: pl.data.site });
+    }
     const rec = traceBase({
       thread: tr.session || provisionalSession,
       site: pl.data.site || '',
@@ -1272,19 +1291,26 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
       decision: tr.decision || { mode: ctxMode || 'fresh', reason: '' },
       web: tr.web || {},
       req: Object.assign({}, reqMeta, tr.req || {}),
-      cache: { hit: false },
+      cache: { hit: false, bypass: toolBypass },
+      tool: { mode: toolMode, offered: toolsReq.length, calls: toolCalls.length, parse: toolParse, repair: toolRepair, choice: reqMeta.tool_choice },
       run: Object.assign({ queued_ms: qms, total_ms: Date.now() - tStart, first_token_ms: firstTokenMs, status: 'done' }, trRun),
       reply: {
         chars: content.length,
         sha: crypto.createHash('sha256').update(content).digest('hex').slice(0, 12),
         tail_suspect: (tr.reply && tr.reply.tail_suspect) || '',
         timeout_partial: !!trRun.timeout_partial,
-        late_growth_chars: Number(trRun.late_growth_chars) || 0
+        late_growth_chars: Number(trRun.late_growth_chars) || 0,
+        tool_calls: toolCalls.length
       }
     });
     rec.flags = supplyTraceFlags(rec);
     supplyCtxBump(rec);
-    supplyTraceAppend(rec, supplyTraceAnomaly(rec.flags), content);
+    supplyTraceAppend(rec, supplyTraceAnomaly(rec.flags), toolUsed ? '' : content);
+    const toolH = Object.assign(
+      toolBypass ? { 'X-Polychat-Cache': 'BYPASS' } : { 'X-Polychat-Cache': 'MISS' },
+      toolsReq.length ? { 'X-Polychat-Tools': toolMode ? 'emulated' : 'off', 'X-Polychat-Tool-Calls': String(toolCalls.length), 'X-Polychat-Tool-Repair': String(toolRepair) } : {},
+      toolParse ? { 'X-Polychat-Tool-Parse': toolParse } : {}
+    );
     if (wantStream) {
       if (!started) {
         Object.assign(streamMeta, {
@@ -1294,10 +1320,18 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
         if (!firstTokenMs) firstTokenMs = Date.now() - tStart;
         startSSE(pl.data.site);
       }
-      writeDelta(content, pl.data.site);
-      finishSSE(out.usage, finishReason);
+      if (toolUsed) {
+        toolCalls.forEach((c, idx) => {
+          resSend(Object.assign({}, base, { choices: [{ index: 0, delta: { tool_calls: [{ index: idx, id: c.id, type: 'function', function: { name: c.function.name, arguments: '' } }] }, finish_reason: null }] }));
+          resSend(Object.assign({}, base, { choices: [{ index: 0, delta: { tool_calls: [{ index: idx, function: { arguments: c.function.arguments } }] }, finish_reason: null }] }));
+        });
+        finishSSE(out.usage, 'tool_calls');
+      } else {
+        writeDelta(content, pl.data.site);
+        finishSSE(out.usage, finishReason);
+      }
     } else {
-      mcpJson(res, 200, out, Object.assign({ 'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': pl.data.site || '' }, extraH, supplyTraceHeaders(rec)));
+      mcpJson(res, 200, out, Object.assign({ 'X-Polychat-Site': pl.data.site || '' }, toolH, extraH, supplyTraceHeaders(rec)));
     }
     return;
   }

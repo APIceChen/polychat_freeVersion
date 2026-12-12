@@ -24,11 +24,68 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 非流式且实际调用站点时还带 `X-Polychat-Web-Session` / `X-Polychat-Web-Session-Source: url|synthetic`，
 回传本轮站点侧会话 ID（缓存命中不重复带；流式在首 token 前尚不知道 cid，请以 trace / 治理面板为准）；
 流式另有 `X-Polychat-First-Token-Ms`；提示词/正文截断分别有 `X-Polychat-Prompt-Truncated` /
-`X-Polychat-Truncated`；带 `tools` 的请求返回 `X-Polychat-Tools: unsupported`（正文仍按纯文本回答）。
+`X-Polychat-Truncated`；带 `tools` 的请求返回 `X-Polychat-Tools: emulated|off`，并附
+`X-Polychat-Tool-Calls` / `X-Polychat-Tool-Repair` / `X-Polychat-Tool-Parse`；工具请求不命中文本缓存
+（`X-Polychat-Cache: BYPASS`）。
 
 **建议客户端回传会话 ID**：首次请求不带也可以；从响应头取出 `X-Polychat-Session`，后续同一逻辑会话的请求
 带回 `X-Polychat-Session: <值>`。这样无需靠消息指纹猜测，复用/隔断最稳定。OpenAI SDK 可通过
 `default_headers={"X-Polychat-Session": sid}` 或 HTTP 客户端统一加头。
+
+## 工具调用（tools，Agent 大脑）
+
+`/v1` 支持 OpenAI `tools` / `tool_choice`。PolyChat 不执行工具，只做「网页文本决策 ↔ OpenAI tool_calls」
+翻译；工具由客户端（OpenCode/Cline/Hermes）执行，再把 `role:"tool"` 结果回传。
+
+请求：
+
+```json
+{
+  "model": "polychat-web",
+  "messages": [{ "role": "user", "content": "读取 package.json 并回答项目名" }],
+  "tools": [{
+    "type": "function",
+    "function": {
+      "name": "read",
+      "description": "读取工作区文件",
+      "parameters": { "type": "object", "properties": { "filePath": { "type": "string" } }, "required": ["filePath"] }
+    }
+  }],
+  "tool_choice": "auto"
+}
+```
+
+工具调用响应：
+
+```json
+{
+  "choices": [{
+    "index": 0,
+    "message": { "role": "assistant", "content": null, "tool_calls": [{
+      "id": "call_...", "type": "function",
+      "function": { "name": "read", "arguments": "{\"filePath\":\"package.json\"}" }
+    }] },
+    "finish_reason": "tool_calls"
+  }]
+}
+```
+
+客户端执行后，把 `assistant.tool_calls` 与 `role:"tool"`（含 `tool_call_id`）一起回传，PolyChat 会把工具结果
+翻译成【工具结果】上下文，网页模型再给出 `content` 终答。
+
+语义与边界：
+
+- `tool_choice:"none"` 按纯文本处理；`"required"` 首次未给工具调用会提醒修复一次；仍失败则降级为文本，
+  `X-Polychat-Tool-Parse: failed`，不会返回 5xx。
+- 工具调用默认一次最多 8 个；`arguments` 必须是 JSON 对象；工具名必须在本次 `tools` 里。
+- 工具请求**每步新建网页会话并重发完整上下文**，不复用普通文本的站点会话；代价是每步多 1–2s。
+- 工具轮上下文预算默认 12000 字：**最后一条用户请求始终保留**，最后一条工具结果只保留头尾
+  （约 2400 字，中段标注省略），其余历史按预算装入。列 `node_modules` 这类超长输出不会再把
+  用户问题挤掉；模型会把工具结果当成执行反馈，而不是新的用户请求。
+- 工具请求不走文本缓存；流式请求会等网页回复完整并解析后，再下发 `delta.tool_calls` 与
+  `finish_reason:"tool_calls"`，不做半截 JSON 流式。
+- 网页模型不是原生 function calling；复杂 schema、长系统提示和站点 JSON 稳定性会影响成功率。
+  失败会按上述规则降级，Agent 可能因此中断。编码类任务仍建议本地工具模型兜底。
 
 ## OpenAI SDK（Python 同理适用 Node/LangChain 等）
 
@@ -55,18 +112,24 @@ print(r.choices[0].message.content)
         "baseURL": "http://127.0.0.1:17322/v1",
         "apiKey": "<面板令牌>"
       },
-      "models": { "polychat-web": { "name": "polychat-web（免费网页模型池）" } }
+      "models": {
+        "polychat-web": { "name": "polychat-web（免费网页模型池）", "tool_call": true }
+      }
     }
   }
 }
 ```
 
 写入 `%USERPROFILE%\.config\opencode\opencode.json`（Linux/macOS 为 `~/.config/opencode/`）。
-令牌推荐用环境变量引用（`"apiKey": "{env:POLYCHAT_TOKEN}"`，已实盘验证），轮换令牌后无需改配置，
-只需重启终端/进程让新 `POLYCHAT_TOKEN` 生效；也可直写明文（轮换后要手动同步）。
+令牌可用环境变量引用（`"apiKey": "{env:POLYCHAT_TOKEN}"`，已实盘验证）：轮换后不必改 JSON，
+但必须在**启动 OpenCode 的同一个终端**更新 `POLYCHAT_TOKEN` 并重启进程；新开终端或已运行的进程
+不会继承。也可直写明文（轮换后手动替换）。若同时配置了 MCP（`mcp.polychat.headers.Authorization`），
+header 仍需单独同步，`/v1` 与 MCP 是两处独立校验，只更新一处会单边 401。
 实盘注意：① 每次 `opencode run` 会先发一个 title 小请求再发主请求（=2 次网页轮，记账 2 条）；
-② 端到端时延主要花在网页池排队/回答（实测约 40–90s），不是错误；③ 网页模型不做原生
-tool-calling，OpenCode 的 agent 循环会退化为纯文本回答，编码类任务请让基座路由回退到真模型。
+② 端到端时延主要花在网页池排队/回答（实测约 40–90s），不是错误；③ 要让 OpenCode 的 agent
+循环调用 `Read/Bash`，模型项必须加 `"tool_call": true`，并确认 `/v1/models` 返回
+`capabilities.tools:true`；PolyChat 会以文本决策模拟 tool_calls。网页模型稳定性因站点而异，
+复杂编码任务建议让基座路由回退到本地/付费真模型。
 
 ## Hermes（Nous Research hermes-agent，已实盘验证）
 
@@ -95,8 +158,9 @@ hermes -z "你好，用一句话回答：2+2等于几？不要使用任何工具
 - **真流式与取消**：`stream:true` 首 token 实时下发；客户端 abort 会取消该轮并尝试点停站点，下一请求不受影响。
 - **并发**：跨站并行、同站严格串行（网页端单账号单对话是硬约束）。并发上限 `pc.supplyConcurrency`（默认 2）；
   实测两站并行 4.6s，同站两路串行 8.9s。把并发上限调高不会让单站变快。
-- **工具边界**：网页站点不支持原生 function calling，带 `tools` 只回 `X-Polychat-Tools: unsupported`。
-  OpenCode 等 agent 循环会退化为纯文本回答；需要工具请让基座路由到真模型，或用 PolyChat 的 MCP 工具。
+- **工具边界**：`/v1` 用「网页文本决策」模拟 OpenAI tool_calls，工具由客户端执行；PolyChat 不执行
+  `fs.*` / `shell.*`。网页站点本身仍不是原生 function calling，复杂 schema/长提示会降低成功率；
+  失败按 `tool_parse:failed` 降级为文本。需要稳定编码能力时让基座路由到真模型。
 
 ## 治理语义（务必了解）
 

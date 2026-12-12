@@ -210,8 +210,12 @@
       if (typeof m.content === 'string') text = m.content;
       else if (Array.isArray(m.content)) text = m.content.filter((p) => p && p.type === 'text').map((p) => p.text || '').join('\n');
       const role = String(m.role || 'user');
-      return { role: role === 'developer' ? 'system' : role, text: String(text || '').trim() };
-    }).filter((m) => m.text);
+      const out = { role: role === 'developer' ? 'system' : role, text: String(text || '').trim() };
+      if (m.tool_call_id) out.tool_call_id = String(m.tool_call_id);
+      if (m.name) out.name = String(m.name);
+      if (Array.isArray(m.tool_calls)) out.tool_calls = m.tool_calls;
+      return out;
+    }).filter((m) => m.text || (Array.isArray(m.tool_calls) && m.tool_calls.length));
   }
   function supplyUserHashes(norm) { return norm.filter((m) => m.role === 'user').map((m) => supplyFp(m.text)); }
   /* 解析/创建用户会话 S：请求头优先；否则 genesis + 用户话术前缀兜底。 */
@@ -400,6 +404,191 @@
     return { prompt: p.trim(), meta };
   }
   function supplyPromptOf(messages, budget) { return supplyPromptBuild(messages, budget).prompt; }
+
+  /* ---------------- 032：OpenAI tool calling 翻译层 ----------------
+     网页模型只输出文本决策；这里负责工具目录、历史格式、解析与修复。
+     工具由客户端执行，PolyChat 不执行 fs/shell。 */
+  function supplyToolCatalog(tools, cap) {
+    const lines = [];
+    let used = 0;
+    for (const t of (Array.isArray(tools) ? tools : []).slice(0, 16)) {
+      const f = (t && t.function) || t || {};
+      const name = String(f.name || '').trim();
+      if (!name) continue;
+      const desc = String(f.description || '').replace(/\s+/g, ' ').slice(0, 180);
+      let params = '';
+      try { params = JSON.stringify(f.parameters || {}); } catch (_) { params = ''; }
+      if (params.length > 800) params = params.slice(0, 800) + '…';
+      const line = '- ' + name + (desc ? '：' + desc : '') + (params ? '\n  参数: ' + params : '');
+      if (used + line.length > cap) break;
+      lines.push(line);
+      used += line.length;
+    }
+    return lines.join('\n');
+  }
+  function supplyCallText(c) {
+    const f = (c && (c.function || c)) || {};
+    const name = String(f.name || c.name || c.tool || '?');
+    let args = f.arguments !== undefined ? f.arguments : (c.arguments !== undefined ? c.arguments : (c.args !== undefined ? c.args : {}));
+    if (typeof args === 'string') { try { args = JSON.parse(args); } catch (_) {} }
+    try { return name + '(' + JSON.stringify(args || {}) + ')'; } catch (_) { return name + '()'; }
+  }
+  /* 超长文本保留头尾，中段标注省略；目录列表/命令输出常是这种形态。 */
+  function supplyClipBlock(text, cap) {
+    const s = String(text || '');
+    const n = Math.max(80, Math.floor(Number(cap) || 0));
+    if (s.length <= n) return { text: s, clipped: false, omitted: 0 };
+    const head = Math.floor(n * 0.55);
+    const tail = Math.max(0, n - head - 48);
+    const omitted = Math.max(0, s.length - head - tail);
+    return { text: s.slice(0, head) + '\n…（中间省略 ' + omitted + ' 字）…\n' + (tail ? s.slice(-tail) : ''), clipped: true, omitted };
+  }
+  function supplyToolPromptBuild(messages, tools, budget) {
+    const norm = supplyNormMessages(messages);
+    const B = Math.max(2000, Math.min(24000, Number(budget) || 12000));
+    const meta = {
+      budget: B, total_messages: norm.length, picked_messages: 0, dropped_messages: 0,
+      prompt_truncated: false, sys_clipped: false, last_user_clipped: false,
+      tool_mode: true, tools: (tools || []).length, catalog_chars: 0,
+      current_user_chars: 0, last_tool_chars: 0, tool_shown_chars: 0, tool_clipped: false
+    };
+    const sys = norm.filter((m) => m.role === 'system');
+    const convo = norm.filter((m) => m.role !== 'system');
+    let lastUserIdx = -1, lastToolIdx = -1;
+    for (let i = 0; i < convo.length; i++) {
+      if (convo[i].role === 'user') lastUserIdx = i;
+      else if (convo[i].role === 'tool') lastToolIdx = i;
+    }
+    const lastUser = lastUserIdx >= 0 ? convo[lastUserIdx] : null;
+    const lastTool = lastToolIdx >= 0 ? convo[lastToolIdx] : null;
+    if (!lastUser && !convo.length) return { prompt: '', meta };
+    let sysText = sys.map((m) => m.text).join('\n');
+    const sysCap = Math.max(300, Math.floor(B * 0.35));
+    if (sysText.length > sysCap) { sysText = sysText.slice(0, sysCap) + '…'; meta.sys_clipped = true; meta.prompt_truncated = true; }
+    const catalog = supplyToolCatalog(tools, Math.min(4000, Math.max(800, Math.floor(B * 0.35))));
+    meta.catalog_chars = catalog.length;
+    let left = Math.max(240, B - sysText.length - catalog.length - 700);
+    const chosen = new Map();
+    // 1) 最后一条用户消息永远保留：它是本轮的“任务”，不能因后面的大段工具输出被挤掉。
+    if (lastUser) {
+      const c = supplyClipBlock(lastUser.text, Math.max(200, Math.floor(left * 0.45)));
+      chosen.set(lastUserIdx, Object.assign({}, lastUser, { text: c.text }));
+      left -= c.text.length;
+      meta.current_user_chars = lastUser.text.length;
+      if (c.clipped) { meta.last_user_clipped = true; meta.prompt_truncated = true; }
+    }
+    // 2) 最后一条工具结果保留头尾，避免 node_modules 之类的整页清单吃掉全部预算。
+    if (lastTool) {
+      const c = supplyClipBlock(lastTool.text, Math.min(2400, Math.max(160, left - 60)));
+      chosen.set(lastToolIdx, Object.assign({}, lastTool, { text: c.text }));
+      left -= c.text.length;
+      meta.last_tool_chars = lastTool.text.length;
+      meta.tool_shown_chars = c.text.length;
+      meta.tool_clipped = c.clipped;
+      if (c.clipped) meta.prompt_truncated = true;
+    }
+    // 3) 其余历史从新到旧装填；装不下就停，保证时间线连续。
+    for (let i = convo.length - 1; i >= 0; i--) {
+      if (chosen.has(i)) continue;
+      const m = convo[i];
+      const weight = m.text.length + 40;
+      if (weight <= left) { chosen.set(i, m); left -= weight; }
+      else break;
+    }
+    const picked = [...chosen.keys()].sort((a, b) => a - b).map((i) => chosen.get(i));
+    meta.picked_messages = picked.length;
+    meta.dropped_messages = Math.max(0, convo.length - picked.length);
+    if (meta.dropped_messages) meta.prompt_truncated = true;
+    let p = '[[POLYCHAT-TOOLS]] v1\n以下是一段 Agent 对话。你是推理大脑，工具由客户端真实执行；你只输出决策，不要臆造执行结果。\n\n';
+    if (sysText) p += '【系统指令】\n' + sysText + '\n\n';
+    p += '【可用工具】\n' + (catalog || '（无）') + '\n\n【对话】\n';
+    for (const m of picked) {
+      if (m.role === 'tool') p += '【工具结果' + (m.name ? ' ' + m.name : '') + (m.tool_call_id ? ' ' + m.tool_call_id : '') + '】\n' + m.text + '\n\n';
+      else if (m.role === 'assistant') {
+        const calls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
+        p += '【助手】\n' + (m.text ? m.text + '\n' : '') + (calls.length ? '调用工具：' + calls.map(supplyCallText).join('；') + '\n' : '') + '\n';
+      } else p += (m.role === 'user' ? '【用户】\n' : '【' + m.role + '】\n') + m.text + '\n\n';
+    }
+    // 工具轮之后，历史末尾很容易被工具结果占据；单独重申一次当前请求，防止模型误以为“没有用户问题”。
+    if (lastUser && lastToolIdx > lastUserIdx) p += '【当前用户请求】\n' + chosen.get(lastUserIdx).text + '\n\n';
+    p += '【输出契约】只输出一个 JSON 对象，块外不要有任何文字、代码围栏或第二个对象：\n'
+      + '调工具：{"tool_calls":[{"name":"工具名","arguments":{...}}]}\n'
+      + '终答：{"content":"给用户的最终文本"}\n'
+      + '兼容写法：{"tool":"工具名","args":{...}} 视为单个调用；{"final":"..."} 视为终答。\n'
+      + '工具名必须来自【可用工具】；参数必须是 JSON 对象；信息足够就输出 content/final，不要重复读取同一文件。\n'
+      + '根据工具执行结果继续完成【当前用户请求】；工具结果不是新的用户请求，不要反问用户想要什么。';
+    return { prompt: p.trim(), meta };
+  }
+  function supplyToolRepairPrompt(bad, tools, userText) {
+    const names = (Array.isArray(tools) ? tools : []).slice(0, 16).map((t) => ((t && t.function) || t || {}).name).filter(Boolean);
+    return '[[TOOL-REPAIR]] 你上一条回复不符合工具调用契约。可用工具：' + (names.join('、') || '（无）') + '。\n'
+      + (userText ? '当前用户请求：' + String(userText).replace(/\s+/g, ' ').slice(0, 300) + '\n' : '')
+      + '请立刻重新输出且仅输出一个 JSON 对象：{"tool_calls":[{"name":"工具名","arguments":{...}}]} 或 {"content":"..."}；不要代码围栏、不要解释、不要第二个对象。\n'
+      + '你上一条回复开头：' + String(bad || '').replace(/\s+/g, ' ').slice(0, 240);
+  }
+  function supplyJsonCandidates(src) {
+    const s = String(src || '');
+    const fences = Array.from(s.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)).map((m) => m[1]);
+    const clean = (typeof cleanDecisionNoise === 'function') ? cleanDecisionNoise(s) : s;
+    return fences.concat([s, clean]);
+  }
+  function supplyBraceObject(t) {
+    const start = t.indexOf('{');
+    if (start < 0) return '';
+    let depth = 0, end = -1, inStr = false, esc = false;
+    for (let i = start; i < t.length; i++) {
+      const ch = t[i];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') { depth--; if (!depth) { end = i; break; } }
+    }
+    return end >= 0 ? t.slice(start, end + 1) : '';
+  }
+  function supplyNormalizeToolCall(c, toolSet) {
+    const f = (c && c.function) || c || {};
+    const name = String(f.name || c.name || c.tool || '').trim();
+    let args = f.arguments !== undefined ? f.arguments : (c.arguments !== undefined ? c.arguments : (c.args !== undefined ? c.args : {}));
+    if (typeof args === 'string') {
+      if (!args.trim()) args = {};
+      else { try { args = JSON.parse(args); } catch (_) { return { bad: 'args_json' }; } }
+    }
+    if (args == null) args = {};
+    if (typeof args !== 'object' || Array.isArray(args)) return { bad: 'args' };
+    if (!toolSet.has(name)) return { bad: 'unknown_tool' };
+    return { name, args };
+  }
+  function supplyParseToolReply(text, tools) {
+    const toolSet = new Set((Array.isArray(tools) ? tools : []).map((t) => String((((t && t.function) || t || {}).name) || '')).filter(Boolean));
+    for (const raw of supplyJsonCandidates(text)) {
+      const base = String(raw || '').trim();
+      if (!base) continue;
+      const variants = [base];
+      if (typeof sanitizeJsonEscapes === 'function') { variants.push(sanitizeJsonEscapes(base, false), sanitizeJsonEscapes(base, true)); }
+      if (typeof dropTrailingCommas === 'function') variants.push(dropTrailingCommas(base));
+      for (const v of variants) {
+        const objText = supplyBraceObject(v);
+        if (!objText) continue;
+        let o = null;
+        try { o = JSON.parse(objText); } catch (_) { continue; }
+        if (!o || typeof o !== 'object') continue;
+        const list = Array.isArray(o.tool_calls) ? o.tool_calls : (o.tool ? [{ name: o.tool, arguments: o.args || {} }] : (!o.content && !o.final && o.name ? [o] : []));
+        if (list.length) {
+          const calls = [];
+          let bad = '';
+          for (const c of list.slice(0, 8)) {
+            const n = supplyNormalizeToolCall(c, toolSet);
+            if (n.bad) { bad = n.bad; continue; }
+            calls.push(n);
+          }
+          if (calls.length) return { calls, content: '', bad: '' };
+          if (bad) return { calls: [], content: '', bad };
+        }
+        if (o.content !== undefined || o.final !== undefined) return { calls: [], content: String(o.content !== undefined ? o.content : o.final), bad: '' };
+      }
+    }
+    return { calls: [], content: '', bad: 'no_decision' };
+  }
   async function supplyTryStop(pid) {
     const p = PROVIDERS.find((x) => x.id === pid);
     const rt = RT[pid];
@@ -425,22 +614,32 @@
   async function mcpOpenAICompletion(args, callId) {
     const norm = supplyNormMessages(args.messages);
     const lim = supplyCtxLimits();
-    const built = supplyPromptBuild(args.messages, Math.min(Number(store.get('supplyMaxChars', 8000)) || 8000, lim.chars));
+    const tools = Array.isArray(args.tools) ? args.tools : [];
+    const toolMode = !!args.tool_mode && tools.length > 0 && args.tool_choice !== 'none';
+    const built = toolMode
+      ? supplyToolPromptBuild(args.messages, tools, Number(store.get('supplyToolMaxChars', 12000)) || 12000)
+      : supplyPromptBuild(args.messages, Math.min(Number(store.get('supplyMaxChars', 8000)) || 8000, lim.chars));
     const fullPrompt = built.prompt;
     const promptMeta = built.meta;
     if (!fullPrompt) return { ok: false, status: 400, error: 'messages 中没有可用文本' };
-    const threadRes = supplyResolveThread(args || {}, norm);
+    // 工具请求不复用 031 文本会话：每步完整上下文 + 新建网页会话，避免工具结果被 user 轮哈希误判。
+    const toolTid = 'pt_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const threadRes = toolMode
+      ? { thread: { id: toolTid, account: String(args.account_id || 'local'), genesis: 'tools', userTurnHashes: [], sites: {}, ts: Date.now() }, source: 'tools', diverged: false, genesis: 'tools', hashes: [] }
+      : supplyResolveThread(args || {}, norm);
     const thread = threadRes.thread;
     const hashes = threadRes.hashes;
-    const lastUser = [...norm].reverse().find((m) => m.role === 'user');
+    const lastUser = [...norm].reverse().find((m) => m.role === 'user' || m.role === 'tool');
+    const lastUserMsg = [...norm].reverse().find((m) => m.role === 'user');
     const emitMeta = (m) => { try { if (callId) window.polychat.mcpStream(callId, { meta: m }); } catch (_) {} };
     emitMeta({
       session: thread.id, session_source: threadRes.source, diverged: threadRes.diverged,
-      user_turns: hashes.length, genesis: threadRes.genesis.slice(0, 12), prompt_truncated: promptMeta.prompt_truncated
+      user_turns: hashes.length, genesis: String(threadRes.genesis).slice(0, 12), prompt_truncated: promptMeta.prompt_truncated,
+      tool_mode: toolMode, tools: tools.length
     });
     const baseTrace = {
       session: thread.id, session_source: threadRes.source, diverged: threadRes.diverged,
-      genesis: threadRes.genesis, user_turns: hashes.length
+      genesis: threadRes.genesis, user_turns: hashes.length, tool_mode: toolMode, tools: tools.length
     };
     const failData = (reason) => ({
       trace: Object.assign({}, baseTrace, {
@@ -497,6 +696,7 @@
     if (callId) supplyAbortRounds.set(callId, { round });
     const timeoutMs = mcpClampTimeout(args.timeout_ms, 180000);
     let chosen = '', chosenTrace = null;
+    const toolOut = { calls: [], parse: '', repair: 0, content: '' };
     const errs = [];
     try {
       let cur = pid;
@@ -532,21 +732,56 @@
           paceCountRound(cur, 'supply', plan.prompt);
           await runProvider(p, round, payload, timeoutMs);
         }
-        const rr = round.replies[cur] || {};
+        let rr = round.replies[cur] || {};
         if (rr.status === 'done') {
           chosen = cur;
           siteHealthMark(cur, true);
-          const timeoutPartial = /\[等待超时，以上为已生成部分\]\s*$/.test(String(rr.text || '')) || !!round.aborted;
+          let outText = String(rr.text || '');
+          let toolRepair = 0;
+          let parsed = null;
+          if (toolMode) {
+            parsed = supplyParseToolReply(outText, tools);
+            const forceCall = args.tool_choice === 'required';
+            const needRepair = parsed.bad || (!parsed.calls.length && !parsed.content) || (forceCall && !parsed.calls.length);
+            if (needRepair) {
+              toolRepair = 1;
+              const repairPrompt = supplyToolRepairPrompt(outText, tools, lastUserMsg && lastUserMsg.text);
+              round.prompt = repairPrompt;
+              round.replies[cur] = { status: 'pending', text: '' };
+              const repairPayload = buildPayload(repairPrompt, [], null);
+              await runProvider(p, round, repairPayload, timeoutMs);
+              rr = round.replies[cur] || {};
+              if (rr.status === 'done') {
+                outText = String(rr.text || '');
+                parsed = supplyParseToolReply(outText, tools);
+              }
+            }
+            if (parsed && parsed.calls.length) {
+              toolOut.calls = parsed.calls.map((c, i) => ({
+                id: 'call_' + supplyFp(toolTid + ':' + cur + ':' + i + ':' + Date.now()).slice(0, 12),
+                type: 'function',
+                function: { name: c.name, arguments: JSON.stringify(c.args || {}) }
+              }));
+              toolOut.content = '';
+              toolOut.parse = 'ok';
+            } else {
+              toolOut.calls = [];
+              toolOut.content = (parsed && parsed.content) || outText;
+              toolOut.parse = (parsed && parsed.content) ? 'ok' : 'failed';
+            }
+            toolOut.repair = toolRepair;
+          }
+          const timeoutPartial = /\[等待超时，以上为已生成部分\]\s*$/.test(outText) || !!round.aborted;
           let lateGrowth = 0;
           if (!timeoutPartial) {
             await sleep(350);
             const post = await supplyProbe(cur);
             if (post && post.text) {
-              lateGrowth = Math.max(0, String(post.text).length - String(rr.text || '').length);
+              lateGrowth = Math.max(0, String(post.text).length - String(outText).length);
               if (lateGrowth < 8) lateGrowth = 0;
             }
           }
-          const remembered = await supplyRemember(thread, cur, plan, rr.text, hashes);
+          const remembered = toolMode ? { cid: '', cidSource: 'synthetic', acked: 0 } : await supplyRemember(thread, cur, plan, outText, hashes);
           const tracedReq = plan.mode === 'reuse'
             ? Object.assign({}, promptMeta, { prompt_truncated: false, dropped_messages: 0, sys_clipped: false, last_user_clipped: false, picked_messages: 1 })
             : promptMeta;
@@ -561,9 +796,10 @@
             req: tracedReq,
             run: {
               status: 'done', reset_ms: plan.reset_ms || 0, failovers: errs.slice(),
-              timeout_partial: timeoutPartial, late_growth_chars: lateGrowth
+              timeout_partial: timeoutPartial, late_growth_chars: lateGrowth,
+              tool_mode: toolMode, tool_calls: toolOut.calls.length, tool_parse: toolOut.parse, tool_repair: toolRepair
             },
-            reply: { tail_suspect: supplyReplySuspect(rr.text), chars: String(rr.text || '').length }
+            reply: { tail_suspect: supplyReplySuspect(outText), chars: outText.length, tool_calls: toolOut.calls.length }
           });
           break;
         }
@@ -586,12 +822,15 @@
       }
       const s = mcpSupplyDaily(); s.n++; store.set('supplyDaily', s);
       const r = round.replies[chosen];
+      const finalContent = toolMode ? toolOut.content : (r.text || '');
       return {
         ok: true,
         data: {
-          content: r.text || '', site: chosen, imgs: hxImgsOf(r.html), elapsed_ms: Date.now() - round.ts, queued_ms: queuedMs,
+          content: finalContent, site: chosen, imgs: hxImgsOf(r.html), elapsed_ms: Date.now() - round.ts, queued_ms: queuedMs,
           context: chosenTrace ? chosenTrace.decision.mode : '', context_reason: chosenTrace ? chosenTrace.decision.reason : '',
-          session: thread.id, trace: chosenTrace
+          session: thread.id, trace: chosenTrace,
+          tool_mode: toolMode, tool_calls: toolMode ? toolOut.calls : [],
+          tool_parse: toolOut.parse, tool_repair: toolOut.repair
         }
       };
     } finally {

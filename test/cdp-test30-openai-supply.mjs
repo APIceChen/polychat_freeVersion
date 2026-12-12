@@ -177,7 +177,8 @@ const sseReplay = async (body) => {
   for (;;) { const d = await rd.read(); if (d.done) break; raw += td.decode(d.value, { stream: true }); }
   const evs = raw.split('\n\n').filter((x) => x.startsWith('data: '));
   const text = evs.map((x) => { try { const j = JSON.parse(x.slice(6)); return (j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content) || ''; } catch (_) { return ''; } }).join('');
-  return { status: r.status, cache: r.headers.get('x-polychat-cache'), site: r.headers.get('x-polychat-site'), done: evs[evs.length - 1] === 'data: [DONE]', text };
+  const toolDelta = evs.some((x) => { try { const j = JSON.parse(x.slice(6)); const ch = (j.choices || [])[0] || {}; return !!(ch.delta && ch.delta.tool_calls); } catch (_) { return false; } });
+  return { status: r.status, cache: r.headers.get('x-polychat-cache'), site: r.headers.get('x-polychat-site'), done: evs[evs.length - 1] === 'data: [DONE]', text, toolDelta };
 };
 // K1. OpenCode 形态：stream:true + 大 system 提示 + tools/tool_choice/生成参数等无关字段必须被容忍
 const k1 = await sseReplay({
@@ -189,7 +190,7 @@ const k1 = await sseReplay({
   tools: [{ type: 'function', function: { name: 'bash', description: 'run a shell command', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } }],
   tool_choice: 'auto'
 });
-check('OpenCode 形态（system+tools/参数杂项被容忍）SSE 200 内容非空', k1.status === 200 && k1.done && k1.text.length > 0 && k1.site === 'demo', JSON.stringify({ st: k1.status, len: k1.text.length }));
+check('OpenCode 形态（system+tools/参数杂项被容忍）SSE 200 文本或 tool_calls 非空', k1.status === 200 && k1.done && (k1.text.length > 0 || k1.toolDelta) && k1.site === 'demo', JSON.stringify({ st: k1.status, len: k1.text.length, tool: k1.toolDelta }));
 // K2. opencode run 双调形态：title 小请求 + 主请求（不同 prompt）各自 MISS
 const k2a = await comp([{ role: 'user', content: '标题：问候 ' + Date.now() }], { max_tokens: 16 });
 const k2b = await comp([{ role: 'user', content: '主请求：一句话自我介绍 ' + Date.now() }]);

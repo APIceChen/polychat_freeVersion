@@ -84,7 +84,7 @@
 - **真实发送警告**：聚言的 `polychat-web` 模型与 `aggregate_ask` / `site_image_gen` 工具会**真实发送**到已接入的免费网页端站点，消耗该站点当日额度并可能触发风控。演练 / 测试请只使用 `demo`（演示站点）或 Ollama 本地模型；`site_status`、`memory_search`、`memory_write` 不发送任何站点请求，可放心调用。
 - **本地显存冲突**：Qwen4-35B（Strata 8080）与 Ollama 8B / Coder 7B 不能同时驻留。启动 Qwen4 前先 `ollama stop`（或让 `ollama ps` 为空）；切回 Ollama 前先 `strata launch --stop`。详见 [05](05-qwen4-strata.md)。
 - **令牌即钥匙**：MCP / `/v1` 的 Bearer 令牌等同于本机模型池的使用权。配置示例中一律写作 `<你的令牌>`；复制真实令牌后勿粘贴到公开仓库、聊天群或截图。
-- **轮换即重启**：在聚言里轮换令牌后，所有已配置的客户端（Hermes / OpenCode / Open WebUI / curl 脚本）都需更新令牌并**重启进程**才生效——都不热加载配置。Open WebUI 的 Key 还存在 `webui.db` 里，需在管理设置或数据库中更新，光改启动环境变量不够。流程见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启).
+- **轮换即重启**：在聚言里轮换令牌后，所有已配置的客户端（Hermes / OpenCode / Open WebUI / curl 脚本）都需更新令牌并**重启进程**才生效——都不热加载配置。OpenCode 的 `/v1` `apiKey` 与 MCP header 是两处独立校验，只改一处会单边 401；改完两处仍 401，通常就是旧进程没结束。Open WebUI 的 Key 还存在 `webui.db` 里，需在管理设置或数据库中更新，光改启动环境变量不够。流程与进程核对见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启).
 - **禁言遵守**：站点横幅出现禁言 / 限制提示时，聚言会硬拦截该站发送并记录取证画像；请勿绕过。
 - 本文档所有命令均在 **Git Bash / PowerShell** 下实测；路径中的 `<用户>` 请替换为本机用户名。
 ## 相关开发文档

@@ -13,7 +13,7 @@ This is an innovative development for a free AI LLM interface aggregation servic
   - `adapters/` + `adapters.js`：站点适配插件（基类 + 9 站 + 聚合出口）
   - `assets/`：品牌图标、站点 logo、演示站页面（`demo-site.html`）
   - 入口与公共资源：`index.html`、`styles.css`、`theme-boot.js`、`logos.js`
-- `test/`：**内部回归测试**（CDP 套件 10–67，仅本地演示站点发送、全量 pc.* 快照恢复；67 覆盖供给执行层：messages 保真/整包缓存/真流式/abort/跨站并发/会话 ID 与站点会话复用/截断与 trace 账本）；`npm run test:vector` 运行向量化可用性流水线（生命周期/记忆工具/LanceDB/JSON/基准/每轮时机/可选注入/游客绑定/故障注入）；`shots/` 与 `.pre-*.json` 为运行产物，不入库。`local-clients-e2e.mjs` 用本机 OpenCode/Hermes 二进制对 demo 供给做真实调用闭环
+- `test/`：**内部回归测试**（CDP 套件 10–68，仅本地演示站点发送、全量 pc.* 快照恢复；67 覆盖供给执行层：messages 保真/整包缓存/真流式/abort/跨站并发/会话 ID 与站点会话复用/截断与 trace 账本；68 覆盖 `/v1` OpenAI tool calling 翻译：单/多调用、tool 结果回传、修复与降级、流式 tool_calls、缓存绕过）；`npm run test:vector` 运行向量化可用性流水线（生命周期/记忆工具/LanceDB/JSON/基准/每轮时机/可选注入/游客绑定/故障注入）；`shots/` 与 `.pre-*.json` 为运行产物，不入库。`local-clients-e2e.mjs` 用本机 OpenCode/Hermes 二进制对 demo 供给做真实调用闭环
 - `test-external/`：**外部验证脚本**（真实站点只读探针、冒烟、诊断等一次性/外部测试），与内部回归隔离；运行产物不入库
 - `docs/usage/`：使用手册（本地模型、Hermes / OpenCode / Open WebUI、Qwen4）
 - `docs/agent_addon/`：Agent 扩展文档（记忆库审计、网页访问本地数据、路线图）

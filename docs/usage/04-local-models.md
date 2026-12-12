@@ -174,7 +174,7 @@ hermes fallback list         # 主 polychat-web；回退 qwen3:8b @ 11434/v1
         "baseURL": "http://127.0.0.1:17322/v1",
         "apiKey": "{env:POLYCHAT_TOKEN}"
       },
-      "models": { "polychat-web": { "name": "polychat-web（免费网页模型池）" } }
+      "models": { "polychat-web": { "name": "polychat-web（免费网页模型池）", "tool_call": true } }
     },
     "ollama": {
       "npm": "@ai-sdk/openai-compatible",
@@ -189,12 +189,16 @@ hermes fallback list         # 主 polychat-web；回退 qwen3:8b @ 11434/v1
 }
 ```
 
-启动前必须设置环境变量，否则 `polychat` provider 的 `{env:POLYCHAT_TOKEN}` 为空：
+启动前必须在**同一个终端**设置环境变量，否则 `polychat` provider 的 `{env:POLYCHAT_TOKEN}` 为空，对话会报「缺少或错误的 Bearer 令牌」：
 
 ```powershell
 $env:POLYCHAT_TOKEN = '<聚言令牌>'
 opencode web --port 41730 --hostname 127.0.0.1
 ```
+
+本机单用户也可以直接把令牌写成字面量（`"apiKey": "<聚言令牌>"`），省掉环境变量漏设这一类问题。模型项的 `"tool_call": true` 不要删，OpenCode 靠它把工具定义发给 `polychat-web`。
+
+OpenCode 同时挂聚言 MCP 时，还要加 `mcp.polychat` 的 `Authorization: Bearer <聚言令牌>`（完整配置见 [03 · 2.2](03-hermes-opencode.md#22-配置文件)）。注意 `/v1` 与 MCP 是两处独立校验：轮换令牌后只改一处，会出现「对话正常但 MCP 连不上」或反过来的单边 401；改完必须重启 `opencode web`。
 
 如果同时接了 Qwen4，在 `provider` 下再追加一份（与上面两个并列，不要覆盖）：
 
@@ -310,11 +314,11 @@ Open WebUI 的下拉同时聚合两类来源，不要把它们混在一起：
 | --- | --- | --- | --- |
 | 聚言本地大脑 | 账号与同步（`pc.brain`） | `mode/baseURL/model` | 不涉及 |
 | Hermes | `%LOCALAPPDATA%\hermes\config.yaml` | `model.api_key`、`mcp_servers.polychat.headers.Authorization` | 两处都改 + 重启 |
-| OpenCode | `~/.config/opencode/opencode.json` | `mcp.polychat.headers.Authorization`、启动环境 `POLYCHAT_TOKEN` | 改文件 + 重启 |
+| OpenCode | `~/.config/opencode/opencode.json` | `provider.polychat.options.apiKey`（`/v1`）、`mcp.polychat.headers.Authorization`（MCP）、启动环境 `POLYCHAT_TOKEN`（若用 env） | 涉及处统一换成同一枚令牌 + 重启进程；只改一处会单边 401 |
 | Open WebUI | `DATA_DIR/webui.db` + 启动环境 | `openai.api_keys`（持久） / `OPENAI_API_KEYS`（首次） | 管理设置改 Key，或更新 DB 后重启 |
 | 一键启动脚本 | 仓库根目录 `启动本地服务.ps1` | 从 OpenCode 配置读取令牌 | 先同步 OpenCode 配置 |
 
-令牌只在聚言「账号与同步 → 本机服务」里复制；不要写进仓库、文档或截图。轮换流程见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。
+令牌只在聚言「账号与同步 → 本机服务」里复制；不要写进仓库、文档或截图。轮换流程、单边 401 的判断与进程启动时间核对见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。
 
 ## 9 · 验证清单
 

@@ -416,7 +416,7 @@ curl -s http://127.0.0.1:17322/mcp \
 
 ### 常见坑
 
-- **401**：令牌轮换后客户端仍持旧令牌；或 `Authorization` 头漏写 `Bearer ` 前缀。
+- **401**：令牌轮换后客户端仍持旧令牌；或 `Authorization` 头漏写 `Bearer ` 前缀；OpenCode 还可能是 `provider.polychat.options.apiKey` 为空/过期。轮换后要同时更新 `apiKey` 与 MCP header 两处，并**重启客户端进程**（只在启动时读配置，刷新浏览器无效）；恢复步骤与进程核对见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。
 - **排队超时**：人工正在聚合发送时 MCP 问答排队上限 120s；`/v1` 供给已支持跨站并发（上限 `pc.supplyConcurrency`），但同一站点仍严格串行，仍应避开交互高峰。
 - **客户端不回传会话 ID**：每轮会按用户话术指纹尝试归并；归并不了就新建会话（隔离优先）。需要稳定复用请让客户端回传响应头里的 `X-Polychat-Session`。
 - **生图未命中**：prompt 未含明确生图意图时返回 note 提示；改写 prompt 重试。
@@ -427,7 +427,7 @@ curl -s http://127.0.0.1:17322/mcp \
 同一开关组里的 `OpenAI 兼容供给端点（/v1）` 打开后，模型池成为一个 OpenAI provider：
 
 - 基地址：`http://127.0.0.1:17322/v1`
-- 模型名：`polychat-web`（免费网页模型池；`/models` 返回 `context_length` 与能力元数据）
+- 模型名：`polychat-web`（免费网页模型池；`/models` 返回 `context_length` 与能力元数据，`capabilities.tools: true`、`supports_tools: true`）
 - 鉴权：与 MCP 同一枚 Bearer 令牌
 - **messages 保真**：system + 多轮历史会按预算合并后发给网页（默认 8000 字，`pc.supplyMaxChars` 可调）；单条 user 原样发送。缓存按完整 messages 哈希，不同历史不会互相命中。
 - **会话身份**：外部客户端可在请求头带 `X-Polychat-Session: ps_...` 复用同一逻辑会话；不带时按「账号 + UA + system + 首条 user」指纹与用户话术前缀兜底。响应头 `X-Polychat-Session` 回传，`X-Polychat-Session-Source` 标明 header/genesis/new。
@@ -437,7 +437,7 @@ curl -s http://127.0.0.1:17322/mcp \
 - **可复盘**：每轮返回 `X-Polychat-Trace-Id`；非流式且实际调用站点时还回传 `X-Polychat-Web-Session`（站点侧会话 ID，缓存命中不带；流式以 trace / 面板为准）。治理看板分「本地会话」与「供给上下文」两行，后者显示复用率、无会话头比例、截断/cid/gap 计数与最近 trace。明细账本在 `docs/supply-traces/`（内部资料，不入库/不打包），默认只存长度/哈希/尾部，不存令牌与正文。
 - **真流式**：`stream:true` 时首 token 随站点增量实时下发（不再等全量），响应头 `X-Polychat-First-Token-Ms`；客户端断开即取消该轮并尝试停止站点。
 - **并发**：跨站并行、同站严格串行（网页端单账号单对话）。并发上限 `pc.supplyConcurrency`（默认 2）；人工发送优先，供给占用的站点会让人工最多等 30s。
-- **工具边界**：不支持 function calling；带 `tools` 的请求会在响应头返回 `X-Polychat-Tools: unsupported`，正文仍按文本返回。需要工具调用的 Agent 请走 MCP（如 `aggregate_ask`、`memory_search`）。
+- **工具调用（OpenAI tools）**：`/v1` 接受 `tools` / `tool_choice`，把网页模型的 JSON 决策翻译成 `tool_calls` 返回；工具由客户端执行，PolyChat 不执行 `fs.*/shell.*`。工具请求每步新建网页会话、不走文本缓存，响应头 `X-Polychat-Tools: emulated` 并附调用数/修复/解析状态。`tool_choice:"none"` 按纯文本处理；解析失败会修复一次，仍失败降级文本（`X-Polychat-Tool-Parse: failed`）。OpenCode 模型项需 `"tool_call": true`。
 
 ```bash
 curl http://127.0.0.1:17322/v1/chat/completions \

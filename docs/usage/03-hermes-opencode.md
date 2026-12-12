@@ -108,9 +108,19 @@ opencode web --port 41730 --hostname 127.0.0.1
 
 界面要点：顶部项目 / 会话切换；中部对话流；输入框上方为**模型选择按钮**（渲染较晚，自动化操作需等待其出现）。
 
+> **1.19.6 新版 Web 界面先选项目。** 首次打开左侧「项目」为空，此时左上角 `+`（新建会话）是空操作；必须先点「添加项目」选中一个文件夹，主区才会出现「新建会话」，再选模型开始对话。
+>
+> 目录选择器从用户主目录（`C:\Users\<用户>`）开始且只向下浏览，**不能切换盘符**。项目在 D 盘时，先在 PowerShell 建一个 junction，再在「添加项目」里选它：
+>
+> ```powershell
+> cmd /c mklink /J "%USERPROFILE%\polychat" "D:\北京象新力项目\个人文档\创意开发\polychat"
+> ```
+>
+> 不需要时用 `cmd /c rmdir "%USERPROFILE%\polychat"` 删除 junction。也可以直接在项目目录运行 `opencode`（TUI）或 `opencode run`，不受这个选择器限制。
+
 ### 2.2 配置文件
 
-路径：`~/.config/opencode/opencode.json`（Windows：`C:\Users\<用户>\.config\opencode\opencode.json`）。本机实测生效配置（令牌掩码）：
+路径：`~/.config/opencode/opencode.json`（Windows：`C:\Users\<用户>\.config\opencode\opencode.json`）。完整的本机生效配置（`<你的令牌>` 换成聚言「账号与同步 → 生态接入」里复制的 48 位令牌）：
 
 ```json
 {
@@ -121,10 +131,10 @@ opencode web --port 41730 --hostname 127.0.0.1
       "name": "PolyChat 网页池",
       "options": {
         "baseURL": "http://127.0.0.1:17322/v1",
-        "apiKey": "{env:POLYCHAT_TOKEN}"
+        "apiKey": "<你的令牌>"
       },
       "models": {
-        "polychat-web": { "name": "polychat-web（免费网页模型池）" }
+        "polychat-web": { "name": "polychat-web（免费网页模型池）", "tool_call": true }
       }
     }
   },
@@ -138,7 +148,15 @@ opencode web --port 41730 --hostname 127.0.0.1
 }
 ```
 
-`apiKey` 走环境变量：启动服务的终端必须先 `export POLYCHAT_TOKEN=<你的令牌>`（Git Bash）或 `$env:POLYCHAT_TOKEN='<你的令牌>'`（PowerShell），**再**起 `opencode web`。
+要点：
+
+- **两处令牌必须同一个当前令牌**：`provider.polychat.options.apiKey` 的裸令牌，与 `mcp.polychat.headers.Authorization` 的 `Bearer ` + 令牌。
+- 本机单用户可直接把令牌写成字面量，避免环境变量漏设；不想明文时再改用 `"apiKey": "{env:POLYCHAT_TOKEN}"`，并在**启动服务的同一个终端**先 `export POLYCHAT_TOKEN=<令牌>`（Git Bash）或 `$env:POLYCHAT_TOKEN='<令牌>'`（PowerShell），**再**起 `opencode web`。新开终端、管理员窗口或已运行的进程都不会自动继承。
+- 配置**只在进程启动时读取**：改完必须结束旧 `opencode web` 进程再重起，浏览器刷新不够。不确定是否已重起时，用 [§4.2](#42-改了配置仍-401先看进程是不是旧的) 的进程启动时间对比文件保存时间。
+- MCP 用扁平 `mcp.polychat`；不要写 `mcp.servers` 或 `codemode`，1.19.6 的兼容层会把它们归并/丢弃。
+- 界面的「管理模型」开关会把关闭项写进同一文件的 `disabled_providers` 数组。若下拉里整个「PolyChat 网页池」消失，先查有没有 `"disabled_providers": ["polychat"]`；删掉该项（或把开关打开）再重启。`opencode debug config` 能看到合并后的最终配置。
+- `"tool_call": true` 必须加在模型项里，OpenCode 才会把 `Read/Bash/MCP` 等工具定义发给 `polychat-web`。PolyChat 会把网页模型输出翻译成 OpenAI `tool_calls`，工具仍由 OpenCode 执行；`/v1/models` 的 `capabilities.tools` 应为 `true`。
+- 工具请求每步会新建网页会话并重发完整上下文，比纯文本慢 1–2s；网页模型 JSON 不稳定时会修复一次，仍失败则降级为文本（`X-Polychat-Tool-Parse: failed`），Agent 可能中断。编码任务仍建议用 `qwen3-16k` 等本地工具模型兜底。
 
 ### 2.3 选模型与验证
 
@@ -148,9 +166,39 @@ opencode web --port 41730 --hostname 127.0.0.1
 
 验证清单：下拉能搜到 `polychat-web`；MCP 工具列表出现聚言 5 工具；用 `site_status` 类只读工具试调用成功。**不要**在验证阶段用 `polychat-web` 发聊天消息（真实发送）。
 
+若选中 `polychat-web` 后对话直接显示「缺少或错误的 Bearer 令牌（PolyChat「生态接入」面板可复制/轮换）」，说明 OpenCode 进程里的 `provider.polychat.options.apiKey` 为空或已过期（常见于只用 `{env:POLYCHAT_TOKEN}` 但启动终端没设变量）。按 §2.2 填入当前令牌并重启 `opencode web`；聚言侧令牌可用 `curl -s http://127.0.0.1:17322/v1/models -H "Authorization: Bearer <令牌>"` 验证，返回模型列表即令牌正确。若两处都已更新仍 401，按 [§4.2](#42-改了配置仍-401先看进程是不是旧的) 核对旧进程是否真的结束。
+
+验证网页池的 Agent 工具链（**仅在只连接 `demo` 演示站的实例上做**，避免真实站点发送）：
+
+```bash
+opencode run -m polychat/polychat-web --auto "Use the read tool to read package.json, then answer with the package name."
+```
+
+预期步骤：`read` 工具真实执行 → 工具结果回传 → 网页模型给出终答。若只是闲聊或网页模型反复不输出 JSON，会在 `X-Polychat-Tool-Parse` 看到 `failed`，换站点或改用 `qwen3-16k`。
+
+命令行只读验证（不发送站点问答）：
+
+```bash
+opencode run -m ollama/qwen3-16k --auto "调用 polychat_site_status（空参数），用中文回答已连接站点数"
+```
+
+> Ollama 默认上下文是 **4096**。OpenCode 的系统提示加上 15 个工具定义会超出这个长度，模型会误报「没有 polychat_site_status 工具」。先派生一个 16K 上下文的模型再选它：
+
+```text
+# Modelfile
+FROM qwen3:8b
+PARAMETER num_ctx 16384
+```
+
+```bash
+ollama create qwen3-16k -f Modelfile
+```
+
+并在 `opencode.json` 的 `provider.ollama.models` 里注册 `"qwen3-16k": { "name": "Qwen3 8B（16K 上下文）" }`。`qwen2.5-coder:7b` 同理也需要更大 `num_ctx` 才能稳定调用工具。
+
 ### 2.4 OpenCode ↔ Ollama
 
-`provider` 段追加 `ollama` 组，两个基座都列进去，重启后在模型下拉搜 `qwen` 切换：
+`provider` 段追加 `ollama` 组，三个基座（含 16K 上下文变体）都列进去，重启后在模型下拉搜 `qwen` 切换：
 
 ```json
 "ollama": {
@@ -159,7 +207,8 @@ opencode web --port 41730 --hostname 127.0.0.1
   "options": { "baseURL": "http://127.0.0.1:11434/v1", "apiKey": "ollama" },
   "models": {
     "qwen3:8b": { "name": "Qwen3 8B（主力对话）" },
-    "qwen2.5-coder:7b": { "name": "Qwen2.5-Coder 7B（写代码）" }
+    "qwen2.5-coder:7b": { "name": "Qwen2.5-Coder 7B（写代码）" },
+    "qwen3-16k": { "name": "Qwen3 8B（16K 上下文，MCP 工具推荐）" }
   }
 }
 ```
@@ -195,18 +244,54 @@ polychat/polychat-web
 
 ## 4 · 令牌轮换与客户端重启
 
-聚言 `账号与同步 → 本机服务 → 令牌 → 轮换` 之后，旧令牌立即 401。令牌的显示 / 复制 / 轮换都在这一层：
+聚言 `账号与同步 → 本机服务 → 令牌 → 轮换` 之后，旧令牌立即失效，弹层提示「令牌已轮换：客户端配置需同步更新」，各客户端下一次请求会得到 401。令牌只保存在本机加密档案里，事后回到这一层 `显示` / `复制` 即可，**不要**从日志、旧配置或截图里猜：
 
 ![账号与同步 · 本机服务：令牌显示、复制与轮换](img/polychat-acct-mcp.png)
 
-按序执行：
+### 4.1 按序恢复
 
-1. 聚言弹层 `显示` → `复制` 新令牌。
+1. 聚言弹层 `显示` → `复制` 新令牌（48 位）。PolyChat 本体不需要重启，轮换即时生效。
 2. Hermes：更新 `config.yaml` 的 `model.api_key` 与 `mcp_servers.polychat.headers.Authorization` 两处。
-3. OpenCode：更新 `opencode.json · mcp.polychat.headers.Authorization`；启动终端更新 `POLYCHAT_TOKEN` 环境变量。
+3. OpenCode：同时更新 `opencode.json` 的 `provider.polychat.options.apiKey`（裸令牌）与 `mcp.polychat.headers.Authorization`（`Bearer ` + 令牌）；若用 `{env:POLYCHAT_TOKEN}`，还要在启动终端更新该环境变量。模型项里的 `"tool_call": true` 不要丢。
 4. Open WebUI：配置**持久化**在 `%LOCALAPPDATA%\open-webui-data\webui.db`，仅改启动环境 `OPENAI_API_KEYS` 不会覆盖已有 DB。到 Open WebUI「管理员设置 → Connections → OpenAI API」把 Key 换成新令牌；或停服后把 `config` 表 `openai.api_keys` 写成新令牌再启动。
-5. **重启相关服务**（不热加载）：结束旧 `hermes dashboard` / `opencode web` / `open-webui serve` 进程后按 §1.1 / §2.1 / §6 重起。
-6. 验证：`hermes mcp test polychat` Connected；`curl -s http://127.0.0.1:17322/mcp -H "Authorization: Bearer <新令牌>" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` 返回 5 工具；旧令牌同请求 401。Open WebUI 刷新后模型下拉应重新出现 `polychat-web`。
+5. **结束旧进程再启动**（不热加载）：关掉旧 `hermes dashboard` / `opencode web` / `open-webui serve` 后，分别按 §1.1、§2.1 与 [04 · Open WebUI](04-local-models.md) 的启动命令重起。OpenCode 只在进程启动时读配置，密钥保存在进程内存里；只保存文件、刷新浏览器或重开标签页都不会换 Key，页面仍会 401。
+6. 验证：
+   - `hermes mcp test polychat` → Connected、5 tools。
+   - `/v1/models` 用新令牌返回 200 与 `polychat-web`；MCP `tools/list` 返回 5 工具；旧令牌两者都是 401。
+   - Open WebUI 刷新后模型下拉重新出现 `polychat-web`。
+
+```bash
+# /v1 与 MCP 各验一次；<新令牌> 替换为刚复制的值
+curl -s -o /dev/null -w '/v1/models %{http_code}\n' \
+  http://127.0.0.1:17322/v1/models \
+  -H "Authorization: Bearer <新令牌>"
+
+curl -s http://127.0.0.1:17322/mcp \
+  -H "Authorization: Bearer <新令牌>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+### 4.2 改了配置仍 401：先看进程是不是旧的
+
+OpenCode 的 401 来自 `/v1` 请求，与 MCP 是否 `connected` 是两条独立链路：
+
+- **对话 401、MCP 工具正常** → 只改了 `mcp.polychat.headers.Authorization`，漏了 `provider.polychat.options.apiKey`。
+- **对话正常、MCP 连不上** → 只改了 `apiKey`，漏了 MCP header。
+- **两处都改了仍 401** → 基本是旧进程还在用启动时读到的旧 Key。
+
+对比进程启动时间与配置文件保存时间，启动时间更早就是没重启：
+
+```powershell
+Get-NetTCPConnection -LocalPort 41730 -State Listen |
+  ForEach-Object { (Get-Process -Id $_.OwningProcess).StartTime }
+(Get-Item "$env:USERPROFILE\.config\opencode\opencode.json").LastWriteTime
+```
+
+确认后回到启动 `opencode web` 的终端按 `Ctrl+C`，重新执行 §2.1 的启动命令。若端口被多个残留进程占用，逐个结束后再启动；仅重启浏览器无效。
+
+> 实测（2026-12-12）：轮换后 OpenCode 对话 401，旧令牌请求 `/v1/models` 与 `/mcp` 也都是 401；把同一枚新令牌写入 `apiKey` 与 MCP header 并重启进程后，两者恢复 200。仅更新文件不重启时 401 持续存在，且 OpenCode 进程启动时间早于配置保存时间，可按上面的时间对比直接判定。
 
 ## 5 · 常见坑
 
@@ -216,7 +301,12 @@ polychat/polychat-web
 | 改配置不生效 | 两平台均不热加载；重启进程 |
 | 把 9119 当 OpenAI API | 9119 是 Dashboard；OpenAI 兼容口是 `hermes proxy` 的 8645 |
 | Hermes proxy 8645 连接失败 | 8645 没监听：`hermes proxy status` 未登录时先 `hermes auth add nous`（或 `xai`），再 `hermes proxy start` 前台常驻；Dashboard 9119 正常不代表 8645 在跑。聚言不再自动探测 8645，需在模型后端「测试连接」手动验证 |
-| OpenCode 下拉无 polychat | 服务启动终端缺 `POLYCHAT_TOKEN`；或配置后未重启；下拉搜索框输入 `polychat` 过滤 |
+| OpenCode 下拉无 polychat / 整个「PolyChat 网页池」消失 | 常见是「管理模型」把该 provider 关掉，`opencode.json` 里被写入 `"disabled_providers": ["polychat"]`；删掉该项（或重新打开开关）并重启。其次查 `provider.polychat` 是否写入 |
+| 对话报「缺少或错误的 Bearer 令牌」 | `provider.polychat.options.apiKey` 为空、旧令牌，或 `{env:POLYCHAT_TOKEN}` 在启动终端没设。填当前令牌后用 `curl http://127.0.0.1:17322/v1/models -H "Authorization: Bearer <令牌>"` 验证，再重启 `opencode web` |
+| 轮换后 MCP 工具正常，但一对话就 401 | 只同步了 MCP header，没改 `/v1` 的 `provider.polychat.options.apiKey`；两处是独立校验，必须同时换成同一枚新令牌 |
+| 轮换后两处都改了还是 401 | 旧 `opencode web` 进程未结束，仍在用启动时的旧 Key。按 §4.2 对比进程启动时间与文件保存时间，停掉旧进程再启动；刷新浏览器无效 |
+| OpenCode 显示 MCP `connected`，模型却说没有 `polychat_site_status` | Ollama 默认 `num_ctx=4096`，系统提示 + 工具定义被截断。用 `ollama create qwen3-16k`（`PARAMETER num_ctx 16384`）并在 OpenCode 注册该模型后重试；`ollama ps` 可确认驻留模型的 `context_length` |
+| MCP 只读工具报「渲染进程应答超时（15s）」 | 聚言渲染层还没注册任务监听（常见于改了前端脚本但只热启了服务端）。重载聚言窗口或重启应用后再调；`site_status` 正常应秒回 |
 | Open WebUI 下拉无 `polychat-web` | OpenAI 连接 401：DB 里的 `openai.api_keys` 还是旧令牌。到管理员设置 → Connections 更新 Key，或停服改 `openai.api_keys` 后重启；只改启动环境变量不会覆盖已有 DB |
 | 自动化点不开 OpenCode 模型下拉 | 按钮渲染晚需等待；合成 `.click()` 无效，需真实鼠标事件（CDP `Input.dispatchMouseEvent`） |
 | 一对话就消耗网页额度 | 默认模型是 `polychat-web`（真实发送）；演练切 Ollama 模型或只用只读 MCP 工具 |
@@ -243,7 +333,7 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 | 聚言 PolyChat | 桌面窗口（`启动源码开发版.bat` / `启动已安装版.bat`） | 本体；MCP / `/v1` 端口随本体启动 |
 | Ollama Chat UI（Open WebUI） | <http://127.0.0.1:3000> | 图形化聊天；首次打开创建本地管理员 |
 | Hermes Dashboard | <http://127.0.0.1:9119> | 主模型走聚言 `polychat-web`，失败先回退 Qwen4，再回退 `qwen3:8b` |
-| OpenCode Web | <http://127.0.0.1:41730> | 模型下拉同时有 `polychat/polychat-web`、两个 `ollama/*` 与 `strata/Qwen4` |
+| OpenCode Web | <http://127.0.0.1:41730> | 模型下拉同时有 `polychat/polychat-web`、多个 `ollama/*` 与 `strata/Qwen4` |
 | Ollama API | <http://127.0.0.1:11434> | 原生 API；`ollama ps` 可看驻留模型 |
 | Qwen4 Strata | <http://127.0.0.1:8080/v1> | 模型名 `qwen4-35b-a3b-custom-qwen4-compact`；与 Ollama 8B 不同时驻留 |
 | 聚言 MCP | <http://127.0.0.1:17322/mcp> | 5 个工具；Hermes / OpenCode 已挂载 |

@@ -148,9 +148,9 @@ try {
   const mr = await fetch('http://127.0.0.1:' + st.port + '/v1/models', { headers: H });
   const mj = await mr.json();
   const md = mj.data[0] || {};
-  check('/v1/models 能力与上下文元数据', md.id === 'polychat-web' && md.context_length > 0 && md.capabilities && md.capabilities.tools === false && md.capabilities.streaming === true && md.supports_tools === false, JSON.stringify(md));
-  const tw = await comp([{ role: 'user', content: '工具头 ' + Date.now() }], { tools: [{ type: 'function', function: { name: 'x' } }] });
-  check('带 tools 请求 → X-Polychat-Tools: unsupported', tw.status === 200 && tw.headers['x-polychat-tools'] === 'unsupported', tw.headers['x-polychat-tools']);
+  check('/v1/models 能力与上下文元数据', md.id === 'polychat-web' && md.context_length >= 12000 && md.capabilities && md.capabilities.tools === true && md.capabilities.streaming === true && md.supports_tools === true, JSON.stringify(md));
+  const tw = await comp([{ role: 'user', content: '工具头 ' + Date.now() }], { tools: [{ type: 'function', function: { name: 'x', description: 'test', parameters: { type: 'object', properties: {} } } }] });
+  check('带 tools 请求 → X-Polychat-Tools: emulated', tw.status === 200 && tw.headers['x-polychat-tools'] === 'emulated', tw.headers['x-polychat-tools']);
 
   // D. 真流式：首 token 明显早于总时长
   const d0 = await post({ model: 'polychat-web', stream: true, messages: [{ role: 'user', content: '流式时序 ' + Date.now() }] });
@@ -252,8 +252,8 @@ try {
   check('治理指标：ctx 计数与最近 trace 可读', ctxStats.total > 0 && ctxStats.no_header > 0 && Array.isArray(ctxStats.recent) && ctxStats.recent.length > 0, JSON.stringify({ total: ctxStats.total, noHeader: ctxStats.no_header, recent: (ctxStats.recent || []).length }));
   await ev(`document.querySelector('#govBtn').click();true`);
   await sleep(700);
-  const govTxt = await ev(`(()=>{const a=document.querySelector('#govCtx');const b=document.querySelector('#govCtxRecent');return (a?a.textContent:'')+' | '+(b?b.textContent:'');})()`);
-  check('治理面板显示上下文与最近 trace', /reuse/.test(govTxt) && /tr_/.test(govTxt), govTxt.slice(0, 120));
+  const govTxt = await ev(`(()=>{const a=document.querySelector('#govCtx');const b=document.querySelector('#govCtxRecent');return (a?a.textContent:'')+' | '+(b?b.textContent:'')+' | '+(b?b.innerHTML:'');})()`);
+  check('治理面板显示上下文与最近 trace', /复用|reuse/.test(govTxt) && /tr_/.test(govTxt), govTxt.slice(0, 160));
   await ev(`document.querySelector('#govClose').click();true`);
 
   // 清理

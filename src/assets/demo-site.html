@@ -196,9 +196,29 @@
     return { text: textOut, html: '<pre>' + textOut.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre>' };
   }
 
+  function toolReply(text) {
+    const all = document.getElementById('thread').innerText || '';
+    const j = (o) => {
+      const s = JSON.stringify(o);
+      return { text: '```json\n' + s + '\n```', html: '<pre><code>' + s.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</code></pre>' };
+    };
+    if (/TOOLTEST-DONE/.test(text) || /【工具结果/.test(text)) return j({ content: '工具结果已收到：演示站已完成读取，可以给出终答。' });
+    if (/TOOLTEST-MULTI/.test(text)) return j({ tool_calls: [
+      { name: 'read', arguments: { path: 'polychat/package.json' } },
+      { name: 'read', arguments: { path: 'polychat/src/index.html' } }
+    ] });
+    if (/TOOLTEST-BAD/.test(text) || /TOOLTEST-BAD/.test(all)) return { text: '我还是想用自然语言回答：这个工作区看起来是一个 Electron 项目。', html: '<p>我还是想用自然语言回答：这个工作区看起来是一个 Electron 项目。</p>' };
+    if (/TOOLTEST-PROSE/.test(text) && !/\[\[TOOL-REPAIR\]\]/.test(text)) return { text: '好的，我先思考一下……（第一次没有输出工具决策 JSON）', html: '<p>好的，我先思考一下……</p>' };
+    if (/TOOLTEST-CONTENT/.test(text)) return j({ content: '这是演示站的直接文本回答。' });
+    // OpenCode 的 read 工具参数是 filePath，Harness 夹具用 path；按工具 schema 自适应
+    const arg = /"filePath"/.test(text) ? { filePath: 'package.json' } : { path: 'polychat/package.json' };
+    return j({ tool_calls: [{ name: 'read', arguments: arg }] });
+  }
+
   function replyFor(text) {
     const t = text.trim();
     if (t.startsWith('[[POLYCHAT-RELAY]]')) return relayReply(text);
+    if (text.includes('[[POLYCHAT-TOOLS]]') || t.startsWith('[[TOOL-REPAIR]]')) return toolReply(text);
     if (text.includes('[[POLYCHAT-AGENT]]') || t.startsWith('[[OBSERVATION]]') || t.startsWith('[[PROTOCOL-REPAIR]]') || t.startsWith('[[CONTINUE]]')) return agentReply(text);
     const head = t.length > 40 ? t.slice(0, 40) + '…' : t;
     // #001 套件夹具：带 demo生图/mcp-image 标记的普通提问 → 回复含图片外链，验证 MCP site_image_gen 抽取链路
