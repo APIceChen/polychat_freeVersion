@@ -16,12 +16,13 @@
     return { id: 'mcp' + (++roundSeq), ts: Date.now(), prompt, atts: [], ctx: '', replies: {}, mcp: true };
   }
   /* 取发送权：sending 是聚合台全局互斥位（人工轮与 MCP 轮共用）。拿到后置回 true。
-     排队上限可经 pc.queueCapMs 调整（默认 120s；套件 30 用它验证 504 语义）。 */
+     排队上限可经 pc.queueCapMs 调整（默认 120s；套件 30 用它验证 504 语义）。
+     供给轮不再占用 sending，但聚合/生图仍要等供给让出站点（supplyReserved），避免同站冲突。 */
   async function mcpAcquire() {
     const cap = Number(store.get('queueCapMs', MCP_QUEUE_MS)) || MCP_QUEUE_MS;
     const t0 = Date.now();
-    while (sending && Date.now() - t0 < cap) await sleep(1000);
-    if (sending) return { ok: false, error: '排队 ' + Math.round(cap / 1000) + 's 后聚合台发送权仍被占用（交互优先策略），请稍后重试' };
+    while ((sending || supplyReserved.size) && Date.now() - t0 < cap) await sleep(1000);
+    if (sending || supplyReserved.size) return { ok: false, error: '排队 ' + Math.round(cap / 1000) + 's 后聚合台发送权仍被占用（人工/供给优先策略），请稍后重试' };
     sending = true;
     return { ok: true, queued_ms: Date.now() - t0 };
   }
@@ -148,60 +149,455 @@
   }
 
   /* ---------------- 供给端点执行体（FR-2 /v1/chat/completions，主进程 HTTP 转发至此） ----------------
-     治理语义：pc.supplyCap 日配额（默认 null＝不封顶，#36 决议「以数据换认知」）→ 429+到零点；
-     候选全禁言 → 429+最早解禁 Retry-After；排队超 pc.queueCapMs → 504；全失败 → 502 摘要。
-     择站：defaultPrimary 优先，其余 joined 串行尝试，首个 done 即返回（省额度）。 */
+     治理语义：pc.supplyCap 日配额（默认 null＝不封顶）→ 429；排队超 pc.queueCapMs → 504；
+     并发：每站同一时刻只跑一路（网页端单账号单对话），跨站并行；pc.supplyConcurrency 默认 2。
+     人工轮（sending）优先：供给准入会等人工让路；供给在飞时人工发送会短暂等待该站释放。
+     择站：defaultPrimary 优先，失败释放预约后换下一空闲站（串行故障转移）。 */
+  const supplyReserved = new Map();     // pid -> callId（供给占用的站点；站点级互斥）
+  const supplyAbortRounds = new Map();  // callId -> { round }（客户端断开取消）
+  function supplySiteBusy(pid) { return supplyReserved.has(pid); }
+  async function waitSupplySiteFree(pid, ms) {
+    const t0 = Date.now();
+    while (supplyReserved.has(pid) && Date.now() - t0 < (ms || 30000)) await sleep(300);
+  }
+  /* 供给会话身份（031）：站点自带会话记忆，外部客户端只认 messages。这里用
+     「用户会话 S（ps_…）+ 每站 Web 会话 cid + ackedUserTurns」做确定性映射：
+     - 同一 S、cid 有效、只新增 1 个 user 轮 → 复用站点会话，只发新 user；
+     - 新 S / cid 失效 / 用户话术分叉 / 缓存或换站造成 acked 落后多轮 / 人工插队 / 超限
+       → 新建站点会话并重发完整上下文。
+     线程只持久化用户 turn 哈希与 cid 映射（不存正文）；细节见 docs/todo/031-thread-trace.md。 */
+  const supplyThreads = new Map();
+  let supplyThreadsReady = false;
+  function supplyNewId(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function supplyFp(s) {
+    const str = String(s || '');
+    let h1 = 2166136261 >>> 0, h2 = 2246822519 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (c + i), 2654435761) >>> 0;
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+  }
+  function supplyPrefix(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length > b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function supplyLoadThreads() {
+    if (supplyThreadsReady) return;
+    supplyThreadsReady = true;
+    try {
+      const arr = store.get('supplyThreads', []);
+      if (Array.isArray(arr)) arr.forEach((t) => { if (t && t.id && Array.isArray(t.userTurnHashes)) supplyThreads.set(t.id, t); });
+    } catch (_) {}
+    const cut = Date.now() - 24 * 3600 * 1000;
+    for (const [k, t] of [...supplyThreads]) if (!t || (t.ts || 0) < cut) supplyThreads.delete(k);
+  }
+  function supplySaveThreads() {
+    const cut = Date.now() - 24 * 3600 * 1000;
+    const arr = [...supplyThreads.values()].filter((t) => t && (t.ts || 0) >= cut)
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 100)
+      .map((t) => ({
+        id: t.id, account: t.account, genesis: t.genesis, userTurnHashes: t.userTurnHashes,
+        sites: t.sites || {}, createdAt: t.createdAt, ts: t.ts
+      }));
+    try { store.set('supplyThreads', arr); } catch (_) {}
+  }
+  function supplyNormMessages(messages) {
+    return (Array.isArray(messages) ? messages : []).map((m) => {
+      let text = '';
+      if (typeof m.content === 'string') text = m.content;
+      else if (Array.isArray(m.content)) text = m.content.filter((p) => p && p.type === 'text').map((p) => p.text || '').join('\n');
+      const role = String(m.role || 'user');
+      return { role: role === 'developer' ? 'system' : role, text: String(text || '').trim() };
+    }).filter((m) => m.text);
+  }
+  function supplyUserHashes(norm) { return norm.filter((m) => m.role === 'user').map((m) => supplyFp(m.text)); }
+  /* 解析/创建用户会话 S：请求头优先；否则 genesis + 用户话术前缀兜底。 */
+  function supplyResolveThread(args, norm) {
+    supplyLoadThreads();
+    const account = String((args && args.account_id) || (typeof ACCOUNT_ID !== 'undefined' ? ACCOUNT_ID : 'local'));
+    const header = String((args && args.client_session) || '').trim();
+    const hashes = supplyUserHashes(norm);
+    const firstUser = ((norm.find((m) => m.role === 'user') || {}).text) || '';
+    const sysText = norm.filter((m) => m.role === 'system').map((m) => m.text).join('\n');
+    const genesis = supplyFp(account + '\n' + String((args && args.client_ua) || '') + '\n' + sysText + '\n' + firstUser);
+    let t = null, source = '';
+    if (header) {
+      t = supplyThreads.get(header) || null;
+      source = t ? 'header' : 'header_new';
+      if (!t) {
+        t = { id: header, account, genesis, userTurnHashes: hashes.slice(), sites: {}, createdAt: Date.now(), ts: Date.now() };
+        supplyThreads.set(header, t);
+      }
+    } else {
+      let best = null;
+      for (const c of supplyThreads.values()) {
+        if (!c || c.account !== account || c.genesis !== genesis) continue;
+        const ha = c.userTurnHashes || [];
+        if (supplyPrefix(ha, hashes) || supplyPrefix(hashes, ha)) {
+          if (!best || (c.ts || 0) > (best.ts || 0)) best = c;
+        }
+      }
+      if (best) { t = best; source = 'genesis'; }
+      else {
+        const id = supplyNewId('ps_');
+        t = { id, account, genesis, userTurnHashes: hashes.slice(), sites: {}, createdAt: Date.now(), ts: Date.now() };
+        supplyThreads.set(id, t);
+        source = 'new';
+      }
+    }
+    const prev = t.userTurnHashes || [];
+    const genesisChanged = !!t.genesis && t.genesis !== genesis;
+    const diverged = genesisChanged || !supplyPrefix(prev, hashes) || hashes.length < prev.length;
+    if (t.account !== account) { t.account = account; t.sites = {}; }
+    if (diverged) {
+      t.userTurnHashes = hashes.slice();
+      t.sites = {};
+      t.genesis = genesis;
+      if (source === 'genesis') source = 'genesis_diverged';
+    } else {
+      t.userTurnHashes = hashes.slice();
+      if (!t.genesis) t.genesis = genesis;
+    }
+    t.ts = Date.now();
+    supplySaveThreads();
+    return { thread: t, source, diverged, genesis, hashes };
+  }
+  function supplyCtxLimits() {
+    return {
+      chars: Math.max(200, Math.min(20000, Number(store.get('supplySessionChars', 8000)) || 8000)),
+      turns: Math.max(1, Math.min(100, Number(store.get('supplySessionTurns', 20)) || 20)),
+      ttl: Math.max(60000, Number(store.get('supplySessionTtlMs', 30 * 60 * 1000)) || 30 * 60 * 1000)
+    };
+  }
+  async function supplyProbe(pid) {
+    const p = PROVIDERS.find((x) => x.id === pid); const rt = RT[pid];
+    if (!p || !rt || !rt.wv || !rt.ready) return null;
+    try { return await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); }
+    catch (_) { return null; }
+  }
+  /* 判断本轮该复用站点会话（只发增量）还是新建（发完整上下文）。 */
+  async function supplySitePlan(thread, pid, fullPrompt, lastUser) {
+    const rt = RT[pid];
+    const lim = supplyCtxLimits();
+    const st = (thread.sites || {})[pid];
+    const N = (thread.userTurnHashes || []).length;
+    const baseWeb = { cid_before: st ? (st.cid || '') : '', acked_before: st ? (st.ackedUserTurns || 0) : 0, gap: st ? N - (st.ackedUserTurns || 0) : null };
+    const fresh = (reason, extra) => Object.assign({ mode: 'fresh', reason, prompt: fullPrompt, web: baseWeb }, extra || {});
+    if (!st) return fresh('first');
+    if (!rt || !rt.wv || !lastUser) return fresh('webview');
+    if (Date.now() - (st.ts || 0) > lim.ttl) return fresh('idle');
+    if ((st.turns || 0) >= lim.turns) return fresh('turns');
+    if ((st.chars || 0) + lastUser.text.length + 80 > lim.chars) return fresh('chars');
+    if ((rt.lastSendTs || 0) > (st.stamp || 0)) return fresh('manual');
+    const gap = N - (st.ackedUserTurns || 0);
+    if (gap < 1) return fresh(gap === 0 ? 'replay' : 'rewound');
+    if (gap > 1) return fresh('gap', { web: Object.assign({}, baseWeb, { gap }) });
+    let info = null;
+    try { info = await convInfoOf(pid); } catch (_) {}
+    if (!info) return fresh('no-info');
+    const cidNow = (info && info.cid) || '';
+    if (st.cid) {
+      if (cidNow !== st.cid) return fresh('cid_changed', { web: Object.assign({}, baseWeb, { cid_after: cidNow, cid_changed: true }) });
+    } else if (cidNow) {
+      return fresh('cid_new', { web: Object.assign({}, baseWeb, { cid_after: cidNow, cid_changed: true }) });
+    }
+    const pre = await supplyProbe(pid);
+    if (!pre || !pre.text) return fresh('empty');
+    if (st.lastReplySha && supplyFp(pre.text) !== st.lastReplySha) return fresh('reply');
+    return {
+      mode: 'reuse', reason: 'same_thread', prompt: lastUser.text, st,
+      web: Object.assign({}, baseWeb, { cid_after: cidNow, cid_source: st.cidSource || (cidNow ? 'url' : 'synthetic'), acked_after: N })
+    };
+  }
+  /* 新建站点会话（不改变用户人工会话的绑定，也不把这次导航当成“用户手动换会话”）。 */
+  async function supplyPrepareFresh(pid) {
+    const p = PROVIDERS.find((x) => x.id === pid); const rt = RT[pid];
+    if (!p || !rt || !rt.wv) return false;
+    if (rt.busy) return false;
+    if (typeof newSession !== 'function') return false;
+    try { if (!newSession(p, true)) return false; } catch (_) { return false; }
+    rt.manualNav = null;
+    rt.holdBind = false;
+    rt.lastCid = '';
+    for (let i = 0; i < 60 && !rt.ready; i++) await sleep(500);
+    return !!rt.ready;
+  }
+  function supplyRemember(thread, pid, plan, reply, hashes) {
+    const rt = RT[pid] || {};
+    const prev = plan.mode === 'reuse' ? plan.st : null;
+    return Promise.resolve(convInfoOf(pid)).then((info) => {
+      const cid = (info && info.cid) || '';
+      const source = cid ? 'url' : 'synthetic';
+      const site = {
+        cid, cidSource: source, url: (info && info.url) || rt.url || '',
+        ackedUserTurns: hashes.length,
+        chars: (prev ? (prev.chars || 0) : 0) + String(plan.prompt || '').length + String(reply || '').length,
+        turns: (prev ? (prev.turns || 0) : 0) + 1,
+        ts: Date.now(), stamp: rt.lastSendTs || 0,
+        lastReplySha: supplyFp(reply), lastReplyLen: String(reply || '').length
+      };
+      thread.sites = thread.sites || {};
+      thread.sites[pid] = site;
+      thread.ts = Date.now();
+      supplySaveThreads();
+      return { cid, cidSource: source, acked: site.ackedUserTurns, chars: site.chars, turns: site.turns };
+    }).catch(() => {
+      try { delete thread.sites[pid]; supplySaveThreads(); } catch (_) {}
+      return { cid: '', cidSource: 'synthetic', acked: hashes.length, chars: 0, turns: 0, failed: true };
+    });
+  }
+  function supplyReplySuspect(text) {
+    const s = String(text || '').trim();
+    if (!s) return 'empty';
+    if (((s.match(/```/g) || []).length % 2) === 1) return 'unclosed_code';
+    const opens = (s.match(/[({[（【]/g) || []).length;
+    const closes = (s.match(/[)}\]]|）|】/g) || []).length;
+    if (opens > closes) return 'unbalanced';
+    if (/[，、：:；;,（(【\[“"「]$/.test(s)) return 'mid_sentence';
+    return '';
+  }
+  /* messages → 网页提示词（附截断元信息）：system（≤25% 预算）+ 由新到旧装入历史直到预算。 */
+  function supplyPromptBuild(messages, budget) {
+    const norm = supplyNormMessages(messages);
+    const lastUser = [...norm].reverse().find((m) => m.role === 'user');
+    const B = Math.max(1000, Math.min(20000, Number(budget) || 8000));
+    const meta = {
+      budget: B, total_messages: norm.length, picked_messages: 0, dropped_messages: 0,
+      prompt_truncated: false, sys_clipped: false, last_user_clipped: false
+    };
+    if (!lastUser) return { prompt: '', meta };
+    const sys = norm.filter((m) => m.role === 'system');
+    const convo = norm.filter((m) => m.role !== 'system');
+    if (!sys.length && convo.length <= 1) return { prompt: lastUser.text, meta: Object.assign(meta, { picked_messages: 1 }) };
+    let left = B;
+    let sysText = sys.map((m) => m.text).join('\n');
+    if (sysText) {
+      const cap = Math.max(200, Math.floor(B * 0.25));
+      if (sysText.length > cap) { sysText = sysText.slice(0, cap) + '…'; meta.sys_clipped = true; meta.prompt_truncated = true; }
+      left -= sysText.length + 20;
+    }
+    const picked = [];
+    for (let i = convo.length - 1; i >= 0; i--) {
+      const m = convo[i];
+      const weight = m.text.length + 12;
+      if (weight <= left) { picked.unshift(m); left -= weight; }
+      else if (i === convo.length - 1) {
+        picked.unshift({ role: m.role, text: m.text.slice(0, Math.max(0, left - 12)) });
+        meta.last_user_clipped = true; meta.prompt_truncated = true; left = 0; break;
+      }
+      else break;
+    }
+    meta.picked_messages = picked.length;
+    meta.dropped_messages = Math.max(0, convo.length - picked.length);
+    meta.dropped_turns = meta.dropped_messages;
+    if (meta.dropped_messages) meta.prompt_truncated = true;
+    let p = '以下是一段对话上下文（按时间顺序）。请基于上下文继续回答最后一条用户消息，不要复述上下文。\n\n';
+    if (sysText) p += '【系统指令】\n' + sysText + '\n\n';
+    picked.forEach((m) => { p += (m.role === 'assistant' ? '【助手】\n' : '【用户】\n') + m.text + '\n\n'; });
+    return { prompt: p.trim(), meta };
+  }
+  function supplyPromptOf(messages, budget) { return supplyPromptBuild(messages, budget).prompt; }
+  async function supplyTryStop(pid) {
+    const p = PROVIDERS.find((x) => x.id === pid);
+    const rt = RT[pid];
+    if (!p || !rt || !rt.wv) return;
+    try {
+      await execGuest(rt.wv, `(()=>{const sels=${JSON.stringify((cfgOf(p) || {}).stop || [])};for(const s of sels){try{const b=document.querySelector(s);if(b&&b.getClientRects().length){b.click();return true}}catch(_){}}return false})()`, 3000);
+    } catch (_) {}
+  }
+  if (window.polychat.onMcpAbort) {
+    window.polychat.onMcpAbort((msg) => {
+      const rec = msg && supplyAbortRounds.get(msg.callId);
+      if (!rec) return;
+      rec.round.aborted = true;
+      if (rec.round.supplyPid) supplyTryStop(rec.round.supplyPid);
+    });
+  }
   function mcpSupplyDaily() {
     let s = store.get('supplyDaily', null);
     const day = paceDayKey();
     if (!s || s.day !== day) s = { day, n: 0 };
     return s;
   }
-  async function mcpOpenAICompletion(args) {
-    const prompt = String(args.prompt || '').trim();
-    if (!prompt) return { ok: false, status: 400, error: '缺少 prompt' };
+  async function mcpOpenAICompletion(args, callId) {
+    const norm = supplyNormMessages(args.messages);
+    const lim = supplyCtxLimits();
+    const built = supplyPromptBuild(args.messages, Math.min(Number(store.get('supplyMaxChars', 8000)) || 8000, lim.chars));
+    const fullPrompt = built.prompt;
+    const promptMeta = built.meta;
+    if (!fullPrompt) return { ok: false, status: 400, error: 'messages 中没有可用文本' };
+    const threadRes = supplyResolveThread(args || {}, norm);
+    const thread = threadRes.thread;
+    const hashes = threadRes.hashes;
+    const lastUser = [...norm].reverse().find((m) => m.role === 'user');
+    const emitMeta = (m) => { try { if (callId) window.polychat.mcpStream(callId, { meta: m }); } catch (_) {} };
+    emitMeta({
+      session: thread.id, session_source: threadRes.source, diverged: threadRes.diverged,
+      user_turns: hashes.length, genesis: threadRes.genesis.slice(0, 12), prompt_truncated: promptMeta.prompt_truncated
+    });
+    const baseTrace = {
+      session: thread.id, session_source: threadRes.source, diverged: threadRes.diverged,
+      genesis: threadRes.genesis, user_turns: hashes.length
+    };
+    const failData = (reason) => ({
+      trace: Object.assign({}, baseTrace, {
+        decision: { mode: 'failed', reason }, web: {}, req: promptMeta,
+        run: { status: 'failed' }, reply: { chars: 0 }
+      })
+    });
     const cap = store.get('supplyCap', null);
     if (typeof cap === 'number' && cap >= 0 && mcpSupplyDaily().n >= cap) {
       const d = new Date();
       const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0).getTime();
-      return { ok: false, status: 429, retry_after: Math.max(1, Math.round((midnight - Date.now()) / 1000)), error: '今日供给配额已用尽（pc.supplyCap=' + cap + '/日；决议默认 null 不封顶，可在设置调整）' };
+      return { ok: false, status: 429, retry_after: Math.max(1, Math.round((midnight - Date.now()) / 1000)), error: '今日供给配额已用尽（pc.supplyCap=' + cap + '/日；决议默认 null 不封顶，可在设置调整）', data: failData('quota') };
     }
     let cands = [...joined].filter((id) => PROVIDERS.some((p) => p.id === id));
-    if (!cands.length) return { ok: false, status: 503, error: '没有参与聚合的站点：请在 PolyChat「链接窗口」勾选至少一个站点' };
+    if (!cands.length) return { ok: false, status: 503, error: '没有参与聚合的站点：请在 PolyChat「链接窗口」勾选至少一个站点', data: failData('no_site') };
     if (defaultPrimary && cands.includes(defaultPrimary)) cands = [defaultPrimary, ...cands.filter((x) => x !== defaultPrimary)];
     const avail0 = cands.filter((pid) => !restrictOf(pid));
-    // FR-5 单站熔断降权：连续失败 ≥3 的站点临时跳过（仅降权该站；全被降权时照常尝试，不制造假 503）
-    const avail = avail0.filter((pid) => !siteDown(pid)).length ? avail0.filter((pid) => !siteDown(pid)) : avail0;
-    if (!avail.length) {
+    if (!avail0.length) {
       const untils = cands.map((pid) => (restrictOf(pid) || {}).until || 0).filter((t) => t > Date.now());
       const ra = untils.length ? Math.max(1, Math.round((Math.min(...untils) - Date.now()) / 1000)) : 60;
-      return { ok: false, status: 429, retry_after: ra, error: '候选站点全部处于禁言/受限冷却中（最早约 ' + ra + 's 后解禁）' };
+      return { ok: false, status: 429, retry_after: ra, error: '候选站点全部处于禁言/受限冷却中（最早约 ' + ra + 's 后解禁）', data: failData('restricted') };
     }
-    const gate = await mcpAcquire();
-    if (!gate.ok) return { ok: false, status: 504, error: gate.error };
+    const capN = Math.min(8, Math.max(1, Number(store.get('supplyConcurrency', 2)) || 2));
+    const queueCap = Number(store.get('queueCapMs', MCP_QUEUE_MS)) || MCP_QUEUE_MS;
+    const t0 = Date.now();
+    const pickFree = () => {
+      const healthy = avail0.filter((pid) => !siteDown(pid));
+      const list = healthy.length ? healthy : avail0;
+      const pid = list.find((x) => {
+        const rt = RT[x];
+        return rt && rt.wv && rt.ready && !rt.busy && !supplyReserved.has(x);
+      });
+      return pid || '';
+    };
+    // 准入：人工优先（sending=人工轮/聚合工具）+ 并发上限 + 有空闲站点
+    let pid = '';
+    while (!pid) {
+      if (Date.now() - t0 > queueCap) {
+        return { ok: false, status: 504, error: '排队 ' + Math.round(queueCap / 1000) + 's 后仍无空闲站点（人工优先 + 并发上限 ' + capN + '），请稍后重试', data: failData('queue') };
+      }
+      if (!sending && supplyReserved.size < capN) {
+        pid = pickFree();
+        if (pid) { supplyReserved.set(pid, callId); break; }
+      }
+      await sleep(300);
+    }
+    const queuedMs = Date.now() - t0;
+    const round = mcpNewRound(fullPrompt);
+    round.supply = true;
+    round.supplyPid = pid;
+    round.onDelta = (text) => {
+      try { window.polychat.mcpStream(callId, { text, site: round.supplyPid, context: round.supplyContext || '' }); } catch (_) {}
+    };
+    if (callId) supplyAbortRounds.set(callId, { round });
+    const timeoutMs = mcpClampTimeout(args.timeout_ms, 180000);
+    let chosen = '', chosenTrace = null;
+    const errs = [];
     try {
-      const round = mcpNewRound(prompt);
-      avail.forEach((pid) => { round.replies[pid] = { status: 'pending', text: '' }; });
-      const payload = buildPayload(prompt, [], null);
-      const timeoutMs = mcpClampTimeout(args.timeout_ms, 180000);
-      let chosen = null;
-      for (const pid of avail) {
-        const p = PROVIDERS.find((x) => x.id === pid);
-        if (!p) continue;
-        if (hxLiveSite(p)) await paceWait(pid);
-        paceCountRound(pid, 'supply', prompt);
-        await runProvider(p, round, payload, timeoutMs);
-        if (round.replies[pid].status === 'done') { chosen = pid; siteHealthMark(pid, true); break; }
-        siteHealthMark(pid, false, (round.replies[pid] || {}).error || '未成功');
+      let cur = pid;
+      while (cur && !round.aborted) {
+        const p = PROVIDERS.find((x) => x.id === cur);
+        if (!p) break;
+        round.supplyPid = cur;
+        round.replies[cur] = { status: 'pending', text: '' };
+        let plan;
+        try { plan = await supplySitePlan(thread, cur, fullPrompt, lastUser); }
+        catch (_) { plan = { mode: 'fresh', reason: 'plan-error', prompt: fullPrompt, web: {} }; }
+        round.supplyContext = plan.mode;
+        round.supplyReason = plan.reason;
+        emitMeta({
+          context: plan.mode, reason: plan.reason, web: plan.web || {},
+          prompt_truncated: plan.mode === 'fresh' ? promptMeta.prompt_truncated : false
+        });
+        if (plan.mode === 'fresh') {
+          try { delete thread.sites[cur]; supplySaveThreads(); } catch (_) {}
+          const rt0 = Date.now();
+          const ready = await supplyPrepareFresh(cur);
+          plan.reset_ms = Date.now() - rt0;
+          if (!ready) {
+            round.replies[cur] = { status: 'failed', error: '新建网页会话失败：站点未就绪（可到站点窗口刷新后重试）' };
+          }
+        }
+        const pending = round.replies[cur] || {};
+        if (round.aborted) break;
+        if (!pending.error) {
+          round.prompt = plan.prompt;
+          const payload = buildPayload(plan.prompt, [], null);
+          if (hxLiveSite(p)) await paceWait(cur);
+          paceCountRound(cur, 'supply', plan.prompt);
+          await runProvider(p, round, payload, timeoutMs);
+        }
+        const rr = round.replies[cur] || {};
+        if (rr.status === 'done') {
+          chosen = cur;
+          siteHealthMark(cur, true);
+          const timeoutPartial = /\[等待超时，以上为已生成部分\]\s*$/.test(String(rr.text || '')) || !!round.aborted;
+          let lateGrowth = 0;
+          if (!timeoutPartial) {
+            await sleep(350);
+            const post = await supplyProbe(cur);
+            if (post && post.text) {
+              lateGrowth = Math.max(0, String(post.text).length - String(rr.text || '').length);
+              if (lateGrowth < 8) lateGrowth = 0;
+            }
+          }
+          const remembered = await supplyRemember(thread, cur, plan, rr.text, hashes);
+          const tracedReq = plan.mode === 'reuse'
+            ? Object.assign({}, promptMeta, { prompt_truncated: false, dropped_messages: 0, sys_clipped: false, last_user_clipped: false, picked_messages: 1 })
+            : promptMeta;
+          chosenTrace = Object.assign({}, baseTrace, {
+            decision: { mode: plan.mode, reason: plan.reason },
+            web: Object.assign({}, plan.web || {}, {
+              cid_after: remembered.cid,
+              cid_source: remembered.cidSource,
+              cid_missing: !remembered.cid,
+              acked_after: remembered.acked
+            }),
+            req: tracedReq,
+            run: {
+              status: 'done', reset_ms: plan.reset_ms || 0, failovers: errs.slice(),
+              timeout_partial: timeoutPartial, late_growth_chars: lateGrowth
+            },
+            reply: { tail_suspect: supplyReplySuspect(rr.text), chars: String(rr.text || '').length }
+          });
+          break;
+        }
+        try { delete thread.sites[cur]; supplySaveThreads(); } catch (_) {}
+        errs.push(cur + '：' + String(rr.error || '未成功'));
+        siteHealthMark(cur, false, rr.error || '未成功');
+        supplyReserved.delete(cur);
+        if (round.aborted) break;
+        const next = pickFree();
+        if (!next) break;
+        supplyReserved.set(next, callId);
+        cur = next;
       }
       if (!chosen) {
-        const errsTxt = avail.map((pid) => pid + '：' + String(((round.replies[pid] || {}).error) || '未成功')).join('；');
-        return { ok: false, status: 502, error: '候选站点全部失败 → ' + errsTxt.slice(0, 400) };
+        const msg = round.aborted ? '请求已取消' : ('候选站点全部失败 → ' + errs.join('；')).slice(0, 400);
+        return {
+          ok: false, status: round.aborted ? 499 : 502, error: msg,
+          data: { trace: Object.assign({}, baseTrace, { decision: { mode: round.aborted ? 'aborted' : 'failed', reason: 'all_failed' }, web: {}, req: promptMeta, run: { status: round.aborted ? 'aborted' : 'failed', failovers: errs.slice() }, reply: { chars: 0 } }) }
+        };
       }
       const s = mcpSupplyDaily(); s.n++; store.set('supplyDaily', s);
       const r = round.replies[chosen];
-      return { ok: true, data: { content: r.text || '', site: chosen, imgs: hxImgsOf(r.html), elapsed_ms: Date.now() - round.ts, queued_ms: gate.queued_ms } };
-    } finally { sending = false; }
+      return {
+        ok: true,
+        data: {
+          content: r.text || '', site: chosen, imgs: hxImgsOf(r.html), elapsed_ms: Date.now() - round.ts, queued_ms: queuedMs,
+          context: chosenTrace ? chosenTrace.decision.mode : '', context_reason: chosenTrace ? chosenTrace.decision.reason : '',
+          session: thread.id, trace: chosenTrace
+        }
+      };
+    } finally {
+      if (callId) supplyAbortRounds.delete(callId);
+      for (const [k, v] of [...supplyReserved]) if (v === callId) supplyReserved.delete(k);
+    }
   }
 
   /* ---------------- FR-6 记忆工具（与「记忆库」UI 同源：memory.js 的 memories/persistMemory） ---------------- */
@@ -228,7 +624,7 @@
       if (task.tool === 'site_status') out = { ok: true, data: mcpSiteStatus() };
       else if (task.tool === 'aggregate_ask') out = await mcpAggregateAsk(task.args || {});
       else if (task.tool === 'site_image_gen') out = await mcpSiteImageGen(task.args || {});
-      else if (task.tool === 'openai_completion') out = await mcpOpenAICompletion(task.args || {});
+      else if (task.tool === 'openai_completion') out = await mcpOpenAICompletion(task.args || {}, task.callId);
       else if (task.tool === 'memory_search') out = await mcpMemorySearch(task.args || {}, task.accessContext);
       else if (task.tool === 'memory_write') out = await mcpMemoryWrite(task.args || {}, task.accessContext);
       else out = { ok: false, error: '未知工具：' + task.tool };
@@ -361,7 +757,14 @@
 
   // PolyChatDebug 由 app.js 整体赋值，且 app.js 尾部可能 await IPC 回包（宏任务）——setTimeout(0) 会抢跑。
   // 用轮询补挂兜底：赋值出现即挂上，6s 未出现则放弃（页面多半没起来）。
-  const MCP_DEBUG = { mcpSiteStatus, mcpAggregateAsk, mcpSiteImageGen, mcpOpenAICompletion, refreshMcp, mcpSetBusy: (on) => { sending = !!on; } };
+  const MCP_DEBUG = {
+    mcpSiteStatus, mcpAggregateAsk, mcpSiteImageGen, mcpOpenAICompletion, refreshMcp,
+    mcpSetBusy: (on) => { sending = !!on; },
+    supplyThreads: () => [...supplyThreads.values()].map((t) => ({
+      id: t.id, genesis: t.genesis, user_turns: (t.userTurnHashes || []).length, ts: t.ts,
+      sites: Object.entries(t.sites || {}).map(([pid, s]) => ({ pid, cid: s.cid, cidSource: s.cidSource, acked: s.ackedUserTurns, chars: s.chars, turns: s.turns, ts: s.ts }))
+    }))
+  };
   let mcpAugN = 0;
   const mcpAugIv = setInterval(() => {
     if (window.PolyChatDebug) { Object.assign(window.PolyChatDebug, MCP_DEBUG); clearInterval(mcpAugIv); }

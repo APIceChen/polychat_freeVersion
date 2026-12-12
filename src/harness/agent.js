@@ -375,6 +375,11 @@
     if (rst) throw new Error(restrictMsg(rst));
     const rt = RT[pid];
     if (rt.busy) throw new Error(p.name + ' 正忙于聚合回复，请稍候再运行 Agent');
+    // 供给占用该站时先等它让出（≤30s）；仍占用则报错，避免同一 webview 两路注入
+    if (typeof waitSupplySiteFree === 'function') {
+      await waitSupplySiteFree(pid, 30000);
+      if (typeof supplySiteBusy === 'function' && supplySiteBusy(pid)) throw new Error('站点正被外部供给调用占用（30s 未释放），请稍后重试');
+    }
     if (!rt.wv) connect(p);
     await ensureBindingNav(pid);
     rt.busy = true; patchCard(pid);

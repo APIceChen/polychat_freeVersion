@@ -139,6 +139,14 @@
   async function runProvider(p, round, payload, timeoutMs) {
     const rt = RT[p.id];
     const r = round.replies[p.id];
+    // 供给轮在飞时占用站点：人工 UI 轮最多等 30s 让出；仍占用则报错而不是硬撞（同站两路注入会串话）
+    if (!round.supply && typeof waitSupplySiteFree === 'function') {
+      await waitSupplySiteFree(p.id, 30000);
+      if (typeof supplySiteBusy === 'function' && supplySiteBusy(p.id)) {
+        finish('failed', '', '站点正被外部供给调用占用（30s 未释放），请稍后重试');
+        return;
+      }
+    }
     rt.busy = true; patchCard(p.id);
     const finish = (status, text, error) => {
       r.status = status;
@@ -159,6 +167,14 @@
       // 等待 dom-ready（最多 20s）
       for (let i = 0; i < 40 && !rt.ready; i++) await sleep(500);
       if (!rt.ready) throw new Error('站点尚未加载完成');
+      // 站点仍在生成（上一轮被取消/超时残留）时先等停止按钮消失（≤30s），避免消息重叠
+      for (let i = 0; i < 60; i++) {
+        let s0;
+        try { s0 = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
+        if (!s0 || !s0.stopVisible) break;
+        if (round.aborted) throw new Error('请求已取消');
+        await sleep(500);
+      }
       // 等待输入框就绪（登录跳转/账号切换后整页重载，直接报「加载受限」会误伤）
       const pre = await waitSendReady(rt, p);
 
@@ -174,9 +190,10 @@
       const t0 = Date.now();
       const baseText = pre.text || '';
       const baseStop = !!pre.stopVisible;
-      let lastText = '', lastHtml = '', stable = 0;
+      let lastText = '', lastHtml = '', stable = 0, lastDelta = '';
       let firstPoll = true;
       while (Date.now() - t0 < timeoutMs) {
+        if (round.aborted) throw new Error('请求已取消');
         // 首轮尽快探测，之后 500ms 一轮：长回复期间能更早看到增量文本与站点进度
         await sleep(firstPoll ? 250 : 500);
         firstPoll = false;
@@ -207,6 +224,11 @@
           if (s.html) lastHtml = s.html;
           r.text = s.text; r.html = s.html || ''; r.status = 'streaming';
           if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
+          // 供给我真流式：把站点增量文本推给主进程写 SSE（UI 轮无 onDelta，不受影响）
+          if (typeof round.onDelta === 'function' && s.text !== lastDelta) {
+            lastDelta = s.text;
+            try { round.onDelta(s.text, p.id); } catch (_) {}
+          }
         }
         const idleReady = s.composerEmpty && s.sendState !== 'disabled';
         // 完成：有新内容 + 文本连续 3 次稳定 + 无有效停止信号 + 空闲信号未否决

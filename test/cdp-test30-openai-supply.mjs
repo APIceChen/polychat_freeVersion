@@ -1,6 +1,6 @@
 // 套件 30（todo-002 / FR-2 + FR-2a）：网页供给 OpenAI 兼容端点端到端 —— demo-only
 //   ① UI 供给开关 + /v1 端点/curl 示例上屏 ② /v1/models 与 chat.completion 结构、OpenAI error 形
-//   ③ stream:true SSE 伪流式（事件序列+[DONE]+usage）/ 未知 model 400 / 缺 user 400 ④ 缓存 24h：HIT 不计数 ⑤ pc.supplyCap 配额 429+Retry-After
+//   ③ stream:true SSE 真流式（事件序列+[DONE]+usage；缓存命中走快速回放）/ 未知 model 400 / 缺 user 400 ④ 缓存 24h：HIT 不计数 ⑤ pc.supplyCap 配额 429+Retry-After
 //   ⑥ 禁言夹具 429+Retry-After ⑦ pc.queueCapMs 夹具 504（在飞 MCP 轮占 sending）⑧ MCP 关而供给开 → /mcp 503
 //   ⑨ 令牌轮换即时生效 ⑩ FR-2a：banCalls 来源桶 + banForensics 落盘 docs/ban-forensics/*.md + pc.banLog。
 //   ⑪ K 段客户端报文回放：OpenCode 形态（system+tools 容忍）/ run 双调 / Hermes 形态 / 并发串行 / 缓存流式一致。
@@ -76,7 +76,7 @@ await shot('125-supply-ui-panel');
 const m1 = await http(PORT, 'GET', '/v1/models', TOKEN);
 check('GET /v1/models → list/polychat-web', m1.status === 200 && m1.json.object === 'list' && m1.json.data[0].id === 'polychat-web', JSON.stringify(m1.json && m1.json.data));
 const st400 = await comp([{ role: 'user', content: '流式测试' }], { stream: true });
-check('stream:true → SSE 伪流式 200（P1 已实现，OpenCode/Hermes 实盘验证后转正）', st400.status === 200, String(st400.status));
+check('stream:true → SSE 流式 200（真流式/缓存回放，OpenCode/Hermes 实盘验证后转正）', st400.status === 200, String(st400.status));
 const sse = await (async () => {
   const r = await fetch('http://127.0.0.1:' + PORT + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'polychat-web', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: 'SSE夹具 ' + Date.now() + '：用一个词回答——天空的颜色' }] }) });
   const rd = r.body.getReader(); const td = new TextDecoder(); let raw = '';

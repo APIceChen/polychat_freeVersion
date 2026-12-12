@@ -47,7 +47,7 @@ await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions
 const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('pc.'))o[k]=localStorage.getItem(k);}return o})()`);
 fs.writeFileSync(path.resolve('test/.pre-32-backup.json'), JSON.stringify(S));
 const st0 = JSON.parse(await ev(`window.polychat.mcpStatus().then(s=>JSON.stringify(s))`));
-await ev(`localStorage.setItem('pc.joined',JSON.stringify(['demo']));localStorage.setItem('pc.focused',JSON.stringify('demo'));true`);
+await ev(`localStorage.setItem('pc.joined',JSON.stringify(['demo']));localStorage.setItem('pc.focused',JSON.stringify('demo'));localStorage.removeItem('pc.sessBindsOpen');true`);
 await reload();
 check('演示站点已连接就绪', await waitFor(`window.PolyChatDebug.getSiteUrl('demo').includes('demo-site')`, 20000));
 await sleep(1000);
@@ -55,12 +55,16 @@ await sleep(1000);
 // ---------- A. 看板真实点击上屏 ----------
 check('真实点击「治理」打开看板', await fxClick('#govBtn'));
 check('看板四张账本卡 + 供给行 + 健康表 + 复盘区上屏', await waitFor(`(()=>{const s=document.querySelector('#govScrim');return s&&!s.hidden&&!!document.querySelector('#govUi')&&!!document.querySelector('#govSupply')&&!!document.querySelector('#govHealth')&&!!document.querySelector('#govBans')})()`, 10000, 300));
+check('本地会话行显示左侧会话 ID 与轮数', await waitFor(`(()=>{const t=document.querySelector('#govCtxLocal').textContent;const sid=JSON.parse(localStorage.getItem('pc.activeSession')||'""');return !!sid&&t.includes(sid)&&/轮|尚无发送/.test(t)})()`, 8000, 300));
+check('左侧当前会话默认收起 cid，仅显示关联入口', await ev(`(()=>{const b=document.querySelector('#sessCurBinds');return !!b&&b.hidden&&document.querySelectorAll('#sessCurBinds [data-curbind]').length>0&&!document.querySelector('#sessBindsBar').hidden})()`));
+check('点「关联 N」展开 cid 明细，再点收起', await ev(`(()=>{const t=document.querySelector('#sessBindsToggle');t.click();const o=!document.querySelector('#sessCurBinds').hidden;t.click();const c=document.querySelector('#sessCurBinds').hidden;return o&&c})()`));
+check('看板「关联…」收起看板并在同屏打开关联面板', await ev(`(()=>{document.querySelector('#govBind').click();const govClosed=document.querySelector('#govScrim').hidden;const dock=document.querySelector('#bindScrim');const on=!dock.hidden&&getComputedStyle(dock).position!=='fixed'&&dock.getBoundingClientRect().width>340;const all=document.querySelector('#bindAllBtn');const b=all.getBoundingClientRect();const hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);const top=!!hit&&all.contains(hit);const edge=!!document.querySelector('#bindEdge');dock.hidden=true;document.querySelector('#govScrim').hidden=false;return govClosed&&on&&top&&edge})()`));
 check('节奏闸文案默认「不封顶」明示', await ev(`document.querySelector('#govPaceNote').textContent.includes('不封顶')`));
 await sleep(500); // 等 fade/rise 动画收尾再截屏，否则弹层呈半透明中间帧
 await shot('128-gov-panel');
 
 // ---------- B. 供给缓存统计（MISS→HIT 与面板一致） ----------
-const TOKEN = st0.token, PORT = st0.port || st0.v1_url.split(':')[2].split('/')[0];
+const TOKEN = st0.token;
 let supplyOn = st0.supply;
 if (!supplyOn) { await ev(`window.polychat.mcpSupply(true)`); await sleep(800); supplyOn = true; }
 const PORT2 = (JSON.parse(await ev(`window.polychat.mcpStatus().then(s=>JSON.stringify(s))`))).port;

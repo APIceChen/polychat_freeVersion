@@ -39,8 +39,31 @@
     else if (s.args && Object.keys(s.args).length) t = JSON.stringify(s.args);
     return truncStr(String(t || '').replace(/\s+/g, ' ').trim(), 90);
   }
+  /* 分隔条只保留动作要点；完整过程仍保存在步骤数据与导出里 */
+  function hxDivText(s) {
+    const t = String(s.text || '').replace(/\s+/g, ' ').trim();
+    if (s.k === 'phase') {
+      const m = t.match(/已压缩\s*(\d+)\s*步上下文/);
+      return m ? ('压缩 ' + m[1] + ' 步上下文后继续') : truncStr(t, 36);
+    }
+    if (s.k === 'resume') {
+      const m = t.match(/追加\s*(\d+)\s*步预算/);
+      return m ? ('保留步骤 · 追加 ' + m[1] + ' 步预算') : truncStr(t, 36);
+    }
+    if (s.k === 'repair') {
+      const m = t.match(/提醒\s*(\d+)\/(\d+)/);
+      return m ? ('已提醒 ' + m[1] + '/' + m[2] + ' 重新决策') : '已提醒重新决策';
+    }
+    return truncStr(t, 42);
+  }
   /* 决策 JSON 之外的散文：真实站点常在 JSON 前后写一两句人话（"我先看下目录…"）。
      这些是时间线里的「分段回复」，保留下来与工具步按发生顺序交错展示。 */
+  // 站点把代码块工具条（json / 复制 / 下载）也写进 innerText 时会残留成「分段回复」。
+  const DECISION_NOISE_LINE = /^(?:编辑|复制|拷贝|下载|展开|收起|Copy|Download|json|JSON|\d{1,4})(?:\s+(?:编辑|复制|拷贝|下载|展开|收起|Copy|Download|json|JSON|\d{1,4}))*$/;
+  // 渲染旧历史时也走同一清洗：已存盘的 say 可能带旧版残留的 json / 复制 / 下载。
+  function cleanDecisionSayText(text) {
+    return String(text || '').split('\n').filter((l) => !DECISION_NOISE_LINE.test(l.trim())).join('\n');
+  }
   function decisionSay(text) {
     let rest = String(text || '').replace(/```[\s\S]*?```/g, ' ');
     const start = rest.indexOf('{');
@@ -55,7 +78,7 @@
       }
       if (end > start) rest = rest.slice(0, start) + ' ' + rest.slice(end + 1);
     }
-    rest = rest.replace(/\s+/g, ' ').trim();
+    rest = cleanDecisionSayText(rest).replace(/\s+/g, ' ').trim();
     return rest.length > 320 ? rest.slice(0, 320) + '…' : rest;
   }
   function hxDefaultOpen(s, i, steps, running) {
@@ -296,10 +319,18 @@
     const refs = cardRefs[round.id] && cardRefs[round.id][pid];
     if (!refs) return;
     const steps = (round.hx && round.hx[pid]) || [];
+    const r = round.replies[pid] || {};
     let box = refs.card.querySelector('.hx-steps');
-    if (!round.hx || !steps.length) { if (box) box.remove(); refs.card.classList.remove('hx-mode'); return; }
-    // Harness 卡：正文让位给时间线（分段回复 → 工具步 → 终答），避免终答在顶部与末尾重复
+    if (!round.hx || !steps.length) { if (box) box.remove(); refs.card.classList.remove('hx-mode', 'hx-done'); return; }
+    // Harness 卡：运行中正文让位给时间线；出现 final 后终答进气泡，final 步骤默认折叠。
+    const finalStep = steps.find((s) => s.k === 'final');
+    if (finalStep) {
+      const ft = String(finalStep.text || '');
+      if (r.text !== ft) { r.text = ft; r.html = mdToHtml(ft); }
+    }
     refs.card.classList.add('hx-mode');
+    refs.card.classList.toggle('hx-done', !!finalStep);
+    if (finalStep && refs.body) renderReplyBody(refs.body, r, pid);
     if (!box) {
       box = document.createElement('div');
       box.className = 'hx-steps';
@@ -374,28 +405,33 @@
       (running ? '<button class="btn ghost small danger" data-hxstop="1">停止循环</button>'
         : canResume ? '<button class="btn ghost small" data-hxresume="1" title="保留已执行步骤，从断点压缩续跑' + (lastK === 'cap' ? '并追加一阶段预算（手动续跑上限 ' + HX_RESUME_MAX + ' 次）' : '') + '" aria-label="继续循环">继续循环</button>' : '') +
       '<button class="btn ghost small" data-hxfold="all" title="普通步骤默认折叠，待批准与出错步骤始终展开">' + (hxFoldAll.get(round.id + ':' + pid) === 'open' ? '折叠全部' : '展开全部') + '</button></div>';
+    let shown = 0; // 展示序号：分隔条也占一号，避免工具步出现 4→6 的跳号
     const rows = steps.map((s, i) => {
       // 阶段分隔 / 协议修复 / 上下文收尾：不是工具步，渲染为轻量分隔条，避免步骤轨被噪声撑爆
       if (s.k === 'phase' || s.k === 'repair' || s.k === 'resume' || s.k === 'ctx' || s.k === 'mem') {
-        return '<div class="hx-div ' + s.k + '" style="--i:' + i + '"><span class="hx-div-tag mono">' +
-          (s.k === 'phase' ? '阶段 ' + (s.phase || ph) : s.k === 'resume' ? '手动续跑' : s.k === 'ctx' ? '上下文收尾' : s.k === 'mem' ? '记忆' : '协议修复') + '</span><span>' + esc(s.text || '') + '</span></div>';
+        shown += 1;
+        return '<div class="hx-div ' + s.k + '" style="--i:' + i + '"><span class="hx-div-idx mono">' + shown + '</span><span class="hx-div-tag mono">' +
+          (s.k === 'phase' ? '阶段 ' + (s.phase || ph) : s.k === 'resume' ? '手动续跑' : s.k === 'ctx' ? '上下文收尾' : s.k === 'mem' ? '记忆' : '协议修复') + '</span><span>' + esc(hxDivText(s)) + '</span></div>';
       }
+      shown += 1;
       const hue = s.k === 'final' ? 'final' : (s.k === 'error' || s.k === 'cap' || s.k === 'stop' || s.k === 'plain') ? 'err' : 'tool';
       const tool = s.tool ? AG_TOOLS[s.tool] : null;
       // 分段回复：决策 JSON 外的散文优先，其次模型给的 thought；与工具步按发生顺序交错
-      const sayRaw = String(s.say || s.thought || '').replace(/\s+/g, ' ').trim();
+      const sayRaw = cleanDecisionSayText(s.say || s.thought || '').replace(/\s+/g, ' ').trim();
       const say = sayRaw.length > 360 ? sayRaw.slice(0, 360) + '…' : sayRaw;
       const sayHtml = say ? '<div class="hx-say" style="--i:' + i + '">' + esc(say) + '</div>' : '';
       if (s.k === 'final') {
         const mem = s.memSaved
           ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库' + (s.memVector ? ' · ' + (s.memVector.synced ? '向量已同步' : (s.memVector.pending ? '向量同步中' : '回退关键词')) : '') + '</span></div>'
           : '<div class="hx-mem-actions"><button class="btn ghost small" data-hxmem="' + i + '">存入记忆库</button></div>';
-        return sayHtml + '<div class="hx-final" style="--i:' + i + '">' +
-          '<div class="hx-final-head"><span class="ag-idx mono">' + (i + 1) + '</span><span class="ag-tool mono">final</span><span class="ag-kind">终答</span><span class="flex-sp"></span></div>' +
-          '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' + mem + '</div>';
+        return sayHtml + '<details class="ag-step final" data-hxi="' + i + '" style="--i:' + i + '">' +
+          '<summary class="ag-step-head"><span class="ag-caret" aria-hidden="true"></span><span class="ag-idx mono">' + shown + '</span>' +
+          '<span class="ag-tool mono">final</span><span class="ag-kind">终答</span>' +
+          '<span class="ag-sum">' + esc(hxStepPreview(s)) + '</span><span class="flex-sp"></span></summary>' +
+          '<div class="ag-step-body"><div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' + mem + '</div></details>';
       }
       let c = '<details class="ag-step ' + hue + (s.perm === 'pending' ? ' pending' : '') + '" data-hxi="' + i + '" style="--i:' + i + '">';
-      c += '<summary class="ag-step-head"><span class="ag-caret" aria-hidden="true"></span><span class="ag-idx mono">' + (i + 1) + '</span>' +
+      c += '<summary class="ag-step-head"><span class="ag-caret" aria-hidden="true"></span><span class="ag-idx mono">' + shown + '</span>' +
         '<span class="ag-tool mono">' + esc(s.tool || s.k) + '</span>' +
         (tool ? '<span class="ag-kind">' + tool.label + '</span>' : '') +
         '<span class="ag-sum">' + esc(hxStepPreview(s)) + '</span>' +

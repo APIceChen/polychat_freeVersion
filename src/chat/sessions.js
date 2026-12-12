@@ -53,6 +53,26 @@
       curLogo.style.setProperty('--lh', logo ? logo.style.getPropertyValue('--lh') : '0');
     }
     $('#sessCurCount').textContent = history.length + ' 轮';
+    const be = $('#sessCurBinds');
+    if (be) {
+      const list = bindingsOf();
+      be.innerHTML = list.length
+        ? list.slice(0, 4).map((b) => {
+            const p = PROVIDERS.find((x) => x.id === b.pid);
+            return '<button class="sess-cid' + (b.bad ? ' stale' : '') + '" data-curbind="' + esc(b.id) + '" style="--hue:' + (p ? p.hue : '#888') + '" title="' + esc((p ? p.name : b.pid) + ' · ' + (b.title || b.cid)) + '">' +
+              '<span class="sess-cid-site"><i></i>' + esc(p ? p.name : b.pid) + '</span>' +
+              '<span class="mono">' + esc(String(b.cid || '').slice(0, 7)) + '</span></button>';
+          }).join('') + '<button class="sess-cid add" data-curbind="add" title="管理本会话关联">' +
+            '<span>管理关联</span><span class="mono">' + list.length + '</span></button>'
+        : '<button class="sess-cid add" data-curbind="all" title="把已连接站点的当前会话一次性关联到本会话">+ 关联当前窗口</button>';
+      /* cid 明细默认收起，只留「关联 N」入口；展开状态存本机 */
+      const open = !!store.get('sessBindsOpen', false);
+      const bar = $('#sessBindsBar'), cnt = $('#sessBindsCount'), tog = $('#sessBindsToggle');
+      if (bar) bar.hidden = !list.length;
+      if (cnt) cnt.textContent = list.length;
+      if (tog) tog.classList.toggle('open', open);
+      be.hidden = list.length ? !open : false;
+    }
     const total = $('#sessTotal');
     if (total) total.textContent = sessions.length + ' 条会话';
     $('#sessChips').innerHTML = sessions.slice().reverse().filter((x) => x.id !== activeSid).map((x) => {
@@ -77,7 +97,7 @@
       return '<div class="sess-row' + (on ? ' on' : '') + '" data-srow="' + s.id + '">' +
         sessLogoHtml(s, 'sess-row-logo') +
         '<div class="sess-row-main"><b>' + esc(s.name) + '</b>' + (on ? '<span class="pill ok">当前</span>' : '') +
-        '<span class="sess-row-meta mono">' + (s.rounds || []).length + ' 轮 · ' + fmtTime(s.ts) + '</span></div>' +
+        '<span class="sess-row-meta mono">' + (s.rounds || []).length + ' 轮 · ' + fmtTime(s.ts) + ((s.bindings || []).length ? ' · ' + s.bindings.length + ' 关联' : '') + '</span></div>' +
         '<div class="sess-row-acts">' + (on ? '' : '<button class="btn ghost small" data-sact="switch">切换</button>') +
         '<button class="btn ghost small" data-sact="bind">关联</button>' +
         '<button class="btn ghost small" data-sact="rename">重命名</button>' +
@@ -189,18 +209,49 @@
     // bad：账号切换后已失效的旧游客会话，跳过，避免每次发送都导航到一个不存在的对话
     return l.find((b) => !b.bad) || l[0] || null;
   }
-  function bindConversation(pid, info, sid) {
+  function bindConversation(pid, info, sid, silent) {
     const p = PROVIDERS.find((x) => x.id === pid);
-    if (!p) { toast('未知站点：' + pid, 'warn'); return null; }
-    if (!info || !info.cid) { toast('未读取到网页侧会话 ID：请先在站点窗口打开具体会话，或手动粘贴链接', 'warn'); return null; }
+    if (!p) { if (!silent) toast('未知站点：' + pid, 'warn'); return null; }
+    if (!info || !info.cid) { if (!silent) toast('未读取到网页侧会话 ID：请先在站点窗口打开具体会话，或手动粘贴链接', 'warn'); return null; }
     const list = bindingsOf(sid);
     const exist = list.find((b) => b.pid === pid && b.cid === info.cid);
-    if (exist) { toast('已关联过：' + p.name + ' · ' + (exist.title || exist.cid), 'warn'); return exist; }
+    if (exist) { if (!silent) toast('已关联过：' + p.name + ' · ' + (exist.title || exist.cid), 'warn'); return exist; }
     const b = { id: 'b' + Date.now() + Math.random().toString(36).slice(2, 5), pid, cid: info.cid, url: info.url || '', title: info.title || '', ts: Date.now() };
     list.push(b);
     persistHistory(); paintBind(); paintSessionBar(); paintAgBind();
-    toast('已关联 ' + p.name + ' 会话：' + (b.title || b.cid), 'ok');
+    if (!silent) toast('已关联 ' + p.name + ' 会话：' + (b.title || b.cid), 'ok');
     return b;
+  }
+  /* 一键把已连接站点当前窗口会话关联到本地会话：减少「逐站打开关联页再点关联」的步骤。 */
+  async function bindAllCurrent(sid) {
+    const target = sid || activeSid;
+    let n = 0, skip = 0;
+    for (const p of PROVIDERS) {
+      const rt = RT[p.id];
+      if (!rt || !rt.wv || !rt.ready) continue;
+      let info = null;
+      try { info = await convInfoOf(p.id); } catch (_) {}
+      if (!info || !info.cid) { skip++; continue; }
+      bindConversation(p.id, info, target, true);
+      n++;
+    }
+    paintBind(); paintSessionBar();
+    if (n) toast('已关联 ' + n + ' 个站点当前窗口到本会话' + (skip ? '；' + skip + ' 个未拿到会话 ID' : ''), 'ok');
+    else toast(skip ? '没有可关联的当前窗口会话（站点未打开具体会话）' : '没有已连接的站点窗口', 'warn');
+    return n;
+  }
+  /* 直接打开当前会话已关联的站点窗口（不经过关联管理弹层）。 */
+  async function openBoundWindows(sid) {
+    const list = bindingsOf(sid).filter((b) => b && !b.bad);
+    if (!list.length) { toast('当前会话没有有效关联站点，已打开关联管理', 'warn'); openBind(sid); return; }
+    for (const b of list) {
+      const p = PROVIDERS.find((x) => x.id === b.pid);
+      if (!p) continue;
+      if (!RT[b.pid].wv) connect(p);
+      await ensureBindingNav(b.pid, b);
+    }
+    switchTab(list[0].pid);
+    toast('已打开 ' + list.length + ' 个关联站点', 'ok');
   }
   function unbindConversation(bid, sid) {
     const list = bindingsOf(sid);
@@ -288,12 +339,24 @@
   }
   const bindState = { sid: null, pid: 'deepseek', hist: [], histQ: '', cur: null, busy: false };
   let bindHistSeq = 0;
+  /* 关联面板开关：收起后只留边界上的展开箭头，状态同步到按钮 */
+  function bindDockShow(show) {
+    const d = $('#bindScrim'); if (!d) return;
+    d.hidden = !show;
+    const e = $('#bindEdge');
+    if (e) {
+      e.classList.toggle('open', !!show);
+      e.setAttribute('aria-expanded', String(!!show));
+      e.setAttribute('aria-label', show ? '收起会话关联' : '展开会话关联');
+      e.title = show ? '点击收起；左右拖动调宽' : '展开会话关联';
+    }
+  }
   function openBind(sid, pid) {
     bindState.sid = sid || activeSid;
     if (pid) bindState.pid = pid;
     bindState.hist = []; bindState.histQ = ''; bindState.cur = null;
     $('#bindHistSearch').value = '';
-    $('#bindScrim').hidden = false;
+    bindDockShow(true);
     paintBind(); refreshBindCur(); readBindHist(true);
   }
   function paintBind() {
@@ -389,6 +452,24 @@
   $('#sessionScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) $('#sessionScrim').hidden = true; });
   $('#sessSearch').addEventListener('input', paintSessionList);
   $('#sessChips').addEventListener('click', (e) => { const c = e.target.closest('[data-sess]'); if (c) switchSession(c.dataset.sess); });
+  $('#sessBindsToggle').addEventListener('click', () => {
+    store.set('sessBindsOpen', !store.get('sessBindsOpen', false));
+    paintSessionBar();
+  });
+  $('#sessBindsManage').addEventListener('click', () => openBind(activeSid));
+  $('#sessCurBinds').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-curbind]'); if (!b) return;
+    const v = b.dataset.curbind;
+    if (v === 'all') { bindAllCurrent(activeSid); return; }
+    if (v === 'add') { openBind(activeSid); return; }
+    const bind = bindingsOf().find((x) => x.id === v);
+    if (!bind) return;
+    const p = PROVIDERS.find((x) => x.id === bind.pid);
+    if (!p) return;
+    if (!RT[bind.pid].wv) connect(p);
+    await ensureBindingNav(bind.pid, bind);
+    switchTab(bind.pid);
+  });
   $('#sessList').addEventListener('click', (e) => {
     const row = e.target.closest('[data-srow]');
     if (!row) return;

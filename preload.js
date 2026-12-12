@@ -37,6 +37,9 @@ contextBridge.exposeInMainWorld('polychat', {
   mcpRotate: () => ipcRenderer.invoke('mcp-rotate'),
   onMcpTask: (cb) => ipcRenderer.on('mcp-task', (_e, task) => cb(task)),
   mcpReply: (callId, payload) => ipcRenderer.invoke('mcp-reply', { callId, payload }),
+  // 供给真流式（渲染进程 → 主进程 SSE）与客户端断开取消（主进程 → 渲染进程）
+  mcpStream: (callId, ev) => ipcRenderer.send('mcp-stream', { callId, text: String((ev && ev.text) || ''), site: String((ev && ev.site) || ''), context: String((ev && ev.context) || ''), meta: (ev && ev.meta) ? ev.meta : null }),
+  onMcpAbort: (cb) => ipcRenderer.on('mcp-abort', (_e, msg) => cb(msg)),
   // FR-3 大脑后端 Key（主进程 safeStorage 保险箱）+ 主进程代理探测/对话（绕开渲染进程私网访问限制）
   brainKeySet: (key) => ipcRenderer.invoke('brain-key-set', key),
   brainKeyGet: () => ipcRenderer.invoke('brain-key-get'),

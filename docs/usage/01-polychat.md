@@ -1,7 +1,7 @@
 # 01 · 聚言 PolyChat 本体使用（含 MCP 接入重点）
 
 > 前置：Windows 10/11 · 已安装并启动聚言（Electron 桌面应用）· 至少一个免费站点账号（豆包 / 通义千问等，可选；仅用演示站点或本地大脑则不需要）。
-> 本篇截图：`img/polychat-main.png`、`img/polychat-main-light.png`、`img/polychat-topbar-more.png`、`img/polychat-provider-logos.png`、`img/polychat-site-caps-tip.png`、`img/polychat-account-guest.png`、`img/polychat-about.png`、`img/polychat-brain-window.png`、`img/polychat-ctx-menu.png`、`img/polychat-appearance-card-light.png`、`img/polychat-appearance-card-dark.png`、`img/polychat-acct-mcp.png`、`img/polychat-acct-brain.png`、`img/polychat-gov.png`、`img/polychat-harness.png`、`img/polychat-stream-live.png`、`img/polychat-hx-timeline.png`、`img/polychat-hx-fold.png`、`img/polychat-hx-fold-all.png`、`img/polychat-hx-filelink.png`、`img/polychat-web-newconv.png`、`img/polychat-web-reseed-site.png`、`img/polychat-acct-view-dev.png`、`img/polychat-acct-view-user.png`。
+> 本篇截图：`img/polychat-main.png`、`img/polychat-main-light.png`、`img/polychat-topbar-more.png`、`img/polychat-provider-logos.png`、`img/polychat-site-caps-tip.png`、`img/polychat-account-guest.png`、`img/polychat-about.png`、`img/polychat-brain-window.png`、`img/polychat-ctx-menu.png`、`img/polychat-appearance-card-light.png`、`img/polychat-appearance-card-dark.png`、`img/polychat-acct-mcp.png`、`img/polychat-acct-brain.png`、`img/polychat-gov.png`、`img/polychat-gov-ctx.png`、`img/polychat-gov-linkage.png`、`img/polychat-bind-collapsed.png`、`img/polychat-sess-binds.png`、`img/polychat-sess-binds-open.png`、`img/polychat-harness.png`、`img/polychat-stream-live.png`、`img/polychat-hx-timeline.png`、`img/polychat-hx-phase.png`、`img/polychat-hx-fold.png`、`img/polychat-hx-fold-all.png`、`img/polychat-hx-filelink.png`、`img/polychat-web-newconv.png`、`img/polychat-web-reseed-site.png`、`img/polychat-acct-view-dev.png`、`img/polychat-acct-view-user.png`。
 
 ## 界面总览
 
@@ -82,6 +82,29 @@
 - 生成中的轮次禁止切换会话，避免把回复写进错误页面。
 - 切换是只读导航，不会自动新开站点会话；需要新开时仍由站点卡片「新会话」或会话接力显式触发。你也可以直接在网页里自己新开，见下一节。
 
+### 会话、关联与治理的快捷联动
+
+日常在「左侧会话 / 站点关联 / 治理看板」之间来回切弹层很繁琐，现在收成同屏操作：
+
+- **左侧当前会话卡**：关联明细**默认完全收起**，只显示一行 `› 关联 N` 和 `⋯`；点 `关联 N` 才展开等宽 cid 列表（箭头转向下），再点收起，展开状态记在 `pc.sessBindsOpen`。点 `⋯` 直接打开关联面板；还没有关联时显示 `+ 关联当前窗口`，一次把**已连接且拿到了 cid** 的站点全部关联到当前会话。
+- **关联面板（不再是模糊模态框）**：从左侧、Agent 栏或治理看板打开后，面板嵌在会话栏与主区之间，**同屏**看到会话列表、关联管理和主区内容。站点选择改为等宽网格，不再出现横向滚动条；面板内纵向滚动条统一为细线。收起后边界只留一个 `›` 展开箭头；展开时箭头转为 `‹`，点它可完全收起，左右拖动同一条边界可调宽（方向与鼠标一致，宽度存本机 `pc.bindDockW`）；`×` 或 `Esc` 也可关闭。手动粘贴关联固定在面板底部，不随长历史列表滚走。
+- **治理看板 · 本地聚合**：`s... / 轮数 / 共享上下文 / 各站 cid` 改成图标指标卡+关联行；右侧 `关联…` 会先收起看板再打开关联面板，`打开关联` 关闭看板并直接打开已关联站点。会话历史列表在轮数旁标 `N 关联`。
+
+#### 验证
+
+- 左侧默认只看到 `› 关联 N`，看不到 cid；点开后出现等宽站点行，再点收起；刷新后保持上次展开状态。
+- 展开后点任一站行：切到对应站点标签，并导航到该行的 cid 会话。
+- 打开关联面板：主区不被模糊遮挡；站点选择为网格、无横向滚动条；向右拖边界变宽、向左变窄（与鼠标同向）；点边界箭头或 `×` 收起后只留箭头，主区恢复原宽。
+- 在关联面板点 `关联全部已连站点`：提示已关联 N 个站点；同一 cid 重复点不会增加条目。
+- 治理看板点 `关联…`：看板收起，关联面板以同屏布局出现且按钮可点；点 `打开关联`：看板关闭并依次打开已关联站点。
+- 站点停在无 cid 的新对话时：批量关联显示「没有可关联的当前窗口会话」，不产生空绑定。
+
+![关联面板收起后仅在边界保留展开箭头](img/polychat-bind-collapsed.png)
+
+![左侧关联默认收起，只显示关联入口](img/polychat-sess-binds.png)
+
+![点开后显示等宽 cid 列表](img/polychat-sess-binds-open.png)
+
 ### 在网页里自己新开 / 切换会话
 
 前置：聚合会话里已发过至少一轮，站点窗口已登录。长对话在站点侧额度吃紧时，可以直接在网页里换会话，不必先在聚言里解绑。
@@ -120,19 +143,21 @@
 
 ### 流式过程条与 Harness 步骤折叠
 
-聚合回复不再「等最终答案」：正文随站点输出增量刷新；Harness 卡按发生顺序展开为时间线——分段说明 → 工具步 → 下一段说明 → …… → 终答，普通工具步收起，只把需要你确认的步骤摊开。
+聚合回复不再「等最终答案」：正文随站点输出增量刷新；Harness 卡按发生顺序展开为时间线——分段说明 → 工具步 → 下一段说明 → …… → 终答。运行中正文让位给步骤轨；出现终答后正文回到气泡，时间线末尾只留一条默认折叠的 `final` 步骤。
 
 #### 步骤
 
 1. 发送后回复卡立即出现，正文随站点输出增量刷新；卡底过程条显示 `生成中 · 已接收 N 字 · 用时`，站点仍在思考 / 搜索时显示其进度行，等待节奏闸时显示 `排队中`。
 2. Harness 静默轮与本地大脑同样显示过程条，并标注「协议原文收敛后渲染」——这类轮次的正文在协议收敛后一次性上屏，避免卡片高度来回跳。
-3. **时间线顺序**：Harness 卡的正文让位给步骤轨，按发生顺序排列：模型的分段说明（决策 JSON 之外的散文，或 `thought`）→ 对应工具步 → 下一段说明 → …… → 终答块。不再把所有步骤堆在回复正文之后。
+3. **时间线顺序**：Harness 运行中正文让位给步骤轨，按发生顺序排列：模型的分段说明（决策 JSON 之外的散文，或 `thought`）→ 对应工具步 → 下一段说明 → …… → `final` 步骤。不再把所有步骤堆在回复正文之后。序号按屏幕中实际出现的条目连续编号；阶段压缩、协议修复、手动续跑、上下文收尾、记忆等分隔条也占用一个序号，因此不会出现 `4 → 6` 的跳号。分隔条文案只保留动作要点（如「压缩 4 步上下文后继续」），完整过程仍保存在步骤数据和导出中；即使文字换行，序号与阶段标签也保持垂直居中。
 4. **工具步折叠**：普通工具步收起为一行（序号 / 工具 / 类型 / 摘要 / 耗时 / 状态），点标题行展开看参数与观察。
 5. **待确认高亮**：需要批准或拒绝的步骤默认展开并高亮，标注「需要你确认」，且不可收起（批准按钮必须可见）；确认或拒绝后自动收起，可再点开。
-6. **终答在末尾**：终答只出现一次，固定为时间线末尾的可见块（长答在 420px 内滚动），底部带「存入记忆库」；不再在卡片顶部重复。
+6. **终答进气泡、final 折叠**：终答正文显示在回复气泡（长答在 420px 内滚动）；时间线末尾保留一条默认折叠的 `final` 步骤，摘要一行，展开可核对原文并「存入记忆库」。运行中的协议 JSON、代码块工具条文字（如单独一行的 `json`）不会进入气泡或分段说明。
 7. 出错 / 中断步骤与循环中的最新一步默认展开。
 8. 步骤轨右上角 `展开全部 / 折叠全部` 一键切换；手动展开或折叠的状态在后续刷新中保持。
 9. **本机文件可定位**：Harness 涉及本机文件变动时，`fs.write / fs.read` 步骤头出现「定位」按钮；终答、观察与参数里的本机绝对路径显示为虚线链接——左键（或回车）直接在资源管理器定位文件，右键可「用默认应用打开 / 复制路径 / 查看文件信息（大小、修改时间）」。脚本与可执行文件只允许定位、不允许启动。
+
+![阶段分隔条也占用连续序号](img/polychat-hx-phase.png)
 
 ![生成中的流式过程条](img/polychat-stream-live.png)
 
@@ -157,7 +182,7 @@
 #### 验证
 
 - 演示站点发一段长回答：过程条字数与秒数递增，正文长度分多次增长；完成后过程条消失、状态变 `完成`。
-- Harness 轮：分段说明出现在对应工具步之前，终答只在末尾出现一次（卡片顶部不再重复终答）。
+- Harness 轮：分段说明出现在对应工具步之前；终答进气泡，末尾 `final` 步骤默认折叠，展开后才看到终答原文。
 - 待批准步骤点标题行不收起；批准或拒绝后自动收起且高亮消失。
 - 手动展开某一步后，步骤轨重渲染仍保持展开；`展开全部 / 折叠全部` 生效。
 - 终答里的本机路径点击后资源管理器定位到该文件；右键「查看文件信息」返回大小与修改时间；不存在的路径提示「路径不存在」。
@@ -381,7 +406,7 @@ curl -s http://127.0.0.1:17322/mcp \
 | `memory_search` | 检索本机记忆库（关键词 + 可选向量语义混合，最多 20 条、正文截 800 字；向量不可用回退关键词） | `query`（空串=最近记忆）、`limit`（1–20，默认 10） | 否 |
 | `memory_write` | 写入一条本机记忆（与记忆库 UI 同源，不上云）；返回 `vector.synced/pending` | `text`（≤8000 字，必填）、`title`、`tags` | 否 |
 
-调用约定：MCP 调用与人工交互发送**互斥**（交互优先），繁忙时最多排队 120s，超时报错而非插队。
+调用约定：MCP 调用与人工交互发送、`/v1` 供给轮**互斥**（人工优先）。人工正在发送时 MCP 最多排队 120s，超时报错而非插队；供给占用的站点会让人工发送最多等待 30s，超时提示「站点正被外部供给调用占用」。
 
 ### 验证
 
@@ -392,7 +417,8 @@ curl -s http://127.0.0.1:17322/mcp \
 ### 常见坑
 
 - **401**：令牌轮换后客户端仍持旧令牌；或 `Authorization` 头漏写 `Bearer ` 前缀。
-- **排队超时**：人工正在聚合发送时 MCP 问答排队上限 120s；避开交互高峰或改用 `/v1` 缓存命中路径。
+- **排队超时**：人工正在聚合发送时 MCP 问答排队上限 120s；`/v1` 供给已支持跨站并发（上限 `pc.supplyConcurrency`），但同一站点仍严格串行，仍应避开交互高峰。
+- **客户端不回传会话 ID**：每轮会按用户话术指纹尝试归并；归并不了就新建会话（隔离优先）。需要稳定复用请让客户端回传响应头里的 `X-Polychat-Session`。
 - **生图未命中**：prompt 未含明确生图意图时返回 note 提示；改写 prompt 重试。
 - **把 MCP 当聊天模型**：MCP 是工具协议；要把模型池当"一个模型"聊天，用下节 `/v1`。
 
@@ -401,9 +427,17 @@ curl -s http://127.0.0.1:17322/mcp \
 同一开关组里的 `OpenAI 兼容供给端点（/v1）` 打开后，模型池成为一个 OpenAI provider：
 
 - 基地址：`http://127.0.0.1:17322/v1`
-- 模型名：`polychat-web`（免费网页模型池）
+- 模型名：`polychat-web`（免费网页模型池；`/models` 返回 `context_length` 与能力元数据）
 - 鉴权：与 MCP 同一枚 Bearer 令牌
-- 流式：SSE 伪流式（回收站点回复后按块推送），`stream:true` 可用
+- **messages 保真**：system + 多轮历史会按预算合并后发给网页（默认 8000 字，`pc.supplyMaxChars` 可调）；单条 user 原样发送。缓存按完整 messages 哈希，不同历史不会互相命中。
+- **会话身份**：外部客户端可在请求头带 `X-Polychat-Session: ps_...` 复用同一逻辑会话；不带时按「账号 + UA + system + 首条 user」指纹与用户话术前缀兜底。响应头 `X-Polychat-Session` 回传，`X-Polychat-Session-Source` 标明 header/genesis/new。
+- **上下文一致性**：同一用户会话只新增 1 个 user 轮且站点 cid 未变 → 复用站点会话、只发送新 user（客户端改写 assistant 内容不影响判断）；新会话 / 用户话术分叉 / cid 变化 / 缓存或换站造成 Web 侧落后多轮 / 人工或 Harness 插队 / 超时超限 → 重开站点会话并重发完整上下文。响应头 `X-Polychat-Context: reuse|fresh|cache`。
+- **隔断阈值**：站点侧累计字数超过 `pc.supplySessionChars`（默认 8000）、轮数超过 `pc.supplySessionTurns`（默认 20）、或空闲超过 `pc.supplySessionTtlMs`（默认 30 分钟）时，下一次调用自动新建站点会话。首轮和新会话会重置一次站点页（单次多 1–2s 建会话时间）。
+- **截断可见**：提示词被预算截断 → `X-Polychat-Prompt-Truncated: 1`；超时只收回部分正文 → `finish_reason: length` 且 `X-Polychat-Truncated: 1`；疑似结构不完整会带 `X-Polychat-Reply-Suspect: 1`。
+- **可复盘**：每轮返回 `X-Polychat-Trace-Id`；非流式且实际调用站点时还回传 `X-Polychat-Web-Session`（站点侧会话 ID，缓存命中不带；流式以 trace / 面板为准）。治理看板分「本地会话」与「供给上下文」两行，后者显示复用率、无会话头比例、截断/cid/gap 计数与最近 trace。明细账本在 `docs/supply-traces/`（内部资料，不入库/不打包），默认只存长度/哈希/尾部，不存令牌与正文。
+- **真流式**：`stream:true` 时首 token 随站点增量实时下发（不再等全量），响应头 `X-Polychat-First-Token-Ms`；客户端断开即取消该轮并尝试停止站点。
+- **并发**：跨站并行、同站严格串行（网页端单账号单对话）。并发上限 `pc.supplyConcurrency`（默认 2）；人工发送优先，供给占用的站点会让人工最多等 30s。
+- **工具边界**：不支持 function calling；带 `tools` 的请求会在响应头返回 `X-Polychat-Tools: unsupported`，正文仍按文本返回。需要工具调用的 Agent 请走 MCP（如 `aggregate_ask`、`memory_search`）。
 
 ```bash
 curl http://127.0.0.1:17322/v1/chat/completions \
@@ -412,7 +446,88 @@ curl http://127.0.0.1:17322/v1/chat/completions \
   -d '{"model":"polychat-web","messages":[{"role":"user","content":"你好"}]}'
 ```
 
-治理链路同闸门：参数错误 400、鉴权失败 401、节奏/额度治理 429、上游不可达 502/503/504；**缓存命中不计数**。Hermes / OpenCode 把该基地址填进 provider 配置即可以 `polychat-web` 为默认模型对话——**注意这会真实发送到网页端站点**（见 [README · 安全约定](README.md#全局安全约定所有文档通用)）。
+治理链路同闸门：参数错误 400、鉴权失败 401、节奏/额度治理 429、上游不可达 502/503/504；**缓存命中不计数**。Hermes / OpenCode 把该基地址填进 provider 配置即可对话——**注意这会真实发送到网页端站点**（见 [README · 安全约定](README.md#全局安全约定所有文档通用)）。
+
+> 站点窗口会停留在供给自己的会话上；你在聚合台手动发送时会自动导航回你的关联会话，不需要手动清理。对隔离要求高的任务，无需再手动点「新会话」——供给层会按上述阈值自动隔断。
+
+### 本地验证会话身份、截断与 trace（031）
+
+前置：源码运行（`npm start` 或 `启动源码开发版.bat`）、`OpenAI 兼容供给 /v1` 已开启、演示站点 `demo` 已连接。下面命令在 Git Bash 执行；PowerShell 用 `curl.exe`，并把 `SID` 一行改成 `$SID="ps_demo_" + [DateTimeOffset]::Now.ToUnixTimeSeconds()`。每次重测用一个新 `SID`，避免命中上次的本地会话映射。
+
+#### 步骤
+
+1. 打开 `账号与同步` → 本机服务，复制令牌；把命令里的 `<你的令牌>` 换掉。
+2. 第一轮，显式指定用户会话 `S`：
+
+    ```bash
+    SID=ps_demo_$(date +%s)
+    curl -sS -D - http://127.0.0.1:17322/v1/chat/completions \
+      -H "Authorization: Bearer <你的令牌>" \
+      -H "Content-Type: application/json" \
+      -H "X-Polychat-Session: $SID" \
+      -d '{"model":"polychat-web","messages":[{"role":"system","content":"你是测试助手"},{"role":"user","content":"第一轮"}]}'
+    ```
+
+    看响应头：`X-Polychat-Session` 原样回传 `$SID`、`X-Polychat-Session-Source: header_new`、`X-Polychat-Context: fresh`；记下 `X-Polychat-Trace-Id`。
+3. 第二轮，同一 `S`，在 `messages` 末尾补上一轮 assistant 和新 user：
+
+    ```bash
+    curl -sS -D - http://127.0.0.1:17322/v1/chat/completions \
+      -H "Authorization: Bearer <你的令牌>" \
+      -H "Content-Type: application/json" \
+      -H "X-Polychat-Session: $SID" \
+      -d '{"model":"polychat-web","messages":[{"role":"system","content":"你是测试助手"},{"role":"user","content":"第一轮"},{"role":"assistant","content":"上一轮回答"},{"role":"user","content":"第二轮"}]}'
+    ```
+
+    期望 `X-Polychat-Context: reuse`、`X-Polychat-Session-Source: header`；站点窗口只收到「第二轮」，历史不重发。
+4. 触发隔断：改首条 user（如加「（已编辑）」）或一次补两个 user 轮 → 下一轮 `fresh`；去掉会话头并换 system / 首条 user → `Source: new`、`fresh`。这些是主动重建，不是故障。
+5. 看治理面板：顶栏 `治理` → 「本地聚合」区块用指标卡显示当前左侧会话 `s...`、轮数、共享上下文与关联站点 cid；「供给上下文」区块用指标卡显示 `/v1` 的 reuse/fresh/cache、无会话头比例、提示词截断、回复不完整、收尾后增长、cid 缺失/变化、gap 重建。下方分别列出本地最近轮次与最近供给 trace（时间 / 站点 / 模式与原因 / ps 与 cid / 耗时），悬停指标卡可看口径。调用后点 `刷新`；面板是内存统计，重启清零。
+6. 查明细账本：开发版写 `docs/supply-traces/YYYY-MM-DD.jsonl`，每轮一行；异常场景另存 `anomalies/<traceId>.json`（含回复尾部 ≤200 字）。安装版写应用数据目录下的 `supply-traces/`，可在账号与同步的「开发版」视图或「关于」里看当前目录；`POLYCHAT_SUPPLY_TRACE_DIR` 可改路径（测试用）。普通日文件保留 7 天 / 单文件 5MB，异常保留 30 天。
+    - 用 `X-Polychat-Trace-Id` 定位一行；字段：`trace` / `thread` / `site` / `session` / `decision` / `web` / `req` / `cache` / `run` / `reply` / `flags`。
+    - 账本默认不写令牌、Authorization 或正文；异常快照只留回复尾部。
+7. 调阈值（开发版 DevTools Console，下轮生效）：
+
+    ```js
+    localStorage.setItem('pc.supplyMaxChars', '1000');       // 提示词预算，触发 Prompt-Truncated
+    localStorage.setItem('pc.supplySessionChars', '4000');   // 站点侧累计字数，超过则 fresh
+    localStorage.setItem('pc.supplySessionTurns', '10');     // 站点侧轮数
+    localStorage.setItem('pc.supplySessionTtlMs', '600000'); // 空闲 10 分钟即重建
+    // 恢复默认：localStorage.removeItem('pc.supplyMaxChars')，其余同理
+    ```
+
+    把 `pc.supplyMaxChars` 调小后发一段长历史，响应头应出现 `X-Polychat-Prompt-Truncated: 1`。超时部分返回要放慢站点，见下面的自动化套件。
+8. 自动化回归：套件会自起隔离实例，只连本地演示站，trace 写 `test/.tmp-67-traces` 并清理，不碰真实站点和你的档案：
+
+    ```bash
+    node test/cdp-test67-supply-executor.mjs   # 031 主套件（37 项）
+    node test/cdp-test30-openai-supply.mjs     # /v1 基础回归
+    node test/cdp-test32-governance.mjs        # 治理面板回归
+    ```
+
+    不要与其他 CDP 套件同时跑；窗口保持前台，避免截图 / 点击失败。
+
+![治理看板 · 本地会话与供给上下文](img/polychat-gov-ctx.png)
+
+上图：2026-12-11 实测。`本地聚合` 区块用指标卡显示左侧 `s...`、轮数、共享上下文与关联站点 cid，下面是最近 6 轮；`供给上下文` 区块用指标卡与 trace 列表显示 `/v1` 的复用/缓存、无会话头、截断、`ps...` 会话和站点 cid。DeepSeek 当次被站点真人验证拦截，需在站点窗口人工通过后重测。
+
+#### 验证
+
+- 同 `S` 连续两轮：`header_new → header`，`fresh → reuse`，站点只收到增量。
+- 客户端改写 assistant 内容仍 `reuse`；编辑旧 user 或跳过轮次 → `fresh`，重建时重发完整上下文。
+- 治理面板「上下文」与「最近 trace」随调用增长，最近一条的 traceId 能在账本里找到。
+- 小 `supplyMaxChars` 发长历史 → `X-Polychat-Prompt-Truncated: 1` 并落异常快照；超时部分返回 → `finish_reason: length` + `X-Polychat-Truncated: 1`。
+- 账本中无令牌、无 Authorization、无完整正文；开发版 trace 目录不入库、不打包。
+
+#### 常见坑
+
+- **每轮随机换 `X-Polychat-Session`**：等于每轮新会话；客户端应保存并回传响应头里的值。
+- **只回传最后一条 user**：会被判为话术分叉而重建；保持完整 `messages` 才能复用并只发增量。
+- **`cache` 不是 `reuse`**：命中缓存那轮没有推进站点，下一轮 Web 侧落后会按 gap 重建（预期）。
+- **无会话头归并**：不同客户端若 system 与首条 user 完全相同，可能被当成同一会话；UA 已纳入指纹，稳定复用仍应显式回传会话头。
+- **`fresh` 不等于出错**：首轮、编辑旧问题、cid 变化、缓存/换站 gap、人工或 Harness 插队、超阈值都会主动重建。
+- **站点真人验证**：豆包 / DeepSeek 可能要求点选验证或滑块。此时 `/v1` 会长时间无响应，直到超时 / 取消，trace 记为 `aborted` 或失败；先到站点窗口人工完成验证，再重试。
+- **trace 目录**：开发版在项目 `docs/` 下、安装版在应用数据目录；不要当正式数据提交或打包。
+- **面板数字为空**：只在 `/v1` 有调用后出现；重启清零，历史看 JSONL。
 
 ## 本地大脑（独立窗口 + Harness 后端）
 
@@ -495,9 +610,15 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 
 顶栏 `治理` 打开：
 
-![治理看板](img/polychat-gov.png)
+![治理看板 · 指标卡与引导](img/polychat-gov.png)
 
-四块内容：**三桶账本**（自动轮 / 人工轮 / MCP 轮，只记账不封顶；每日上限 `pc.paceDailyCap` 可配、默认 null 不封死）、**供给统计**（缓存命中率、排队时长）、**站点健康**（连续失败 ≥3 次降权 10 分钟）、**封禁复盘**（禁言命中取证画像列表）。节奏闸间隔 6–12s 随机抖动，跨日账目自动作废。
+四块内容：**三桶账本**（自动轮 / 人工轮 / MCP 轮，只记账不封顶；每日上限 `pc.paceDailyCap` 可配、默认 null 不封死）、**供给统计**（指标卡显示命中率、排队、缓存与今日供给；鼠标悬停任一指标看口径）、**本地聚合**（`s...`、轮数、共享上下文、关联 cid 与最近 6 轮，改为紧凑列表）、**供给上下文**（`/v1` 复用 / 无会话头 / 截断 / cid / gap 指标卡与最近 trace）、**站点健康**（连续失败 ≥3 次降权 10 分钟）、**封禁复盘**（禁言命中取证画像列表）。节奏闸间隔 6–12s 随机抖动，跨日账目自动作废。
+
+供给端点未开启时，对应区块会显示「去开启」按钮，直接跳到账号与同步的本机服务卡，不需要自己找路径。`本地聚合` 右侧的 `关联…` / `打开关联` 与左侧会话卡列表联动；点击路径见上文「会话、关联与治理的快捷联动」。
+
+![关联面板 · 与左侧会话同屏，可拖宽/关闭](img/polychat-gov-linkage.png)
+
+本地会话 `s...` 与外部供给 `ps...` 是两套身份域：共用站点资源但会话隔离；跨端复盘用站点 cid / traceId 对照。OpenCode 等客户端只走 `/v1`，不会出现在左侧会话栏。
 
 ## 下一步
 

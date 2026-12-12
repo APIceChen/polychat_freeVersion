@@ -163,8 +163,14 @@ function guestPoll(cfg) {
   const THINK_PLACEHOLDER = /^(正在思考|思考中|深度思考中|正在深度思考|正在搜索|搜索中|正在阅读|阅读中|正在执行|执行中|Thinking|Reasoning|Searching|Executing)(…|\.{3})?$/;
   // 搜索/阅读进度行：「搜索 30 个网页」「阅读 12 个网页」等，均非正文
   const PROGRESS_LINE = /^(搜索|阅读|浏览|查阅|参考|已搜索|已阅读)\s*\d*\s*个?(网页|页面|篇|结果|来源)?\s*(…|\.{3})?$/;
-  const isPlaceLine = (s) => THINK_PLACEHOLDER.test(s) || PROGRESS_LINE.test(s) || /^搜索确认/.test(s) ||
-    s.split(/\s+/).every((w) => THINK_PLACEHOLDER.test(w) || PROGRESS_LINE.test(w) || /^\d+$/.test(w) || /^个?(网页|页面|篇|结果|来源)$/.test(w));
+  // 纯数字可能是正常答案（「4」）。只有同一行还含思考/进度词时才按占位处理。
+  const isPlaceLine = (s) => {
+    if (THINK_PLACEHOLDER.test(s) || PROGRESS_LINE.test(s) || /^搜索确认/.test(s)) return true;
+    const ws = s.split(/\s+/);
+    return ws.length > 1 &&
+      ws.some((w) => THINK_PLACEHOLDER.test(w) || PROGRESS_LINE.test(w)) &&
+      ws.every((w) => THINK_PLACEHOLDER.test(w) || PROGRESS_LINE.test(w) || /^\d+$/.test(w) || /^个?(网页|页面|篇|结果|来源)$/.test(w));
+  };
   // 多行占位（「正在思考\n思考中」「正在执行\n搜索 30 个网页」）同样视为无内容：逐行判定
   const isPlaceText = (t) => !!t && t.split(/\n+/).every((l) => { const s = l.trim(); return !s || isPlaceLine(s); });
   // [class*="markdown"] 过宽会命中代码块头/表格工具条等杂节点（元宝：末节点为空工具条→永远判无正文而卡生成中），统一剔除
@@ -272,8 +278,13 @@ function guestScrape(cfg) {
   const thinkSels = (cfg.thinking || []).join(',');
   const PLACEHOLDER = /^(正在思考|思考中|深度思考中|正在深度思考|正在搜索|搜索中|正在阅读|阅读中|正在执行|执行中|Thinking|Reasoning|Searching|Executing)(…|\.{3})?$/;
   const PROGRESS_LINE = /^(搜索|阅读|浏览|查阅|参考|已搜索|已阅读)\s*\d*\s*个?(网页|页面|篇|结果|来源)?\s*(…|\.{3})?$/;
-  const isPlaceLine = (s) => PLACEHOLDER.test(s) || PROGRESS_LINE.test(s) || /^搜索确认/.test(s) ||
-    s.split(/\s+/).every((w) => PLACEHOLDER.test(w) || PROGRESS_LINE.test(w) || /^\d+$/.test(w) || /^个?(网页|页面|篇|结果|来源)$/.test(w));
+  const isPlaceLine = (s) => {
+    if (PLACEHOLDER.test(s) || PROGRESS_LINE.test(s) || /^搜索确认/.test(s)) return true;
+    const ws = s.split(/\s+/);
+    return ws.length > 1 &&
+      ws.some((w) => PLACEHOLDER.test(w) || PROGRESS_LINE.test(w)) &&
+      ws.every((w) => PLACEHOLDER.test(w) || PROGRESS_LINE.test(w) || /^\d+$/.test(w) || /^个?(网页|页面|篇|结果|来源)$/.test(w));
+  };
   const isPlace = (t) => !!t && t.split(/\n+/).every((l) => { const s = l.trim(); return !s || isPlaceLine(s); });
   const texts = nodes.slice(-60)
     .map((n) => {

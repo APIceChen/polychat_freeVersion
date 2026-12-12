@@ -78,7 +78,7 @@ try {
   await sleep(600);
   const sx = JSON.parse(await ev(`(()=>{const card=document.querySelector('.round[data-rid="fl66"] .rcard[data-pid="demo"]');
     const chip=[...card.querySelectorAll('.filechip')];
-    const fin=[...card.querySelectorAll('.hx-final .filelink')];
+    const fin=[...card.querySelectorAll('details.ag-step.final .filelink')];
     const obs=[...card.querySelectorAll('.ag-obs .filelink')];
     const args=[...card.querySelectorAll('.ag-args .filelink')];
     return JSON.stringify({chips:chip.length,chipTitle:(chip[0]||{}).title||'',chipPath:(chip[0]||{}).dataset?chip[0].dataset.filepath:'',
@@ -90,7 +90,8 @@ try {
   check('折叠默认态不被打乱', sx.detailsOpen[0] === false && sx.detailsOpen[1] === false, JSON.stringify(sx.detailsOpen));
 
   // 3) 右键菜单：定位 / 打开 / 复制 / 文件信息（只开菜单，不执行）
-  await ev(`(()=>{const el=document.querySelector('.round[data-rid="fl66"] .hx-final .filelink');el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:260,clientY:260}));return true})()`);
+  await ev(`(()=>{const d=document.querySelector('.round[data-rid="fl66"] details.ag-step.final');if(d)d.open=true;return true})()`);
+  await ev(`(()=>{const el=document.querySelector('.round[data-rid="fl66"] details.ag-step.final .filelink');el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:260,clientY:260}));return true})()`);
   await sleep(250);
   const menu = JSON.parse(await ev(`(()=>{const m=document.getElementById('ctxMenu');return JSON.stringify({hidden:m.hidden,labels:[...m.querySelectorAll('.ctx-label')].map(x=>x.textContent)})})()`));
   check('右键菜单含定位/打开/复制/文件信息', menu.hidden === false && menu.labels.some((t) => /资源管理器/.test(t)) && menu.labels.some((t) => /默认应用/.test(t)) && menu.labels.some((t) => /复制路径/.test(t)) && menu.labels.some((t) => /文件信息/.test(t)), JSON.stringify(menu));

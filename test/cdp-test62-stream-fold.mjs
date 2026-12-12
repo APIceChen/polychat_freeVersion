@@ -105,13 +105,19 @@ try {
     ];
     window.PolyChatDebug.getHistory().push(r);renderRound(r,true);renderHxSteps(r,'demo');return true})()`);
   await sleep(500);
-  const snap = JSON.parse(await ev(`(()=>{const card=document.querySelector('.round[data-rid="fold62"] .rcard[data-pid="demo"]');const ds=[...card.querySelectorAll('details.ag-step')];const say=card.querySelector('.hx-say');const first=ds[0];const fin=card.querySelector('.hx-final .ag-final');return JSON.stringify({n:ds.length,open:ds.map(d=>d.open),need:ds.map(d=>!!d.querySelector('.ag-need')),pending:ds.map(d=>d.classList.contains('pending')),sum:ds.map(d=>(d.querySelector('.ag-sum')||{}).textContent||''),divs:card.querySelectorAll('.hx-div').length,say:say?say.textContent:'',sayBefore:!!(say&&first&&(say.compareDocumentPosition(first)&Node.DOCUMENT_POSITION_FOLLOWING)),final:fin?fin.textContent:'',finalInDetails:!!card.querySelector('details .ag-final'),bodyHidden:getComputedStyle(card.querySelector('.rcard-body')).display==='none'})})()`));
-  check('步骤渲染为可折叠条目且分隔条保留', snap.n === 3 && snap.divs === 1, JSON.stringify({ n: snap.n, divs: snap.divs }));
+  const snap = JSON.parse(await ev(`(()=>{const card=document.querySelector('.round[data-rid="fold62"] .rcard[data-pid="demo"]');const ds=[...card.querySelectorAll('details.ag-step')];const say=card.querySelector('.hx-say');const first=ds[0];const fin=card.querySelector('details.ag-step.final');return JSON.stringify({n:ds.length,open:ds.map(d=>d.open),need:ds.map(d=>!!d.querySelector('.ag-need')),pending:ds.map(d=>d.classList.contains('pending')),sum:ds.map(d=>(d.querySelector('.ag-sum')||{}).textContent||''),divs:card.querySelectorAll('.hx-div').length,say:say?say.textContent:'',sayBefore:!!(say&&first&&(say.compareDocumentPosition(first)&Node.DOCUMENT_POSITION_FOLLOWING)),final:fin?fin.textContent:'',finalInDetails:!!(fin&&fin.querySelector('.ag-final')),finalOpen:!!(fin&&fin.open),bodyHidden:getComputedStyle(card.querySelector('.rcard-body')).display==='none',body:card.querySelector('.rcard-body').textContent})})()`));
+  check('步骤渲染为可折叠条目且分隔条保留', snap.n === 4 && snap.divs === 1, JSON.stringify({ n: snap.n, divs: snap.divs }));
   check('工具步默认折叠', snap.open[0] === false && snap.open[2] === false, JSON.stringify(snap.open));
   check('待批准步骤默认展开并高亮', snap.open[1] === true && snap.need[1] === true && snap.pending[1] === true, JSON.stringify({ open: snap.open[1], need: snap.need[1] }));
   check('折叠态显示一行摘要', /文件内容预览/.test(snap.sum[0]), JSON.stringify(snap.sum));
   check('分段回复排在对应工具步之前', /先读一下文件内容/.test(snap.say) && snap.sayBefore === true, JSON.stringify({ say: snap.say, before: snap.sayBefore }));
-  check('终答固定在时间线末尾且可见（不折叠、不重复）', /最终答案/.test(snap.final) && snap.finalInDetails === false && snap.bodyHidden === true, JSON.stringify({ final: snap.final, bodyHidden: snap.bodyHidden }));
+  check('终答进气泡、final 步骤默认折叠', /最终答案/.test(snap.body) && snap.bodyHidden === false && snap.finalInDetails === true && snap.finalOpen === false, JSON.stringify({ bodyHidden: snap.bodyHidden, finalOpen: snap.finalOpen }));
+  const sayNoise = await ev("window.PolyChatDebug.decisionSay('json 复制 下载\\n\\n```json\\n{\"final\":\"x\"}\\n```').trim()");
+  check('代码块工具条噪声不进入分段回复', sayNoise === '', JSON.stringify(sayNoise));
+  const numeric = JSON.parse(await ev(`(()=>{const box=document.createElement('div');box.innerHTML='<div id="pc-num-a">4</div><div id="pc-num-c"></div><button id="pc-num-s"></button>';document.body.appendChild(box);const r=guestPoll({response:['#pc-num-a'],composer:['#pc-num-c'],send:['#pc-num-s'],stop:['#pc-num-x']});const out={text:r.text,gen:r.generating};box.remove();return JSON.stringify(out)})()`));
+  check('纯数字回答不被当成思考占位', numeric.text === '4' && numeric.gen === false, JSON.stringify(numeric));
+  const oldNoise = await ev(`(()=>{const r=window.PolyChatDebug.getHistory().find(x=>x.id==='fold62');r.hx.demo[1].say='json 复制 下载';renderHxSteps(r,'demo');const card=document.querySelector('.round[data-rid="fold62"]');return [...card.querySelectorAll('.hx-say')].some((e)=>/json/i.test(e.textContent))})()`);
+  check('旧历史里的 json 噪声也被清洗', oldNoise === false);
 
   // 待批准步骤点击不收起
   await ev(`(()=>{const d=document.querySelectorAll('.round[data-rid="fold62"] details.ag-step')[1];d.querySelector('summary').click();return true})()`);

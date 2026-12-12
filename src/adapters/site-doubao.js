@@ -21,7 +21,9 @@ class DoubaoAdapter extends SiteAdapter {
       stop: ['[data-testid="chat_input_stop_button"]', '[class*="stop"]'],
       // live 取证（2026-12-04）：receive_message 混入日期条+追问建议（193=正文141+日期10+建议40）；
       // message_content 只含正文块。思考预览与正文为同级兄弟节点、无稳定选择器可分，预览行保留（已知局限）。
-      response: ['[data-testid="message_content"]', '[data-testid="receive_message"]', '[data-testid="receive_message_text"]', '.flow-markdown-body', '[class*="receive"] [class*="markdown"]'],
+      // 2026-12-11 实测：message_content 同时命中 send_message（justify-end），未限定时供给把用户气泡当回复；
+      // 统一限定在 receive_message 内。
+      response: ['[data-testid="receive_message"] [data-testid="message_content"]', '[data-testid="receive_message"] [data-testid="receive_message_text"]', '[data-testid="receive_message"] .flow-markdown-body', '[class*="receive"] [class*="markdown"]'],
       enterToSend: true
     };
   }

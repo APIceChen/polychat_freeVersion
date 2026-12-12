@@ -849,18 +849,32 @@ function mcpToolResult(ok, data, error) {
 
 /* 渲染进程应答超时 = 工具 timeout + 站点自身等待余量；聚合最坏 600s + 排队 120s。
  * resolve 的是渲染进程完整应答 payload {ok,data,error,status?,retry_after?}（业务失败不 reject，
- * 由调用方按语义映射：MCP→isError，供给端点→HTTP 状态码）；仅传输级失败（超时/窗口没了）reject。 */
-function mcpCallRenderer(tool, args, timeoutMs, ctx) {
-  return new Promise((resolve, reject) => {
+ * 由调用方按语义映射：MCP→isError，供给端点→HTTP 状态码）；仅传输级失败（超时/窗口没了）reject。
+ * onEvent：供给流式回调（mcp-stream 事件：{text, site, context}），用于 SSE 真流式；调用方可通过返回的
+ * promise.callId 在客户端断开时发送 mcp-abort 取消该轮。 */
+const mcpStreamHooks = new Map();     // callId -> (ev) => void
+function mcpCallRenderer(tool, args, timeoutMs, ctx, onEvent) {
+  const callId = 'c' + (++mcpSeq);
+  const promise = new Promise((resolve, reject) => {
     if (!win || win.isDestroyed()) { reject(new Error('应用窗口未就绪，无法执行 MCP 工具')); return; }
-    const callId = 'c' + (++mcpSeq);
-    const done = (fn, arg) => { clearTimeout(timer); mcpPending.delete(callId); fn(arg); };
+    const done = (fn, arg) => { clearTimeout(timer); mcpPending.delete(callId); mcpStreamHooks.delete(callId); fn(arg); };
     const fail = (e) => done(reject, e);
     const timer = setTimeout(() => fail(new Error('渲染进程应答超时（' + Math.round(timeoutMs / 1000) + 's）')), timeoutMs + 20000);
     mcpPending.set(callId, { resolve: (v) => done(resolve, v), reject: fail });
+    if (typeof onEvent === 'function') mcpStreamHooks.set(callId, onEvent);
     try { win.webContents.send('mcp-task', { callId, tool, args, accessContext: ctx ? { ...ctx } : null }); } catch (e) { fail(e); }
   });
+  promise.callId = callId;
+  return promise;
 }
+function mcpAbortCall(callId) {
+  if (!callId) return;
+  try { if (win && !win.isDestroyed()) win.webContents.send('mcp-abort', { callId }); } catch (_) {}
+}
+ipcMain.on('mcp-stream', (event, msg) => {
+  const h = msg && mcpStreamHooks.get(msg.callId);
+  if (h) { try { h({ text: String(msg.text || ''), site: String(msg.site || ''), context: String(msg.context || ''), meta: msg.meta || null }); } catch (_) {} }
+});
 
 async function mcpRpc(body, ctx) {
   const id = body.id === undefined ? null : body.id;
@@ -904,7 +918,126 @@ async function mcpRpcOne(b, ctx) {
 const oaCache = new Map();            // sha256(accountId+model+prompt) -> {ts, body, site}
 function oaCacheTtl(cfg) { return Number((cfg || mcpCfg) && (cfg || mcpCfg).cacheTtlMs) || 24 * 3600 * 1000; }
 /* FR-5 治理可视化：供给运行期统计（内存累计，重启清零，与 oaCache 同生命周期） */
-const oaStats = { hit: 0, miss: 0, queue_sum: 0, queue_n: 0, queue_max: 0 };
+const oaStats = {
+  hit: 0, miss: 0, queue_sum: 0, queue_n: 0, queue_max: 0,
+  // 031：供给上下文追踪的聚合指标（traceId 明细落 docs/supply-traces）
+  ctx: { total: 0, reuse: 0, fresh: 0, cache: 0, header: 0, no_header: 0, prompt_trunc: 0, timeout_partial: 0, late_growth: 0, cid_missing: 0, cid_changed: 0, gap: 0, suspect: 0, failover: 0, reasons: {}, recent: [] }
+};
+/* ---------------- 031 供给 trace 账本（会话 ID / Web cid / 截断证据） ----------------
+   设计见 docs/todo/031-thread-trace.md。默认不记录正文与令牌；开发版写项目 docs/supply-traces，
+   安装版写 userData；测试可用 POLYCHAT_SUPPLY_TRACE_DIR 覆盖。 */
+let supplyTraceCleaned = false;
+function supplyTraceDir() {
+  if (process.env.POLYCHAT_SUPPLY_TRACE_DIR) return path.resolve(process.env.POLYCHAT_SUPPLY_TRACE_DIR);
+  if (!app.isPackaged) return path.join(__dirname, 'docs', 'supply-traces');
+  return path.join(app.getPath('userData'), 'supply-traces');
+}
+function supplyTraceDay(ts) {
+  const d = new Date(ts || Date.now());
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function supplyNewId(prefix) {
+  return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+function supplyTraceCleanup(dir) {
+  if (supplyTraceCleaned) return;
+  supplyTraceCleaned = true;
+  try {
+    const now = Date.now();
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fp = path.join(dir, ent.name);
+      let st; try { st = fs.statSync(fp); } catch (_) { continue; }
+      if (ent.isDirectory() && ent.name === 'anomalies') continue;
+      if (ent.isFile() && /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(ent.name) && now - st.mtimeMs > 7 * 86400000) fs.rmSync(fp, { force: true });
+    }
+    const ad = path.join(dir, 'anomalies');
+    if (fs.existsSync(ad)) for (const n of fs.readdirSync(ad)) {
+      const fp = path.join(ad, n); let st; try { st = fs.statSync(fp); } catch (_) { continue; }
+      if (now - st.mtimeMs > 30 * 86400000) fs.rmSync(fp, { force: true });
+    }
+  } catch (_) {}
+}
+function supplyTraceAppend(rec, anomaly, replyTail) {
+  try {
+    const dir = supplyTraceDir();
+    fs.mkdirSync(dir, { recursive: true });
+    supplyTraceCleanup(dir);
+    const file = path.join(dir, supplyTraceDay(rec.ts) + '.jsonl');
+    try { if (fs.existsSync(file) && fs.statSync(file).size > 5 * 1024 * 1024) return; } catch (_) {}
+    fs.appendFileSync(file, JSON.stringify(rec) + '\n');
+    if (anomaly) {
+      const ad = path.join(dir, 'anomalies');
+      fs.mkdirSync(ad, { recursive: true });
+      fs.writeFileSync(path.join(ad, rec.trace + '.json'), JSON.stringify(Object.assign({}, rec, { reply_tail: String(replyTail || '').slice(-200) }), null, 2));
+    }
+  } catch (_) {}
+}
+function supplyTraceFlags(rec) {
+  const f = [];
+  const s = rec.session || {}, d = rec.decision || {}, req = rec.req || {}, run = rec.run || {}, web = rec.web || {}, reply = rec.reply || {};
+  if (!s.header) f.push('no_session_header');
+  if (s.source === 'header_new') f.push('header_new');
+  if (s.source === 'genesis_diverged') f.push('genesis_diverged');
+  if (s.diverged) f.push('session_diverged');
+  if (req.prompt_truncated) f.push('prompt_truncated');
+  if (run.timeout_partial) f.push('timeout_partial');
+  if (Number(run.late_growth_chars) > 0) f.push('late_growth');
+  if (web.cid_missing) f.push('cid_missing');
+  if (web.cid_changed) f.push('cid_changed');
+  if (Number(web.gap) > 1) f.push('acked_gap');
+  if (reply.tail_suspect) f.push('reply_suspect');
+  if (run.failovers && run.failovers.length) f.push('failover');
+  return f;
+}
+function supplyTraceAnomaly(flags) {
+  return ['genesis_diverged', 'session_diverged', 'prompt_truncated', 'timeout_partial', 'late_growth', 'cid_missing', 'cid_changed', 'acked_gap', 'reply_suspect'].some((x) => flags.includes(x));
+}
+function supplyCtxBump(rec) {
+  const c = oaStats.ctx;
+  c.total++;
+  if (rec.cache && rec.cache.hit) c.cache++;
+  if (rec.session && rec.session.header) c.header++; else c.no_header++;
+  const mode = (rec.decision && rec.decision.mode) || '';
+  const reason = (rec.decision && rec.decision.reason) || '';
+  if (mode === 'reuse') c.reuse++; else if (mode === 'fresh') c.fresh++;
+  const rk = (mode || '?') + ':' + (reason || '?');
+  c.reasons[rk] = (c.reasons[rk] || 0) + 1;
+  const flags = rec.flags || [];
+  if (flags.includes('prompt_truncated')) c.prompt_trunc++;
+  if (flags.includes('timeout_partial')) c.timeout_partial++;
+  if (flags.includes('late_growth')) c.late_growth++;
+  if (flags.includes('cid_missing')) c.cid_missing++;
+  if (flags.includes('cid_changed')) c.cid_changed++;
+  if (flags.includes('acked_gap')) c.gap++;
+  if (flags.includes('reply_suspect')) c.suspect++;
+  if (flags.includes('failover')) c.failover++;
+  c.recent.unshift({
+    trace: rec.trace, ts: rec.ts, site: rec.site || '', session: rec.thread || '',
+    cid: (rec.web && rec.web.cid_after) || '',
+    header: !!(rec.session && rec.session.header), source: (rec.session && rec.session.source) || '',
+    mode, reason, flags: flags.filter((f) => f !== 'no_session_header').slice(0, 6), ms: (rec.run && rec.run.total_ms) || 0
+  });
+  if (c.recent.length > 12) c.recent.length = 12;
+}
+function supplyTraceHeaders(rec) {
+  const t = rec && rec.trace ? { 'X-Polychat-Trace-Id': rec.trace } : {};
+  const s = rec && rec.session;
+  if (s) {
+    t['X-Polychat-Session'] = rec.thread || '';
+    t['X-Polychat-Session-Source'] = s.source || '';
+  }
+  const d = rec && rec.decision;
+  if (d && d.mode) t['X-Polychat-Context'] = d.mode;
+  const w = rec && rec.web;
+  if (w && w.cid_after) {
+    t['X-Polychat-Web-Session'] = String(w.cid_after);
+    if (w.cid_source) t['X-Polychat-Web-Session-Source'] = String(w.cid_source);
+  }
+  if (rec && rec.req && rec.req.prompt_truncated) t['X-Polychat-Prompt-Truncated'] = '1';
+  if (rec && rec.run && rec.run.timeout_partial) t['X-Polychat-Truncated'] = '1';
+  if (rec && rec.reply && rec.reply.tail_suspect) t['X-Polychat-Reply-Suspect'] = '1';
+  return t;
+}
 function oaCacheGet(key, cfg) {
   const e = oaCache.get(key);
   if (!e) return null;
@@ -921,14 +1054,15 @@ function lastUserText(messages) {
   if (Array.isArray(m.content)) return m.content.filter((p) => p && p.type === 'text').map((p) => p.text || '').join('\n');
   return '';
 }
-/* SSE 伪流式（P1）：网页池本质是非流式（回复落地才完整），拿到全量后按 24 码点/片分块下发，
-   总时长封顶 2.5s，兼容 ai-sdk 等强制 stream:true 的客户端；错误在流开始前仍走标准 JSON 状态码。 */
+/* SSE 回放：仅用于缓存命中（答案已在手，按 24 码点/片快速回放，≤2.5s）。
+   真实供给走 mcpCallRenderer 的 onEvent 增量直写，首 token 实时下发。 */
 function oaStream(res, out, headers, includeUsage) {
   res.writeHead(200, Object.assign({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' }, headers || {}));
   const base = { id: out.id, object: 'chat.completion.chunk', created: out.created, model: out.model };
   const send = (o) => { try { res.write('data: ' + JSON.stringify(o) + '\n\n'); } catch (_) {} };
   send(Object.assign({}, base, { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] }));
   const cps = Array.from(out.choices[0].message.content || '');
+  const cachedFinish = out.choices[0].finish_reason || 'stop';
   const CH = 24;
   const n = Math.max(1, Math.ceil(cps.length / CH));
   const delay = n > 1 ? Math.max(5, Math.floor(Math.min(2500, cps.length * 8) / n)) : 0;
@@ -936,7 +1070,7 @@ function oaStream(res, out, headers, includeUsage) {
   const tick = () => {
     if (res.writableEnded) return;
     if (i >= cps.length) {
-      send(Object.assign({}, base, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
+      send(Object.assign({}, base, { choices: [{ index: 0, delta: {}, finish_reason: cachedFinish }] }));
       if (includeUsage && out.usage) send(Object.assign({}, base, { choices: [], usage: out.usage }));
       try { res.write('data: [DONE]\n\n'); res.end(); } catch (_) {}
       return;
@@ -947,58 +1081,250 @@ function oaStream(res, out, headers, includeUsage) {
   };
   tick();
 }
-async function mcpSupplyHttp(res, u, body, cfg, ctx) {
+async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
   const c = cfg || mcpEnsureCfg();
   const actx = ctx || accessContext('ui');
   if (!c.supply) { oaError(res, 503, 'OpenAI 供给端点未启用：请在 PolyChat「账号与同步 → 生态接入」开启', 'service_unavailable'); return; }
   if (u === '/v1/models') {
-    mcpJson(res, 200, { object: 'list', data: [{ id: 'polychat-web', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'polychat-web-pool' }] });
+    mcpJson(res, 200, {
+      object: 'list',
+      data: [{
+        id: 'polychat-web', object: 'model', created: Math.floor(Date.now() / 1000), owned_by: 'polychat-web-pool',
+        // 诚实边界：供给是文本补全，不支持 function calling / 多模态输入；需要工具调用的 Agent 请走 MCP
+        context_length: 8000, max_output_tokens: 4096,
+        capabilities: { text: true, vision: false, tools: false, streaming: true },
+        supports_tools: false
+      }]
+    });
     return;
   }
   if (u !== '/v1/chat/completions') { oaError(res, 404, '未知路径：' + u, 'invalid_request_error'); return; }
   const model = String(body.model || 'polychat-web');
-  if (model !== 'polychat-web') { oaError(res, 400, 'P0 仅支持模型 polychat-web（收到：' + model + '；按站模型 id 列 P1）', 'invalid_request_error'); return; }
+  if (model !== 'polychat-web') { oaError(res, 400, '仅支持模型 polychat-web（收到：' + model + '；按站模型 id 列 P1）', 'invalid_request_error'); return; }
   const wantStream = body.stream === true;
   const wantUsage = !!(body.stream_options && body.stream_options.include_usage);
   if (!Array.isArray(body.messages)) { oaError(res, 400, '缺少 messages 数组', 'invalid_request_error'); return; }
-  const prompt = String(lastUserText(body.messages) || '').trim();
-  if (!prompt) { oaError(res, 400, 'messages 中没有 user 文本内容', 'invalid_request_error'); return; }
-  if (prompt.length > 4000) { oaError(res, 400, 'prompt 过长（' + prompt.length + ' > 4000 字）', 'invalid_request_error'); return; }
-  const key = crypto.createHash('sha256').update(actx.accountId + '\n' + model + ' ' + prompt).digest('hex');
+  // messages 整包下发（渲染层负责 system/历史截断）；这里只做基本体积防护
+  const msgs = body.messages.filter((m) => m && typeof m === 'object').slice(-60);
+  const promptText = String(lastUserText(msgs) || '').trim();
+  if (!promptText) { oaError(res, 400, 'messages 中没有 user 文本内容', 'invalid_request_error'); return; }
+  if (promptText.length > 20000) { oaError(res, 400, '最后一条 user 消息过长（' + promptText.length + ' > 20000 字）', 'invalid_request_error'); return; }
+  // 工具调用不支持：在响应里明示（正文照常返回，避免打断只做文本的客户端）
+  const toolsUnsupported = Array.isArray(body.tools) && body.tools.length > 0;
+  const traceId = supplyNewId('tr_');
+  const clientSession = String((req && req.headers && req.headers['x-polychat-session']) || '').trim();
+  const provisionalSession = clientSession || supplyNewId('ps_');
+  const extraH = Object.assign({ 'X-Polychat-Trace-Id': traceId }, toolsUnsupported ? { 'X-Polychat-Tools': 'unsupported' } : {});
+  const reqMeta = {
+    messages: msgs.length,
+    user_turns: msgs.filter((m) => m && m.role === 'user').length,
+    chars: msgs.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : Array.isArray(m.content) ? JSON.stringify(m.content).length : 0), 0),
+    last_user_chars: promptText.length,
+    prompt_truncated: false,
+    dropped_turns: 0
+  };
+  const traceBase = (over) => Object.assign({
+    v: 1, trace: traceId, ts: Date.now(), account: actx.accountId, model: String(model), stream: wantStream,
+    client: { header: !!clientSession, ua: String((req && req.headers && req.headers['user-agent']) || '').slice(0, 160) },
+    site: '', thread: '', session: { header: !!clientSession, source: clientSession ? 'header' : 'provisional' },
+    decision: {}, web: {}, req: Object.assign({}, reqMeta), cache: { hit: false },
+    run: {}, reply: {}, flags: []
+  }, over || {});
+  // 缓存按「完整 messages」哈希：不同历史/系统提示不再互相污染（v2 构造器）
+  const key = crypto.createHash('sha256')
+    .update(actx.accountId + '\n' + model + '\n' + 'v2-messages' + '\n' + JSON.stringify(msgs))
+    .digest('hex');
   const hit = oaCacheGet(key, c);
-  if (hit) { oaStats.hit++; if (wantStream) oaStream(res, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }, wantUsage); else mcpJson(res, 200, hit.body, { 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }); return; }
+  if (hit) {
+    oaStats.hit++;
+    const hContent = String((((hit.body || {}).choices || [])[0] || {}).message ? hit.body.choices[0].message.content : '');
+    const hPartial = !!(hit.body && hit.body.choices && hit.body.choices[0] && hit.body.choices[0].finish_reason === 'length');
+    const hrec = traceBase({
+      thread: provisionalSession, site: hit.site || '',
+      session: { header: !!clientSession, source: 'cache' },
+      decision: { mode: 'cache', reason: 'cache_hit' },
+      cache: { hit: true },
+      run: { status: 'cache', queued_ms: 0, total_ms: 0, timeout_partial: hPartial },
+      reply: { chars: hContent.length, sha: crypto.createHash('sha256').update(hContent).digest('hex').slice(0, 12), tail_suspect: '', timeout_partial: hPartial, late_growth_chars: 0 }
+    });
+    hrec.flags = supplyTraceFlags(hrec);
+    supplyCtxBump(hrec);
+    supplyTraceAppend(hrec, false, '');
+    const hh = Object.assign({ 'X-Polychat-Cache': 'HIT', 'X-Polychat-Site': hit.site || '' }, extraH, supplyTraceHeaders(hrec));
+    if (wantStream) oaStream(res, hit.body, hh, wantUsage);
+    else mcpJson(res, 200, hit.body, hh);
+    return;
+  }
   mcpStats.calls++; mcpStats.lastAt = Date.now();
   mcpStats.perTool['supply'] = (mcpStats.perTool['supply'] || 0) + 1;
+
+  const tStart = Date.now();
+  const created = Math.floor(tStart / 1000);
+  const outId = 'chatcmpl-polychat-' + created + '-' + key.slice(0, 8);
+  const base = { id: outId, object: 'chat.completion.chunk', created, model: 'polychat-web' };
+  let started = false, lastText = '', firstTokenMs = 0, aborted = false, callId = null, ctxMode = '';
+  const streamMeta = {};
+  const resSend = (o) => { try { if (!res.writableEnded) res.write('data: ' + JSON.stringify(o) + '\n\n'); } catch (_) {} };
+  const startSSE = (site) => {
+    if (started) return;
+    started = true;
+    const srec = {
+      trace: traceId,
+      thread: streamMeta.session || provisionalSession,
+      session: { source: streamMeta.session_source || (clientSession ? 'header' : 'provisional') },
+      decision: { mode: streamMeta.context || ctxMode || '' },
+      req: { prompt_truncated: !!streamMeta.prompt_truncated },
+      run: {}, reply: {}
+    };
+    res.writeHead(200, Object.assign({
+      'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive', 'X-Accel-Buffering': 'no',
+      'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': site || '', 'X-Polychat-First-Token-Ms': String(firstTokenMs || 0)
+    }, supplyTraceHeaders(srec), extraH));
+    resSend(Object.assign({}, base, { choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] }));
+  };
+  const writeDelta = (text, site) => {
+    if (!wantStream || aborted || !text || text.length <= lastText.length) return;
+    if (!started) startSSE(site);
+    resSend(Object.assign({}, base, { choices: [{ index: 0, delta: { content: text.slice(lastText.length) }, finish_reason: null }] }));
+    lastText = text;
+  };
+  const finishSSE = (usage, finishReason) => {
+    resSend(Object.assign({}, base, { choices: [{ index: 0, delta: {}, finish_reason: finishReason || 'stop' }] }));
+    if (wantUsage && usage) resSend(Object.assign({}, base, { choices: [], usage }));
+    try { if (!res.writableEnded) { res.write('data: [DONE]\n\n'); res.end(); } } catch (_) {}
+  };
+  // 客户端断开 → 通知渲染进程取消（停止轮询、尝试点站点停止、释放站点预约）
+  res.on('close', () => {
+    if (res.writableEnded) return;
+    aborted = true;
+    mcpAbortCall(callId);
+  });
   let pl;
   try {
-    pl = await mcpCallRenderer('openai_completion', { prompt, timeout_ms: Number(body.timeout_ms) || undefined }, 660000, actx);
+    const call = mcpCallRenderer('openai_completion', {
+      messages: msgs, timeout_ms: Number(body.timeout_ms) || undefined,
+      client_session: clientSession, client_ua: String((req && req.headers && req.headers['user-agent']) || '').slice(0, 160), account_id: actx.accountId, trace_id: traceId
+    }, 660000, actx, wantStream ? (ev) => {
+      if (ev.meta) {
+        Object.assign(streamMeta, ev.meta);
+        if (ev.meta.context) ctxMode = ev.meta.context;
+        return;
+      }
+      if (ev.context) ctxMode = ev.context;
+      if (!firstTokenMs) firstTokenMs = Date.now() - tStart;
+      writeDelta(ev.text, ev.site);
+    } : undefined);
+    callId = call.callId;
+    if (res.destroyed) mcpAbortCall(callId);
+    pl = await call;
   } catch (e) {
+    if (aborted) return;
     mcpStats.errors++;
-    oaError(res, 504, '聚合台应答超时：' + e.message, 'timeout_error');
+    const erec = traceBase({
+      thread: provisionalSession,
+      session: { header: !!clientSession, source: clientSession ? 'header' : 'provisional' },
+      decision: { mode: 'failed', reason: 'renderer_timeout' },
+      run: { status: 'failed', error: String(e.message || e), total_ms: Date.now() - tStart },
+      reply: { chars: 0, tail_suspect: '', timeout_partial: false, late_growth_chars: 0 }
+    });
+    erec.flags = supplyTraceFlags(erec);
+    supplyCtxBump(erec);
+    supplyTraceAppend(erec, false, '');
+    oaError(res, 504, '聚合台应答超时：' + e.message, 'timeout_error', Object.assign({}, extraH, supplyTraceHeaders(erec)));
+    return;
+  }
+  if (aborted) {
+    const arec = traceBase({
+      thread: provisionalSession,
+      session: { header: !!clientSession, source: clientSession ? 'header' : 'provisional' },
+      decision: { mode: 'aborted', reason: 'client_abort' },
+      run: { status: 'aborted', total_ms: Date.now() - tStart, timeout_partial: !!lastText },
+      reply: { chars: lastText.length, timeout_partial: !!lastText, tail_suspect: '', late_growth_chars: 0 }
+    });
+    arec.flags = supplyTraceFlags(arec);
+    supplyCtxBump(arec);
+    supplyTraceAppend(arec, supplyTraceAnomaly(arec.flags), lastText);
     return;
   }
   if (pl && pl.ok && pl.data) {
+    const tr = pl.data.trace || {};
+    ctxMode = (tr.decision && tr.decision.mode) || pl.data.context || ctxMode;
     const nowSec = Math.floor(Date.now() / 1000);
     const content = String(pl.data.content || '');
     oaStats.miss++;
     const qms = Number(pl.data.queued_ms) || 0;
     if (qms >= 0) { oaStats.queue_sum += qms; oaStats.queue_n++; if (qms > oaStats.queue_max) oaStats.queue_max = qms; }
+    if (firstTokenMs) { oaStats.ft_sum = (oaStats.ft_sum || 0) + firstTokenMs; oaStats.ft_n = (oaStats.ft_n || 0) + 1; if (firstTokenMs > (oaStats.ft_max || 0)) oaStats.ft_max = firstTokenMs; }
+    const trRun = tr.run || {};
+    const finishReason = trRun.timeout_partial ? 'length' : 'stop';
     const out = {
-      id: 'chatcmpl-polychat-' + nowSec + '-' + key.slice(0, 8),
-      object: 'chat.completion', created: nowSec, model: 'polychat-web',
-      choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-      usage: { prompt_tokens: Math.ceil(prompt.length / 4), completion_tokens: Math.ceil(content.length / 4), total_tokens: Math.ceil((prompt.length + content.length) / 4) }
+      id: outId, object: 'chat.completion', created: nowSec, model: 'polychat-web',
+      choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finishReason }],
+      usage: { prompt_tokens: Math.ceil(promptText.length / 4), completion_tokens: Math.ceil(content.length / 4), total_tokens: Math.ceil((promptText.length + content.length) / 4) }
     };
     if (oaCache.size > 200) oaCache.delete(oaCache.keys().next().value);
     oaCache.set(key, { ts: Date.now(), body: out, site: pl.data.site });
-    if (wantStream) oaStream(res, out, { 'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': pl.data.site || '' }, wantUsage);
-    else mcpJson(res, 200, out, { 'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': pl.data.site || '' });
+    const rec = traceBase({
+      thread: tr.session || provisionalSession,
+      site: pl.data.site || '',
+      session: { header: !!clientSession, source: tr.session_source || (clientSession ? 'header' : 'provisional'), diverged: !!tr.diverged },
+      decision: tr.decision || { mode: ctxMode || 'fresh', reason: '' },
+      web: tr.web || {},
+      req: Object.assign({}, reqMeta, tr.req || {}),
+      cache: { hit: false },
+      run: Object.assign({ queued_ms: qms, total_ms: Date.now() - tStart, first_token_ms: firstTokenMs, status: 'done' }, trRun),
+      reply: {
+        chars: content.length,
+        sha: crypto.createHash('sha256').update(content).digest('hex').slice(0, 12),
+        tail_suspect: (tr.reply && tr.reply.tail_suspect) || '',
+        timeout_partial: !!trRun.timeout_partial,
+        late_growth_chars: Number(trRun.late_growth_chars) || 0
+      }
+    });
+    rec.flags = supplyTraceFlags(rec);
+    supplyCtxBump(rec);
+    supplyTraceAppend(rec, supplyTraceAnomaly(rec.flags), content);
+    if (wantStream) {
+      if (!started) {
+        Object.assign(streamMeta, {
+          session: rec.thread, session_source: rec.session.source, context: rec.decision.mode,
+          prompt_truncated: !!(rec.req && rec.req.prompt_truncated)
+        });
+        if (!firstTokenMs) firstTokenMs = Date.now() - tStart;
+        startSSE(pl.data.site);
+      }
+      writeDelta(content, pl.data.site);
+      finishSSE(out.usage, finishReason);
+    } else {
+      mcpJson(res, 200, out, Object.assign({ 'X-Polychat-Cache': 'MISS', 'X-Polychat-Site': pl.data.site || '' }, extraH, supplyTraceHeaders(rec)));
+    }
     return;
   }
   mcpStats.errors++;
+  const trF = (pl && pl.data && pl.data.trace) || {};
+  const frec = traceBase({
+    thread: trF.session || provisionalSession,
+    site: (pl && pl.data && pl.data.site) || '',
+    session: { header: !!clientSession, source: trF.session_source || (clientSession ? 'header' : 'provisional'), diverged: !!trF.diverged },
+    decision: trF.decision || { mode: 'failed', reason: (pl && pl.error) ? String(pl.error).slice(0, 60) : 'unknown' },
+    web: trF.web || {},
+    req: Object.assign({}, reqMeta, trF.req || {}),
+    run: Object.assign({ status: (pl && pl.status === 499) ? 'aborted' : 'failed', error: String((pl && pl.error) || ''), total_ms: Date.now() - tStart }, trF.run || {}),
+    reply: { chars: lastText.length, timeout_partial: !!lastText, tail_suspect: '', late_growth_chars: Number(trF.run && trF.run.late_growth_chars) || 0 }
+  });
+  frec.flags = supplyTraceFlags(frec);
+  supplyCtxBump(frec);
+  supplyTraceAppend(frec, supplyTraceAnomaly(frec.flags), lastText);
+  if (wantStream && started) {
+    // 已经进入流式：把错误折成一段提示内容再收尾（无法再改 HTTP 状态码）
+    writeDelta(lastText + (lastText ? '\n\n' : '') + '[供给中断：' + ((pl && pl.error) || '未知错误') + ']', pl && pl.data && pl.data.site);
+    finishSSE(null, lastText ? 'length' : 'stop');
+    return;
+  }
   const code = [400, 429, 502, 503, 504].includes(pl && pl.status) ? pl.status : 502;
   const type = code === 429 ? 'rate_limit_error' : code === 504 ? 'timeout_error' : code === 503 ? 'service_unavailable' : 'server_error';
-  const headers = {};
+  const headers = Object.assign({}, extraH, supplyTraceHeaders(frec));
   if (code === 429) headers['Retry-After'] = String(Math.max(1, Math.ceil(Number(pl.retry_after) || 60)));
   oaError(res, code, (pl && pl.error) || '供给失败', type, headers);
 }
@@ -1018,7 +1344,7 @@ function mcpHttp(req, res) {
   const cfg = auth.cfg, ctx = auth.ctx;
   const isV1 = u.startsWith('/v1');
   if (isV1 ? req.method !== 'GET' && req.method !== 'POST' : req.method !== 'POST') {
-    mcpJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '方法不允许（/mcp 仅 POST；/v1/models GET、/v1/chat/completions POST；不实现 SSE）' } });
+    mcpJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '方法不允许（/mcp 仅 POST；/v1/models GET、/v1/chat/completions POST，支持 stream:true 的 SSE）' } });
     return;
   }
   let buf = '';
@@ -1033,7 +1359,14 @@ function mcpHttp(req, res) {
     let body;
     try { body = buf ? JSON.parse(buf) : {}; }
     catch (_) { mcpJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON 解析失败' } }); return; }
-    if (isV1) { await mcpSupplyHttp(res, u, req.method === 'GET' ? {} : body, cfg, ctx); return; }
+    if (isV1) {
+      try { await mcpSupplyHttp(res, u, req.method === 'GET' ? {} : body, cfg, ctx, req); }
+      catch (e) {
+        // 兜底：异步 handler 的异常不能变成 unhandled rejection（会连带中断连接/进程）
+        try { if (!res.headersSent) oaError(res, 500, '供给处理异常：' + ((e && e.message) || e), 'server_error'); else if (!res.writableEnded) res.end(); } catch (_) {}
+      }
+      return;
+    }
     if (u === '/mcp' && !cfg.enabled) { mcpJson(res, 503, { jsonrpc: '2.0', id: body.id ?? null, error: { code: -32000, message: 'MCP 工具未启用：请在「生态接入」面板开启 MCP 服务' } }); return; }
     if (Array.isArray(body)) {
       const rs = (await Promise.all(body.map((b) => mcpRpcOne(b, ctx)))).filter((x) => x !== null);
@@ -1103,7 +1436,12 @@ ipcMain.handle('mcp-status', async () => {
     accountId: cfg.accountId || currentAccountId(), tenantId: cfg.tenantId || 'local', tokenId: cfg.tokenId || '', scopes: cfg.scopes || [],
     url: cfg.port ? 'http://127.0.0.1:' + cfg.port + '/mcp' : '',
     v1_url: cfg.port ? 'http://127.0.0.1:' + cfg.port + '/v1' : '',
-    supply_stats: { hit: oaStats.hit, miss: oaStats.miss, queue_avg_ms: oaStats.queue_n ? Math.round(oaStats.queue_sum / oaStats.queue_n) : 0, queue_max_ms: oaStats.queue_max, cache_size: oaCache.size, cache_ttl_ms: oaCacheTtl(cfg) },
+    supply_stats: {
+      hit: oaStats.hit, miss: oaStats.miss,
+      queue_avg_ms: oaStats.queue_n ? Math.round(oaStats.queue_sum / oaStats.queue_n) : 0,
+      queue_max_ms: oaStats.queue_max, cache_size: oaCache.size, cache_ttl_ms: oaCacheTtl(cfg),
+      ctx: JSON.parse(JSON.stringify(oaStats.ctx))
+    },
     stats: { calls: mcpStats.calls, errors: mcpStats.errors, lastAt: mcpStats.lastAt, perTool: { ...mcpStats.perTool } }
   };
 });

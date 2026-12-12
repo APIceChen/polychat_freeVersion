@@ -110,6 +110,23 @@ const rows0 = await ev(`(()=>{const rows=[...document.querySelectorAll('#bindLis
 const R0 = JSON.parse(rows0);
 check('已关联列表渲染默认标记与行操作（打开/抓取/解绑）', R0.n === 2 && R0.firstDef && R0.firstPill && R0.secondDefBtn && R0.acts.includes('open') && R0.acts.includes('scrape') && R0.acts.includes('unbind'), rows0);
 await shot('90-bind-list');
+// 收起 / 展开 / 拖动方向 / 悬停稳定
+check('点击边界箭头完全收起', await realClick('#bindEdge'));
+check('收起后只剩边界箭头', await waitFor(`document.querySelector('#bindScrim').hidden && document.querySelector('#bindEdge').getAttribute('aria-expanded')==='false'`, 4000, 200));
+check('再点箭头展开并恢复会话数据', await realClick('#bindEdge') && await waitFor(`!document.querySelector('#bindScrim').hidden && document.querySelector('#bindSid').textContent.length>3`, 5000, 200));
+await sleep(400); // 等 dock 入场动画结束，再取边界坐标
+const w0 = await ev(`Math.round(document.querySelector('#bindScrim').getBoundingClientRect().width)`);
+const er = await ev(`(()=>{const b=document.querySelector('#bindEdge').getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+260}})()`);
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: er.x, y: er.y, button: 'left', clickCount: 1 });
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: er.x + 60, y: er.y, button: 'left', buttons: 1 });
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: er.x + 60, y: er.y, button: 'left', clickCount: 1 });
+await sleep(500);
+const w1 = await ev(`Math.round(document.querySelector('#bindScrim').getBoundingClientRect().width)`);
+check('边界向右拖动后面板变宽（与鼠标同向）', w1 >= w0 + 50, JSON.stringify({ w0, w1 }));
+const hov = async (x, y) => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' }); await sleep(250); };
+await hov(400, 400); const wa = await ev(`Math.round(document.querySelector('#bindScrim').getBoundingClientRect().width)`);
+await hov(120, 300); const wb = await ev(`Math.round(document.querySelector('#bindScrim').getBoundingClientRect().width)`);
+check('移入 / 移出关联面板不改变宽度', wa === w1 && wb === w1, JSON.stringify({ w1, wa, wb }));
 // 切换站点 → Kimi 关联数
 await realClick('#bindProviders .bind-p[data-bp="kimi"]'); await sleep(500);
 check('切换站点刷新当前窗口/列表（Kimi 1 条）', await ev(`document.querySelectorAll('#bindList .bind-row').length===1 && document.querySelector('#bindProviders .bind-p[data-bp="kimi"]').classList.contains('on')`));
@@ -166,6 +183,8 @@ check('取得演示窗口基址', typeof demoBase === 'string' && demoBase.inclu
 const navUrl = demoBase.split('#')[0].split('?')[0] + '?bind=probe19';
 const bNav = await ev(`window.PolyChatDebug.bindConversation('demo',{cid:'demo-nav-19',url:${JSON.stringify(navUrl)},title:'导航验证会话'},${JSON.stringify(sid1)})`);
 check('建立演示导航绑定（带查询标记）', !!bNav && bNav.url === navUrl, JSON.stringify(bNav).slice(0, 120));
+// 用户档案里可能已有更早的 demo 关联；把本次导航绑定设为默认，后续发送/Agent 才确定走它
+await ev(`window.PolyChatDebug.defaultBindingFirst(${JSON.stringify(bNav.id)}, ${JSON.stringify(sid1)})`);
 const traceBefore = await ev(`window.PolyChatDebug.getBindTrace().length`);
 await ev(`window.PolyChatDebug.ensureBindingNav('demo',window.PolyChatDebug.getBindings().find(b=>b.id===${JSON.stringify(bNav.id)}))`);
 await sleep(1500);
@@ -181,14 +200,16 @@ check('已在关联链接上时导航幂等（不重复 loadURL）', await ev(`w
 // 集成路径：sendPrompt 自动进入关联会话且仍能完成
 await ev(`window.PolyChatDebug.sendPrompt('关联后发送验证：只回一句话', [], ['demo']);true`);
 check('关联后演示发送仍完成（导航钩子不破坏发送）', await waitFor(`(()=>{const h=window.PolyChatDebug.getHistory();const r=h[h.length-1];return r&&r.replies.demo&&r.replies.demo.status==='done'})()`, 40000));
-check('发送后窗口仍在关联链接上', await ev(`window.PolyChatDebug.getSiteUrl('demo').includes('?bind=probe19')`));
+// 演示站没有真实会话 ID（convInfo 固定 demo-local）；发送后会按设计跟随网页侧当前会话，
+// 因此这里验证仍在演示站点且关联已对齐 demo-local，而不是强行保留测试用查询参数。
+check('发送后跟随演示站点当前会话（demo-local）', await ev(`window.PolyChatDebug.getSiteUrl('demo').includes('demo-site.html') && window.PolyChatDebug.getBindings().some(b=>b.pid==='demo'&&b.cid==='demo-local')`));
 // Agent 关联条反映绑定
 await clickTab('agent');
 await ev(`(()=>{const b=document.querySelector('#agBrain');b.value='demo';b.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
 await sleep(600);
 const agbar = await ev(`(()=>{const el=document.querySelector('#agBindBar');return JSON.stringify({shown:el&&!el.hidden,txt:el?el.textContent:'',manage:!!document.querySelector('#agBindManage')})})()`);
 const AGB = JSON.parse(agbar);
-check('Agent 关联条显示已关联演示会话 + 管理按钮', AGB.shown && AGB.txt.includes('已关联') && AGB.txt.includes('demo-nav-19') && AGB.manage, agbar);
+check('Agent 关联条显示已关联演示会话 + 管理按钮', AGB.shown && AGB.txt.includes('已关联') && AGB.txt.includes('demo-local') && AGB.manage, agbar);
 await shot('92-agent-bindbar');
 check('Agent rail「会话关联」入口打开二级页', await realClick('#agBind'));
 await sleep(600);

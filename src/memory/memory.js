@@ -563,8 +563,37 @@
   (function bindInit() {
     $('#sessBindBtn').addEventListener('click', () => openBind(activeSid));
     $('#agBind').addEventListener('click', () => openBind(activeSid, $('#agBrain').value));
-    $('#bindClose').addEventListener('click', () => { $('#bindScrim').hidden = true; });
-    $('#bindScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) $('#bindScrim').hidden = true; });
+    $('#bindClose').addEventListener('click', () => bindDockShow(false));
+    /* 边界条：收起时点箭头展开；展开后点箭头收起，左右拖动调宽（与鼠标同向） */
+    (function bindDockResize() {
+      const dock = $('#bindScrim'), edge = $('#bindEdge');
+      const saved = Number(store.get('bindDockW', 0));
+      if (saved >= 340) dock.style.setProperty('--bind-w', saved + 'px');
+      let dragging = false, moved = false, suppress = false, sx = 0, sw = 0;
+      const clamp = (w) => Math.min(Math.max(w, 340), Math.min(760, Math.round(innerWidth * .62)));
+      edge.addEventListener('pointerdown', (e) => {
+        if (dock.hidden) return;
+        dragging = true; moved = false; sx = e.clientX; sw = dock.getBoundingClientRect().width;
+        edge.setPointerCapture(e.pointerId); document.body.classList.add('bind-resizing');
+      });
+      edge.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - sx;
+        if (Math.abs(dx) > 2) moved = true;
+        if (moved) dock.style.setProperty('--bind-w', clamp(sw + dx) + 'px');
+      });
+      const stop = () => {
+        if (!dragging) return;
+        dragging = false; document.body.classList.remove('bind-resizing');
+        if (moved) { suppress = true; store.set('bindDockW', Math.round(dock.getBoundingClientRect().width)); }
+      };
+      edge.addEventListener('pointerup', stop);
+      edge.addEventListener('pointercancel', stop);
+      edge.addEventListener('click', () => {
+        if (suppress) { suppress = false; return; }
+        if (dock.hidden) openBind(activeSid); else bindDockShow(false);
+      });
+    })();
     $('#bindSession').addEventListener('change', (e) => {
       bindState.sid = e.target.value; bindState.hist = []; bindState.cur = null;
       paintBind(); refreshBindCur(); readBindHist(true);
@@ -581,6 +610,7 @@
       const info = await convInfoOf(bindState.pid);
       bindConversation(bindState.pid, info, bindState.sid);
     });
+    $('#bindAllBtn').addEventListener('click', () => bindAllCurrent(bindState.sid));
     $('#bindHistBtn').addEventListener('click', () => readBindHist(false));
     $('#bindHistSearch').addEventListener('input', (e) => { bindState.histQ = e.target.value; paintBind(); });
     $('#bindHistList').addEventListener('click', (e) => {
@@ -606,7 +636,7 @@
       } else if (act.dataset.bact === 'scrape') {
         relayState.source = 'site'; relayState.site = b.pid; relayState.bindId = b.id;
         relayState.siteTexts = []; relayState.brainCapsule = ''; relayState.brainStatus = 'idle'; relayState.brainError = '';
-        $('#bindScrim').hidden = true;
+        bindDockShow(false);
         openRelay(); await relayScrape();
       }
     });
@@ -617,7 +647,7 @@
     if (e.key !== 'Escape') return;
     for (const id of ['#bindScrim', '#memoryScrim', '#sessionScrim', '#relayScrim', '#linkScrim', '#clearScrim', '#govScrim']) {
       const s = $(id);
-      if (s && !s.hidden) { s.hidden = true; if (id === '#memoryScrim') pruneMemDrafts(); return; }
+      if (s && !s.hidden) { if (id === '#bindScrim') bindDockShow(false); else s.hidden = true; if (id === '#memoryScrim') pruneMemDrafts(); return; }
     }
   });
 
