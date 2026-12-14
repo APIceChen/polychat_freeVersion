@@ -13,7 +13,8 @@
     return Math.min(Math.max(Number.isFinite(n) && n > 0 ? n : dflt, 15000), 600000);
   }
   function mcpNewRound(prompt) {
-    return { id: 'mcp' + (++roundSeq), ts: Date.now(), prompt, atts: [], ctx: '', replies: {}, mcp: true };
+    // transient：外部供给/MCP 轮不进 UI 历史、会话列表、回复卡与本地持久化（035 P1 数据隔离）
+    return { id: 'mcp' + (++roundSeq), ts: Date.now(), prompt, atts: [], ctx: '', replies: {}, mcp: true, transient: true };
   }
   /* 取发送权：sending 是聚合台全局互斥位（人工轮与 MCP 轮共用）。拿到后置回 true。
      排队上限可经 pc.queueCapMs 调整（默认 120s；套件 30 用它验证 504 语义）。
@@ -33,15 +34,18 @@
     let readyCount = 0;
     for (const p of PROVIDERS) {
       const rt = RT[p.id] || {};
+      const art = ART[p.id] || {};
       const rst = restrictOf(p.id);
-      const ready = !!rt.wv && !!rt.ready;
+      // 对外可用性：可见窗口或隐藏 Agent 任一就绪即视为可用（外部客户端通常不开可见站点窗口）
+      const ready = !!((rt.wv && rt.ready) || (art.wv && art.ready));
       if (ready) readyCount++;
       const hh = siteHealthOf(p.id) || { fail: 0, lastError: '', downUntil: 0 };
       sites.push({
         pid: p.id, name: p.name,
         joined: joined.has(p.id),
-        connected: !!rt.wv, ready,
-        busy: !!rt.busy, state: rt.state || 'off',
+        connected: !!rt.wv || !!art.wv, ready,
+        agent: { connected: !!art.wv, ready: !!art.ready, busy: !!art.busy },
+        busy: !!rt.busy || !!art.busy, state: rt.state || (art.state === 'ready' ? 'ready' : (art.state || 'off')),
         restricted: rst ? { until: rst.until || null, hit: rst.hit || '' } : null,
         daily_left: paceDailyLeft(p.id),
         pace_used: (paceState().counts[p.id] || 0),
@@ -77,9 +81,15 @@
       const mode = ($('#modeSel') || {}).value === 'serial' ? 'serial' : 'parallel';
       const ps = sites.map((id) => PROVIDERS.find((p) => p.id === id)).filter(Boolean);
       const runOne = async (p) => {
+        // 聚合提问是独立问题：隐藏 Agent 每次新会话，避免继承供给/上一次聚合的上下文（通道隔离）
+        const art = agentRuntimeFor(p.id);
+        if (!(await supplyPrepareFresh(p.id, art))) {
+          round.replies[p.id] = { status: 'failed', error: '站点未就绪（可在站点窗口刷新后重试）' };
+          return;
+        }
         if (hxLiveSite(p)) await paceWait(p.id);          // live 站保留 6–12s 抖动（降风控）
         paceCountRound(p.id, 'mcp:aggregate', question);  // 只记账不封顶（#36 决议）+ FR-2a 取证账本
-        await runProvider(p, round, payload, timeoutMs);
+        await runProvider(p, round, payload, timeoutMs, art);
       };
       if (mode === 'serial') for (const p of ps) await runOne(p);
       else await Promise.all(ps.map(runOne));
@@ -123,9 +133,12 @@
       const round = mcpNewRound(prompt);
       round.replies[pid] = { status: 'pending', text: '' };
       const payload = buildPayload(prompt, [], null);
+      // 生图同样是独立请求：隐藏 Agent 新会话，避免复用上一条对话的图片/上下文
+      const art = agentRuntimeFor(pid);
+      if (!(await supplyPrepareFresh(pid, art))) return { ok: false, error: '站点未就绪（可在站点窗口刷新后重试）' };
       if (hxLiveSite(p)) await paceWait(pid);
       paceCountRound(pid, 'mcp:image', prompt);
-      await runProvider(p, round, payload, timeoutMs);
+      await runProvider(p, round, payload, timeoutMs, art);
       const r = round.replies[pid];
       if (r.status !== 'done') return { ok: false, error: r.error || ('站点未完成生图（状态 ' + r.status + '）') };
       const imageUrls = hxImgsOf(r.html);
@@ -167,6 +180,8 @@
        → 新建站点会话并重发完整上下文。
      线程只持久化用户 turn 哈希与 cid 映射（不存正文）；细节见 docs/todo/031-thread-trace.md。 */
   const supplyThreads = new Map();
+  const supplyToolSites = new Map();   // 工具轮站点会话复用：tid → {pid,cid,seen,ts,turns}
+  const supplyToolStats = { fresh: 0, reuse: 0 };
   let supplyThreadsReady = false;
   function supplyNewId(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
   function supplyFp(s) {
@@ -276,15 +291,15 @@
       ttl: Math.max(60000, Number(store.get('supplySessionTtlMs', 30 * 60 * 1000)) || 30 * 60 * 1000)
     };
   }
-  async function supplyProbe(pid) {
-    const p = PROVIDERS.find((x) => x.id === pid); const rt = RT[pid];
+  async function supplyProbe(pid, siteRt) {
+    const p = PROVIDERS.find((x) => x.id === pid); const rt = siteRt || RT[pid];
     if (!p || !rt || !rt.wv || !rt.ready) return null;
     try { return await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); }
     catch (_) { return null; }
   }
   /* 判断本轮该复用站点会话（只发增量）还是新建（发完整上下文）。 */
-  async function supplySitePlan(thread, pid, fullPrompt, lastUser) {
-    const rt = RT[pid];
+  async function supplySitePlan(thread, pid, fullPrompt, lastUser, siteRt) {
+    const rt = siteRt || RT[pid];
     const lim = supplyCtxLimits();
     const st = (thread.sites || {})[pid];
     const N = (thread.userTurnHashes || []).length;
@@ -300,7 +315,7 @@
     if (gap < 1) return fresh(gap === 0 ? 'replay' : 'rewound');
     if (gap > 1) return fresh('gap', { web: Object.assign({}, baseWeb, { gap }) });
     let info = null;
-    try { info = await convInfoOf(pid); } catch (_) {}
+    try { info = await convInfoOf(pid, rt); } catch (_) {}
     if (!info) return fresh('no-info');
     const cidNow = (info && info.cid) || '';
     if (st.cid) {
@@ -308,7 +323,7 @@
     } else if (cidNow) {
       return fresh('cid_new', { web: Object.assign({}, baseWeb, { cid_after: cidNow, cid_changed: true }) });
     }
-    const pre = await supplyProbe(pid);
+    const pre = await supplyProbe(pid, rt);
     if (!pre || !pre.text) return fresh('empty');
     if (st.lastReplySha && supplyFp(pre.text) !== st.lastReplySha) return fresh('reply');
     return {
@@ -317,22 +332,27 @@
     };
   }
   /* 新建站点会话（不改变用户人工会话的绑定，也不把这次导航当成“用户手动换会话”）。 */
-  async function supplyPrepareFresh(pid) {
-    const p = PROVIDERS.find((x) => x.id === pid); const rt = RT[pid];
-    if (!p || !rt || !rt.wv) return false;
+  async function supplyPrepareFresh(pid, siteRt) {
+    const p = PROVIDERS.find((x) => x.id === pid); const rt = siteRt || RT[pid];
+    if (!p || !rt) return false;
+    if (siteRt && !rt.wv) { try { connectAgent(p); } catch (_) { return false; } }
+    if (!rt.wv) return false;
+    // webview 必须已挂载且 dom-ready 后才能 loadURL/reload（否则 Electron 抛错）
+    for (let i = 0; i < 80 && !rt.ready; i++) await sleep(500);
+    if (!rt.ready) return false;
     if (rt.busy) return false;
     if (typeof newSession !== 'function') return false;
-    try { if (!newSession(p, true)) return false; } catch (_) { return false; }
+    try { if (!newSession(p, true, siteRt)) return false; } catch (_) { return false; }
     rt.manualNav = null;
     rt.holdBind = false;
     rt.lastCid = '';
-    for (let i = 0; i < 60 && !rt.ready; i++) await sleep(500);
+    for (let i = 0; i < 80 && !rt.ready; i++) await sleep(500);
     return !!rt.ready;
   }
-  function supplyRemember(thread, pid, plan, reply, hashes) {
-    const rt = RT[pid] || {};
+  function supplyRemember(thread, pid, plan, reply, hashes, siteRt) {
+    const rt = siteRt || RT[pid] || {};
     const prev = plan.mode === 'reuse' ? plan.st : null;
-    return Promise.resolve(convInfoOf(pid)).then((info) => {
+    return Promise.resolve(convInfoOf(pid, rt)).then((info) => {
       const cid = (info && info.cid) || '';
       const source = cid ? 'url' : 'synthetic';
       const site = {
@@ -443,8 +463,144 @@
     const omitted = Math.max(0, s.length - head - tail);
     return { text: s.slice(0, head) + '\n…（中间省略 ' + omitted + ' 字）…\n' + (tail ? s.slice(-tail) : ''), clipped: true, omitted };
   }
-  function supplyToolPromptBuild(messages, tools, budget) {
+  /* 外部契约清洗：内部协议标记不得进入 /v1 的 content / SSE delta / 错误兜底。 */
+  const supplyInternalRe = /\[\[(?:POLYCHAT-TOOLS|POLYCHAT-AGENT|TOOL-REPAIR|PROTOCOL-REPAIR|OBSERVATION|CONTINUE)\]\][^\n]*(?:\n|$)/gi;
+  function supplyStripInternal(text) {
+    return String(text || '').replace(supplyInternalRe, '').trim();
+  }
+  /* /v1 的提示词档位：chat 完全不进入工具协议；auto 允许自然终答；strict 才强制 JSON。 */
+  function supplyResolveProfile(args, tools, toolRequested) {
+    const raw = String((args && args.prompt_profile) || '').trim().toLowerCase();
+    if (raw === 'chat') return 'chat';
+    if (raw === 'tools-strict') return toolRequested ? 'tools-strict' : 'chat';
+    if (raw === 'tools-auto') return toolRequested ? 'tools-auto' : 'chat';
+    if (!toolRequested) return 'chat';
+    return (args && args.tool_choice === 'required') ? 'tools-strict' : 'tools-auto';
+  }
+  /* 判断散文是否仍在“准备调工具”，而不是已经给出终答；只在 tools-auto 下用于决定是否修复。 */
+  function supplyLooksToolIntent(text, tools, hasToolResult) {
+    const s = String(text || '').trim();
+    if (!s) return false;
+    if (/(?:工具决策|工具调用|输出契约|没有输出\s*JSON|JSON\s*对象|我先|稍等|让我先|接下来我|现在开始)/i.test(s)) return true;
+    const names = (Array.isArray(tools) ? tools : []).map((t) => String((((t && t.function) || t || {}).name) || '')).filter(Boolean);
+    if (names.length && !hasToolResult && names.some((n) => new RegExp('(?:^|[^A-Za-z0-9_])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[^A-Za-z0-9_]|$)', 'i').test(s))) return true;
+    const intent = /(?:读取|读一下|查看|列出|列目录|搜索|查找|执行|运行|写入|创建文件|修改文件|read|list|search|grep|glob|exec|run|write|edit|browse|fetch)/i;
+    if (!intent.test(s)) return false;
+    if (!hasToolResult) return true;
+    return /(?:将要|准备|需要|让我|我将|接下来|先).{0,16}(?:读取|搜索|执行|运行|列出|查看|写入|read|list|search|exec|run|write)/i.test(s);
+  }
+  /* 客户端（OpenCode）的会话标题请求：首条 user 固定以该句开头，不应进入网页池。 */
+  const supplyTitleRe = /^Generate a title for this conversation:\s*/i;
+  let supplyLastTask = { text: '', ts: 0, ua: '' };
+  function supplyIsTitleRequest(norm) {
+    const first = (norm || []).find((m) => m.role === 'user') || {};
+    return supplyTitleRe.test(String(first.text || '').trim()) && !(norm || []).some((m) => m.role === 'tool');
+  }
+  function supplyCleanTitle(s) {
+    let t = String(s || '');
+    t = t.replace(/```[\s\S]*?```/g, ' ').replace(/<[^>\n]{0,80}>/g, ' ').replace(/\[\[[^\]]{0,40}\]\]/g, ' ');
+    t = (t.split(/\r?\n/).map((x) => x.trim()).find(Boolean) || '')
+      .replace(/^#{1,6}\s+|^[-*]\s+/, '')
+      .replace(/^(?:user|用户|human|assistant|助手|system|系统|【[^】]{1,8}】)\s*[:：]\s*/i, '')
+      .replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, '')
+      .replace(/[。.!！?？；;，,、：:]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!t || supplyTitleRe.test(t) || /^(?:我们需要回答|需要生成标题|标题[:：]|title[:：]|the user|用户(?:想要|希望|要求)|conversation)/i.test(t)) return '';
+    return t.length > 48 ? t.slice(0, 48).replace(/[\s，、；;:：-]+$/g, '') : t;
+  }
+  function supplyTitleFor(norm) {
+    const idx = (norm || []).findIndex((m) => m.role === 'user' && supplyTitleRe.test(String(m.text || '').trim()));
+    const first = norm && norm[idx >= 0 ? idx : 0] || {};
+    const rest = (norm || []).slice(idx >= 0 ? idx + 1 : 1);
+    const firstBody = String(first.text || '').replace(supplyTitleRe, '');
+    const joined = [firstBody].concat(rest.map((m) => m.text || '')).join('\n');
+    // 优先取带 user/用户 标签的最后一句；没有标签则取最后一条 user，再退回上一条真实任务。
+    let lastLabel = '', m;
+    const labelRe = /(?:^|\n)\s*(?:user|用户|human|【用户】)\s*[:：]\s*([^\n]{1,300})/gi;
+    while ((m = labelRe.exec(joined))) lastLabel = m[1];
+    const lastUser = [...rest].reverse().find((x) => x.role === 'user' && x.text);
+    let title = supplyCleanTitle(lastUser && lastUser.text) || supplyCleanTitle(lastLabel);
+    if (!title) title = supplyCleanTitle(supplyLastTask.text);
+    return title || '新会话';
+  }
+  /* 工具轮线程键：同一 OpenCode 会话的多步请求共享 system + 首条 user + 工具名。 */
+  function supplyToolThreadId(args, norm, tools) {
+    const account = String((args && args.account_id) || 'local');
+    const ua = String((args && args.client_ua) || '');
+    const firstUser = (norm.find((m) => m.role === 'user') || {}).text || '';
+    const sys = norm.filter((m) => m.role === 'system').map((m) => m.text).join('\n').slice(0, 400);
+    const names = (tools || []).map((t) => String((((t && t.function) || t || {}).name) || '')).filter(Boolean).sort().join(',');
+    return 'pt_' + supplyFp(account + '\n' + ua + '\n' + sys + '\n' + firstUser + '\n' + names).slice(0, 16);
+  }
+  function supplyToolMsgSig(m) {
+    const calls = (m.tool_calls || []).map((c) => {
+      const f = (c && c.function) || c || {};
+      return String(c.id || '') + '|' + String(f.name || '') + '|' + String(f.arguments || '');
+    }).join(',');
+    return supplyFp(String(m.role || '') + '\n' + String(m.text || '') + '\n' + calls + '\n' + String(m.tool_call_id || ''));
+  }
+  function supplyCommonPrefix(a, b) {
+    const n = Math.min(a.length, b.length);
+    let i = 0;
+    while (i < n && a[i] === b[i]) i++;
+    return i;
+  }
+  /* 复用站点会话时只发新增消息，避免每步新建对话；工具目录与输出契约已在首次提示里。 */
+  function supplyToolDeltaPrompt(delta, lastUser) {
+    const parts = [];
+    for (const m of delta) {
+      if (m.role === 'tool') {
+        const c = supplyClipBlock(m.text, 2400);
+        parts.push('【工具结果' + (m.name ? ' ' + m.name : '') + (m.tool_call_id ? ' ' + m.tool_call_id : '') + '】\n' + c.text);
+      } else if (m.role === 'assistant') {
+        const calls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
+        parts.push('【助手】\n' + (m.text ? m.text + '\n' : '') + (calls.length ? '调用工具：' + calls.map(supplyCallText).join('；') : ''));
+      } else if (m.role === 'user') {
+        parts.push('【用户】\n' + m.text);
+      }
+    }
+    if (!parts.length) return '';
+    return '[[POLYCHAT-TOOLS]] v1 继续同一任务。\n【本轮新增】\n' + parts.join('\n\n')
+      + '\n\n【当前用户请求】\n' + String((lastUser && lastUser.text) || '')
+      + '\n\n【输出契约】只输出一个 JSON 对象，块外不要有任何文字或代码围栏：\n'
+      + '调工具：{"tool_calls":[{"name":"工具名","arguments":{...}}]}\n'
+      + '终答：{"content":"给用户的最终文本"}\n'
+      + '工具名与参数格式沿用首次提示中的【可用工具】；信息足够就输出 content，不要重复读取同一文件。';
+  }
+  async function supplyToolPlan(tid, pid, norm, sigs, fullPrompt, lastUser, siteRt) {
+    const st = supplyToolSites.get(tid);
+    const rt = siteRt || RT[pid];
+    const web = { cid_before: st ? (st.cid || '') : '', acked_before: 0, gap: null };
+    const fresh = (reason) => { supplyToolStats.fresh++; return { mode: 'fresh', reason, prompt: fullPrompt, web }; };
+    if (!st || st.pid !== pid) return fresh('first');
+    if (!rt || !rt.wv || !rt.ready) return fresh('webview');
+    if (Date.now() - (st.ts || 0) > 30 * 60 * 1000) return fresh('idle');
+    if ((st.turns || 0) >= 20) return fresh('turns');
+    let info = null;
+    try { info = await convInfoOf(pid, rt); } catch (_) {}
+    const cidNow = (info && (info.cid || info.url)) || rt.url || '';
+    if (st.cid && cidNow && st.cid !== cidNow) return fresh('cid_changed');
+    const common = supplyCommonPrefix(st.seen || [], sigs);
+    if (common >= sigs.length) return fresh('replay');
+    if (sigs.length - common > 10) return fresh('gap');
+    const prompt = supplyToolDeltaPrompt(norm.slice(common), lastUser);
+    if (!prompt) return fresh('empty');
+    supplyToolStats.reuse++;
+    return { mode: 'reuse', reason: 'same_thread', prompt, web: Object.assign({}, web, { cid_after: cidNow, acked_after: sigs.length }) };
+  }
+  function supplyToolRemember(tid, pid, cid, sigs) {
+    const prev = supplyToolSites.get(tid);
+    if (supplyToolSites.size >= 30 && !prev) {
+      let oldest = '';
+      for (const [k, v] of supplyToolSites) if (!oldest || (v.ts || 0) < (supplyToolSites.get(oldest).ts || 0)) oldest = k;
+      if (oldest) supplyToolSites.delete(oldest);
+    }
+    supplyToolSites.set(tid, { pid, cid: cid || '', seen: sigs.slice(), ts: Date.now(), turns: (prev ? prev.turns || 0 : 0) + 1 });
+  }
+  function supplyToolPromptBuild(messages, tools, budget, profile) {
     const norm = supplyNormMessages(messages);
+    const strict = profile === 'tools-strict';
     const B = Math.max(2000, Math.min(24000, Number(budget) || 12000));
     const meta = {
       budget: B, total_messages: norm.length, picked_messages: 0, dropped_messages: 0,
@@ -511,19 +667,31 @@
     }
     // 工具轮之后，历史末尾很容易被工具结果占据；单独重申一次当前请求，防止模型误以为“没有用户问题”。
     if (lastUser && lastToolIdx > lastUserIdx) p += '【当前用户请求】\n' + chosen.get(lastUserIdx).text + '\n\n';
-    p += '【输出契约】只输出一个 JSON 对象，块外不要有任何文字、代码围栏或第二个对象：\n'
-      + '调工具：{"tool_calls":[{"name":"工具名","arguments":{...}}]}\n'
-      + '终答：{"content":"给用户的最终文本"}\n'
-      + '兼容写法：{"tool":"工具名","args":{...}} 视为单个调用；{"final":"..."} 视为终答。\n'
-      + '工具名必须来自【可用工具】；参数必须是 JSON 对象；信息足够就输出 content/final，不要重复读取同一文件。\n'
-      + '根据工具执行结果继续完成【当前用户请求】；工具结果不是新的用户请求，不要反问用户想要什么。';
+    if (strict) {
+      p += '【输出契约】只输出一个 JSON 对象，块外不要有任何文字、代码围栏或第二个对象：\n'
+        + '调工具：{"tool_calls":[{"name":"工具名","arguments":{...}}]}\n'
+        + '终答：{"content":"给用户的最终文本"}\n'
+        + '兼容写法：{"tool":"工具名","args":{...}} 视为单个调用；{"final":"..."} 视为终答。\n'
+        + '工具名必须来自【可用工具】；参数必须是 JSON 对象；信息足够就输出 content/final，不要重复读取同一文件。\n'
+        + '根据工具执行结果继续完成【当前用户请求】；工具结果不是新的用户请求，不要反问用户想要什么。';
+    } else {
+      p += '【输出契约】\n'
+        + '1) 需要调用工具时，只输出一个 JSON 对象：{"tool_calls":[{"name":"工具名","arguments":{...}}]}；\n'
+        + '2) 不需要工具时，直接输出自然语言终答，不要 JSON 包装、不要代码围栏、不要输出 {"content":"..."}。\n'
+        + '兼容写法：{"tool":"工具名","args":{...}} 视为单个调用；{"final":"..."} 视为终答。\n'
+        + '工具名必须来自【可用工具】；参数必须是 JSON 对象；信息足够就直接回答，不要重复读取同一文件。\n'
+        + '如果用户只是普通提问，直接回答；如果任务确实需要工具，再输出工具调用 JSON。\n'
+        + '根据工具执行结果继续完成【当前用户请求】；工具结果不是新的用户请求，不要反问用户想要什么。';
+    }
     return { prompt: p.trim(), meta };
   }
   function supplyToolRepairPrompt(bad, tools, userText) {
-    const names = (Array.isArray(tools) ? tools : []).slice(0, 16).map((t) => ((t && t.function) || t || {}).name).filter(Boolean);
-    return '[[TOOL-REPAIR]] 你上一条回复不符合工具调用契约。可用工具：' + (names.join('、') || '（无）') + '。\n'
+    const catalog = supplyToolCatalog(tools, 1800);
+    return '[[TOOL-REPAIR]] 你上一条回复不符合工具调用契约。\n'
+      + '【可用工具】\n' + (catalog || '（无）') + '\n'
       + (userText ? '当前用户请求：' + String(userText).replace(/\s+/g, ' ').slice(0, 300) + '\n' : '')
       + '请立刻重新输出且仅输出一个 JSON 对象：{"tool_calls":[{"name":"工具名","arguments":{...}}]} 或 {"content":"..."}；不要代码围栏、不要解释、不要第二个对象。\n'
+      + '工具名必须来自【可用工具】，参数必须是 JSON 对象；信息足够就输出 content，不要重复读取同一文件。\n'
       + '你上一条回复开头：' + String(bad || '').replace(/\s+/g, ' ').slice(0, 240);
   }
   function supplyJsonCandidates(src) {
@@ -589,9 +757,9 @@
     }
     return { calls: [], content: '', bad: 'no_decision' };
   }
-  async function supplyTryStop(pid) {
+  async function supplyTryStop(pid, siteRt) {
     const p = PROVIDERS.find((x) => x.id === pid);
-    const rt = RT[pid];
+    const rt = siteRt || RT[pid];
     if (!p || !rt || !rt.wv) return;
     try {
       await execGuest(rt.wv, `(()=>{const sels=${JSON.stringify((cfgOf(p) || {}).stop || [])};for(const s of sels){try{const b=document.querySelector(s);if(b&&b.getClientRects().length){b.click();return true}}catch(_){}}return false})()`, 3000);
@@ -602,7 +770,7 @@
       const rec = msg && supplyAbortRounds.get(msg.callId);
       if (!rec) return;
       rec.round.aborted = true;
-      if (rec.round.supplyPid) supplyTryStop(rec.round.supplyPid);
+      if (rec.round.supplyPid) supplyTryStop(rec.round.supplyPid, rec.round.supplyRt);
     });
   }
   function mcpSupplyDaily() {
@@ -615,15 +783,42 @@
     const norm = supplyNormMessages(args.messages);
     const lim = supplyCtxLimits();
     const tools = Array.isArray(args.tools) ? args.tools : [];
-    const toolMode = !!args.tool_mode && tools.length > 0 && args.tool_choice !== 'none';
+    const toolRequested = !!args.tool_mode && tools.length > 0 && args.tool_choice !== 'none';
+    const profile = supplyResolveProfile(args, tools, toolRequested);
+    const toolMode = toolRequested && profile !== 'chat';
+    // 会话标题是 OpenCode 的独立小请求：本地立即生成短标题，避免走网页池（慢、且会输出推理长句）。
+    const titleReq = !toolMode && supplyIsTitleRequest(norm);
+    if (titleReq) {
+      const title = supplyTitleFor(norm);
+      const meta = { budget: 0, total_messages: norm.length, picked_messages: norm.length, dropped_messages: 0, prompt_truncated: false };
+      const tid = 'tt_' + supplyFp('title\n' + String(args.client_ua || '') + '\n' + norm.map((m) => m.text).join('\n')).slice(0, 16);
+      return {
+        ok: true,
+        data: {
+          content: title, site: 'local', imgs: [], elapsed_ms: 0, queued_ms: 0,
+          context: 'title', session: tid,
+          trace: {
+            session: tid, session_source: 'title', diverged: false, genesis: 'title', user_turns: 0,
+            tool_mode: false, tools: 0,
+            decision: { mode: 'title', reason: 'local' }, web: {}, req: meta,
+            run: { status: 'done' }, reply: { chars: title.length }
+          },
+          tool_mode: false, tool_calls: [], tool_parse: '', tool_repair: 0
+        }
+      };
+    }
+    const lastRealUser = [...norm].reverse().find((m) => m.role === 'user' && m.text);
+    if (lastRealUser) supplyLastTask = { text: lastRealUser.text, ts: Date.now(), ua: String(args.client_ua || '') };
     const built = toolMode
-      ? supplyToolPromptBuild(args.messages, tools, Number(store.get('supplyToolMaxChars', 12000)) || 12000)
+      ? supplyToolPromptBuild(args.messages, tools, Number(store.get('supplyToolMaxChars', 12000)) || 12000, profile)
       : supplyPromptBuild(args.messages, Math.min(Number(store.get('supplyMaxChars', 8000)) || 8000, lim.chars));
     const fullPrompt = built.prompt;
     const promptMeta = built.meta;
     if (!fullPrompt) return { ok: false, status: 400, error: 'messages 中没有可用文本' };
-    // 工具请求不复用 031 文本会话：每步完整上下文 + 新建网页会话，避免工具结果被 user 轮哈希误判。
-    const toolTid = 'pt_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    // 工具请求使用独立的工具线程：同一条 Agent 任务复用站点会话，只发新增消息；
+    // 不写入 031 文本会话，避免 user 轮哈希误判。
+    const toolTid = toolMode ? supplyToolThreadId(args || {}, norm, tools) : ('pt_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    const toolSigs = toolMode ? norm.map(supplyToolMsgSig) : [];
     const threadRes = toolMode
       ? { thread: { id: toolTid, account: String(args.account_id || 'local'), genesis: 'tools', userTurnHashes: [], sites: {}, ts: Date.now() }, source: 'tools', diverged: false, genesis: 'tools', hashes: [] }
       : supplyResolveThread(args || {}, norm);
@@ -635,11 +830,11 @@
     emitMeta({
       session: thread.id, session_source: threadRes.source, diverged: threadRes.diverged,
       user_turns: hashes.length, genesis: String(threadRes.genesis).slice(0, 12), prompt_truncated: promptMeta.prompt_truncated,
-      tool_mode: toolMode, tools: tools.length
+      tool_mode: toolMode, tools: tools.length, profile
     });
     const baseTrace = {
       session: thread.id, session_source: threadRes.source, diverged: threadRes.diverged,
-      genesis: threadRes.genesis, user_turns: hashes.length, tool_mode: toolMode, tools: tools.length
+      genesis: threadRes.genesis, user_turns: hashes.length, tool_mode: toolMode, tools: tools.length, profile
     };
     const failData = (reason) => ({
       trace: Object.assign({}, baseTrace, {
@@ -665,14 +860,22 @@
     const capN = Math.min(8, Math.max(1, Number(store.get('supplyConcurrency', 2)) || 2));
     const queueCap = Number(store.get('queueCapMs', MCP_QUEUE_MS)) || MCP_QUEUE_MS;
     const t0 = Date.now();
+    const tried = new Set();   // 本次调用已失败的站点不再重试（防单站点无限故障转移）
     const pickFree = () => {
       const healthy = avail0.filter((pid) => !siteDown(pid));
       const list = healthy.length ? healthy : avail0;
-      const pid = list.find((x) => {
-        const rt = RT[x];
-        return rt && rt.wv && rt.ready && !rt.busy && !supplyReserved.has(x);
-      });
-      return pid || '';
+      const readyNow = (x) => {
+        if (tried.has(x)) return false;
+        const v = RT[x];
+        if (v && v.wv && v.ready && !v.busy && !supplyReserved.has(x)) return true;
+        const a = ART[x];
+        return !!(a && a.wv && a.ready && !a.busy && !supplyReserved.has(x));
+      };
+      const pid = list.find(readyNow);
+      if (pid) return pid;
+      // 可见站点尚未连接/就绪时，稍等 3s 后改由隐藏 Agent webview 启动（供给不必依赖用户先开站点窗口）
+      if (Date.now() - t0 > 3000) return list.find((x) => !supplyReserved.has(x) && !tried.has(x)) || '';
+      return '';
     };
     // 准入：人工优先（sending=人工轮/聚合工具）+ 并发上限 + 有空闲站点
     let pid = '';
@@ -696,18 +899,24 @@
     if (callId) supplyAbortRounds.set(callId, { round });
     const timeoutMs = mcpClampTimeout(args.timeout_ms, 180000);
     let chosen = '', chosenTrace = null;
-    const toolOut = { calls: [], parse: '', repair: 0, content: '' };
+    const toolOut = { calls: [], parse: '', repair: 0, content: '', profile };
     const errs = [];
     try {
       let cur = pid;
       while (cur && !round.aborted) {
         const p = PROVIDERS.find((x) => x.id === cur);
         if (!p) break;
+        // 供给轮使用隐藏 Agent webview（同 persist 分区共享登录，但与用户可见会话完全隔离）
+        const art = agentRuntimeFor(cur);
         round.supplyPid = cur;
+        round.supplyRt = art;
         round.replies[cur] = { status: 'pending', text: '' };
         let plan;
-        try { plan = await supplySitePlan(thread, cur, fullPrompt, lastUser); }
-        catch (_) { plan = { mode: 'fresh', reason: 'plan-error', prompt: fullPrompt, web: {} }; }
+        try {
+          plan = toolMode
+            ? await supplyToolPlan(toolTid, cur, norm, toolSigs, fullPrompt, lastUserMsg || lastUser, art)
+            : await supplySitePlan(thread, cur, fullPrompt, lastUser, art);
+        } catch (_) { plan = { mode: 'fresh', reason: 'plan-error', prompt: fullPrompt, web: {} }; }
         round.supplyContext = plan.mode;
         round.supplyReason = plan.reason;
         emitMeta({
@@ -717,7 +926,7 @@
         if (plan.mode === 'fresh') {
           try { delete thread.sites[cur]; supplySaveThreads(); } catch (_) {}
           const rt0 = Date.now();
-          const ready = await supplyPrepareFresh(cur);
+          const ready = await supplyPrepareFresh(cur, art);
           plan.reset_ms = Date.now() - rt0;
           if (!ready) {
             round.replies[cur] = { status: 'failed', error: '新建网页会话失败：站点未就绪（可到站点窗口刷新后重试）' };
@@ -730,7 +939,7 @@
           const payload = buildPayload(plan.prompt, [], null);
           if (hxLiveSite(p)) await paceWait(cur);
           paceCountRound(cur, 'supply', plan.prompt);
-          await runProvider(p, round, payload, timeoutMs);
+          await runProvider(p, round, payload, timeoutMs, art);
         }
         let rr = round.replies[cur] || {};
         if (rr.status === 'done') {
@@ -740,8 +949,15 @@
           let toolRepair = 0;
           let parsed = null;
           if (toolMode) {
-            parsed = supplyParseToolReply(outText, tools);
-            const forceCall = args.tool_choice === 'required';
+            const forceCall = profile === 'tools-strict' || args.tool_choice === 'required';
+            const hasToolResult = norm.some((m) => m.role === 'tool');
+            const acceptNatural = (parsed, text) => {
+              if (!parsed || parsed.bad !== 'no_decision' || profile !== 'tools-auto' || forceCall) return parsed;
+              const natural = supplyStripInternal(text);
+              if (!natural || /^\s*(?:```(?:json)?|\{)/i.test(natural) || supplyLooksToolIntent(natural, tools, hasToolResult)) return parsed;
+              return { calls: [], content: natural, bad: '' };
+            };
+            parsed = acceptNatural(supplyParseToolReply(outText, tools), outText);
             const needRepair = parsed.bad || (!parsed.calls.length && !parsed.content) || (forceCall && !parsed.calls.length);
             if (needRepair) {
               toolRepair = 1;
@@ -749,11 +965,11 @@
               round.prompt = repairPrompt;
               round.replies[cur] = { status: 'pending', text: '' };
               const repairPayload = buildPayload(repairPrompt, [], null);
-              await runProvider(p, round, repairPayload, timeoutMs);
+              await runProvider(p, round, repairPayload, timeoutMs, art);
               rr = round.replies[cur] || {};
               if (rr.status === 'done') {
                 outText = String(rr.text || '');
-                parsed = supplyParseToolReply(outText, tools);
+                parsed = acceptNatural(supplyParseToolReply(outText, tools), outText);
               }
             }
             if (parsed && parsed.calls.length) {
@@ -766,7 +982,7 @@
               toolOut.parse = 'ok';
             } else {
               toolOut.calls = [];
-              toolOut.content = (parsed && parsed.content) || outText;
+              toolOut.content = supplyStripInternal((parsed && parsed.content) || outText);
               toolOut.parse = (parsed && parsed.content) ? 'ok' : 'failed';
             }
             toolOut.repair = toolRepair;
@@ -775,13 +991,24 @@
           let lateGrowth = 0;
           if (!timeoutPartial) {
             await sleep(350);
-            const post = await supplyProbe(cur);
+            const post = await supplyProbe(cur, art);
             if (post && post.text) {
               lateGrowth = Math.max(0, String(post.text).length - String(outText).length);
               if (lateGrowth < 8) lateGrowth = 0;
             }
           }
-          const remembered = toolMode ? { cid: '', cidSource: 'synthetic', acked: 0 } : await supplyRemember(thread, cur, plan, outText, hashes);
+          let remembered;
+          if (toolMode) {
+            let info = null;
+            try { info = await convInfoOf(cur, art); } catch (_) {}
+            const cid = (info && (info.cid || info.url)) || art.url || '';
+            // 修复过的对话已被原始 prose/repair 污染，下一步强制新建，避免复用到脏上下文。
+            if (toolRepair) supplyToolSites.delete(toolTid);
+            else supplyToolRemember(toolTid, cur, cid, toolSigs);
+            remembered = { cid, cidSource: cid ? 'url' : 'synthetic', acked: toolSigs.length };
+          } else {
+            remembered = await supplyRemember(thread, cur, plan, outText, hashes, art);
+          }
           const tracedReq = plan.mode === 'reuse'
             ? Object.assign({}, promptMeta, { prompt_truncated: false, dropped_messages: 0, sys_clipped: false, last_user_clipped: false, picked_messages: 1 })
             : promptMeta;
@@ -807,6 +1034,7 @@
         errs.push(cur + '：' + String(rr.error || '未成功'));
         siteHealthMark(cur, false, rr.error || '未成功');
         supplyReserved.delete(cur);
+        tried.add(cur);
         if (round.aborted) break;
         const next = pickFree();
         if (!next) break;
@@ -822,7 +1050,7 @@
       }
       const s = mcpSupplyDaily(); s.n++; store.set('supplyDaily', s);
       const r = round.replies[chosen];
-      const finalContent = toolMode ? toolOut.content : (r.text || '');
+      const finalContent = supplyStripInternal(toolMode ? toolOut.content : (r.text || ''));
       return {
         ok: true,
         data: {
@@ -830,7 +1058,7 @@
           context: chosenTrace ? chosenTrace.decision.mode : '', context_reason: chosenTrace ? chosenTrace.decision.reason : '',
           session: thread.id, trace: chosenTrace,
           tool_mode: toolMode, tool_calls: toolMode ? toolOut.calls : [],
-          tool_parse: toolOut.parse, tool_repair: toolOut.repair
+          tool_parse: toolOut.parse, tool_repair: toolOut.repair, tool_profile: profile
         }
       };
     } finally {
@@ -999,6 +1227,9 @@
   const MCP_DEBUG = {
     mcpSiteStatus, mcpAggregateAsk, mcpSiteImageGen, mcpOpenAICompletion, refreshMcp,
     mcpSetBusy: (on) => { sending = !!on; },
+    supplyToolStats: () => Object.assign({}, supplyToolStats),
+    supplyToolSites: () => [...supplyToolSites.entries()].map(([id, s]) => ({ id, pid: s.pid, cid: s.cid, turns: s.turns, seen: (s.seen || []).length, ts: s.ts })),
+    supplyIsTitleRequest, supplyTitleFor, supplyLastTask: () => Object.assign({}, supplyLastTask),
     supplyThreads: () => [...supplyThreads.values()].map((t) => ({
       id: t.id, genesis: t.genesis, user_turns: (t.userTurnHashes || []).length, ts: t.ts,
       sites: Object.entries(t.sites || {}).map(([pid, s]) => ({ pid, cid: s.cid, cidSource: s.cidSource, acked: s.ackedUserTurns, chars: s.chars, turns: s.turns, ts: s.ts }))

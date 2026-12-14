@@ -136,8 +136,9 @@
   }
   setInterval(() => { [...joined].forEach((pid) => { scanRestrictPid(pid); }); }, 5000);
 
-  async function runProvider(p, round, payload, timeoutMs) {
-    const rt = RT[p.id];
+  async function runProvider(p, round, payload, timeoutMs, siteRt) {
+    const rt = siteRt || RT[p.id];
+    const transient = !!(round.transient || siteRt);
     const r = round.replies[p.id];
     // 供给轮在飞时占用站点：人工 UI 轮最多等 30s 让出；仍占用则报错而不是硬撞（同站两路注入会串话）
     if (!round.supply && typeof waitSupplySiteFree === 'function') {
@@ -147,25 +148,28 @@
         return;
       }
     }
-    rt.busy = true; patchCard(p.id);
+    rt.busy = true; if (!transient) patchCard(p.id);
     const finish = (status, text, error) => {
       r.status = status;
       if (text !== undefined) r.text = text;
       r.error = error;
       r.live = null;
-      rt.busy = false; patchCard(p.id);
+      rt.busy = false; if (!transient) patchCard(p.id);
       // Harness 循环期间协议原文不上屏：由 hxDrive 收敛为思考/终答后统一渲染，避免卡片高度来回跳
-      if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
-      else updateReplyLive(round, p.id);
-      persistHistory();
+      if (!transient) {
+        if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
+        else updateReplyLive(round, p.id);
+        persistHistory();
+      }
     };
     // 禁言/限制硬拦截（#31）：受限站点一律不发（人工/自动/重试同闸），卡片如实报错
     const rst = restrictOf(p.id);
     if (rst) { finish('failed', '', restrictMsg(rst)); return; }
     try {
-      if (!rt.wv) connect(p);
-      // 等待 dom-ready（最多 20s）
-      for (let i = 0; i < 40 && !rt.ready; i++) await sleep(500);
+      if (!rt.wv) { if (siteRt) connectAgent(p); else connect(p); }
+      // 等待 dom-ready（可见站点 20s；隐藏 Agent 首次冷启动放宽到 40s）
+      const readyTries = siteRt ? 80 : 40;
+      for (let i = 0; i < readyTries && !rt.ready; i++) await sleep(500);
       if (!rt.ready) throw new Error('站点尚未加载完成');
       // 站点仍在生成（上一轮被取消/超时残留）时先等停止按钮消失（≤30s），避免消息重叠
       for (let i = 0; i < 60; i++) {
@@ -184,8 +188,8 @@
       const before = sendRes.before || 0;
       // 发送成功即进入「生成中」：过程条从这一刻开始计时，不再停留在「排队中」
       r.status = 'streaming';
-      r.live = { ms: 0, chars: 0, progress: '', quiet: hxQuiet.has(round.id + ':' + p.id) };
-      updateReplyLive(round, p.id);
+      r.live = { ms: 0, chars: 0, progress: '', quiet: !transient && hxQuiet.has(round.id + ':' + p.id) };
+      if (!transient) updateReplyLive(round, p.id);
 
       const t0 = Date.now();
       const baseText = pre.text || '';
@@ -205,9 +209,9 @@
           ms: Date.now() - t0,
           chars: (s.text || '').length,
           progress: s.thinkHead || '',
-          quiet: hxQuiet.has(round.id + ':' + p.id)
+          quiet: !transient && hxQuiet.has(round.id + ':' + p.id)
         };
-        updateReplyLive(round, p.id);
+        if (!transient) updateReplyLive(round, p.id);
         // 「有新内容」= 回复节点增多，或末条回复文本相对发送前发生变化
         const changed = s.count > before || (!!s.text && s.text !== baseText);
         // 停止按钮只有在「发送后才出现」时才作为生成中信号；
@@ -223,7 +227,7 @@
           // 收尾取的是 lastHtml，过期会让 Harness 拿不到最终 img src（#34 下载链路）
           if (s.html) lastHtml = s.html;
           r.text = s.text; r.html = s.html || ''; r.status = 'streaming';
-          if (!hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
+          if (!transient && !hxQuiet.has(round.id + ':' + p.id)) updateReplyCard(round, p.id);
           // 供给我真流式：把站点增量文本推给主进程写 SSE（UI 轮无 onDelta，不受影响）
           if (typeof round.onDelta === 'function' && s.text !== lastDelta) {
             lastDelta = s.text;
@@ -233,13 +237,13 @@
         const idleReady = s.composerEmpty && s.sendState !== 'disabled';
         // 完成：有新内容 + 文本连续 3 次稳定 + 无有效停止信号 + 空闲信号未否决
         if (changed && lastText && !stopVeto && !idleVeto && !cursorVeto && stable >= 3) {
-          rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml);
+          rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml, rt);
           finish('done', lastText);
           return;
         }
         // 兜底：停止按钮残留可见，但文本已长时间稳定且输入区空闲 → 视为完成
         if (changed && lastText && stopVeto && !idleVeto && !cursorVeto && stable >= 8 && idleReady) {
-          rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml);
+          rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml, rt);
           finish('done', lastText);
           return;
         }
@@ -248,7 +252,7 @@
           throw new Error('发送未生效：站点可能改版或需要人机验证，请打开站点窗口手动发送后点「抓取」');
         }
       }
-      if (lastText) { rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml); finish('done', lastText + '\n\n[等待超时，以上为已生成部分]'); }
+      if (lastText) { rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml, rt); finish('done', lastText + '\n\n[等待超时，以上为已生成部分]'); }
       else throw new Error('等待回复超时');
     } catch (e) {
       finish('failed', r.text || '', e.message || String(e));
@@ -573,8 +577,8 @@
   }
 
   /* ---------------- 站点新会话：切断站点侧上下文 ---------------- */
-  function newSession(p, silent) {
-    const rt = RT[p.id];
+  function newSession(p, silent, siteRt) {
+    const rt = siteRt || RT[p.id];
     if (!rt.wv) { if (!silent) toast('请先连接该站点', 'warn'); return false; }
     if (rt.busy) { if (!silent) toast(p.name + ' 正在生成中，稍后再开新会话', 'warn'); return false; }
     rt.ready = false; rt.state = 'loading'; rt.lastText = '';
@@ -584,7 +588,7 @@
     rt.holdBind = true;
     if (p.local) rt.wv.reload();
     else rt.wv.loadURL(p.url);
-    patchCard(p.id);
+    if (!siteRt) patchCard(p.id);
     if (!silent) toast('已在 ' + p.name + ' 开启新会话，旧上下文已切断', 'ok');
     return true;
   }

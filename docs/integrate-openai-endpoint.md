@@ -70,7 +70,30 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 }
 ```
 
-客户端执行后，把 `assistant.tool_calls` 与 `role:"tool"`（含 `tool_call_id`）一起回传，PolyChat 会把工具结果
+### Prompt Profile（外部兼容层）
+
+工具模式不是模型人格；可以按客户端/请求切换档位：
+
+```http
+X-Polychat-Prompt-Profile: auto | chat | tools-auto | tools-strict
+```
+
+或 body：
+
+```json
+{ "polychat": { "prompt_profile": "auto" } }
+```
+
+- `chat`：强制纯文本，不进入工具协议；适合普通对话。
+- `tools-auto`：有工具目录；**需要工具才输出 JSON，不需要就自然语言终答**。
+- `tools-strict`：只允许 JSON 决策（`tool_choice:"required"`）。
+- `auto`：无 tools → `chat`；有 tools → `tools-auto`；`required` → `tools-strict`。
+
+`tools-auto` 下，网页模型给普通散文会直接作为 `content` 返回，`tool_parse:"ok"`，不会触发修复；
+只有明显在说“我要读取/搜索/执行”却没有工具调用、或 JSON 格式错误时，才发一次内部修复。
+内部标记（`[[POLYCHAT-TOOLS]]`、`[[TOOL-REPAIR]]` 等）不会出现在返回给客户端的 `content` 或 SSE delta。
+
+客户端执行工具后，把 `assistant.tool_calls` 与 `role:"tool"`（含 `tool_call_id`）一起回传，PolyChat 会把工具结果
 翻译成【工具结果】上下文，网页模型再给出 `content` 终答。
 
 语义与边界：
@@ -78,7 +101,8 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 - `tool_choice:"none"` 按纯文本处理；`"required"` 首次未给工具调用会提醒修复一次；仍失败则降级为文本，
   `X-Polychat-Tool-Parse: failed`，不会返回 5xx。
 - 工具调用默认一次最多 8 个；`arguments` 必须是 JSON 对象；工具名必须在本次 `tools` 里。
-- 工具请求**每步新建网页会话并重发完整上下文**，不复用普通文本的站点会话；代价是每步多 1–2s。
+- 工具轮按消息指纹复用同一网页会话，只追加新增的 assistant/tool 消息；首步、cid 变化、手动切换
+  或修复轮次会新建。不会把工具请求写入普通文本会话。
 - 工具轮上下文预算默认 12000 字：**最后一条用户请求始终保留**，最后一条工具结果只保留头尾
   （约 2400 字，中段标注省略），其余历史按预算装入。列 `node_modules` 这类超长输出不会再把
   用户问题挤掉；模型会把工具结果当成执行反馈，而不是新的用户请求。
@@ -86,6 +110,8 @@ curl http://127.0.0.1:17322/v1/chat/completions \
   `finish_reason:"tool_calls"`，不做半截 JSON 流式。
 - 网页模型不是原生 function calling；复杂 schema、长系统提示和站点 JSON 稳定性会影响成功率。
   失败会按上述规则降级，Agent 可能因此中断。编码类任务仍建议本地工具模型兜底。
+- 外部工具面只有 `/v1` 的 OpenAI 契约与 MCP 的 5 个工具；内部 Harness 的 `fs_*`/`shell_*`
+  与 `[[POLYCHAT-AGENT]]` 不会通过 `/v1` 或 MCP 暴露。
 
 ## OpenAI SDK（Python 同理适用 Node/LangChain 等）
 
@@ -125,8 +151,9 @@ print(r.choices[0].message.content)
 但必须在**启动 OpenCode 的同一个终端**更新 `POLYCHAT_TOKEN` 并重启进程；新开终端或已运行的进程
 不会继承。也可直写明文（轮换后手动替换）。若同时配置了 MCP（`mcp.polychat.headers.Authorization`），
 header 仍需单独同步，`/v1` 与 MCP 是两处独立校验，只更新一处会单边 401。
-实盘注意：① 每次 `opencode run` 会先发一个 title 小请求再发主请求（=2 次网页轮，记账 2 条）；
-② 端到端时延主要花在网页池排队/回答（实测约 40–90s），不是错误；③ 要让 OpenCode 的 agent
+实盘注意：① `opencode run` 会先发一个 title 小请求再发主请求；title 由 PolyChat 本地即时生成短标题，
+不访问网页站、不占站点轮次，只有主请求消耗网页池；② 端到端时延主要花在网页池排队/回答
+（实测约 40–90s），不是错误；③ 要让 OpenCode 的 agent
 循环调用 `Read/Bash`，模型项必须加 `"tool_call": true`，并确认 `/v1/models` 返回
 `capabilities.tools:true`；PolyChat 会以文本决策模拟 tool_calls。网页模型稳定性因站点而异，
 复杂编码任务建议让基座路由回退到本地/付费真模型。
@@ -183,9 +210,10 @@ hermes -z "你好，用一句话回答：2+2等于几？不要使用任何工具
   `docs/supply-traces/`（安装版在 userData），记录 traceId、会话来源、决策原因、cid、acked 轮数、
   长度/哈希/截断标记；默认不存令牌与正文。治理看板显示复用率、无会话头比例、截断/cid/gap 统计与最近 trace
   （含 `ps...` 会话与站点 cid）。看板的「本地会话」行只覆盖 Electron 左侧会话，与 `/v1` 是两套身份域；
-  两者共用站点资源但会话隔离，跨端复盘用 traceId / cid 对照。
+  两者共用登录与站点资源但运行时会话隔离（外部走隐藏 Agent webview），跨端复盘用 traceId / cid 对照。
 - **交互优先**：你在 PolyChat 界面手动发送时，外部请求不再扩大占用（供给准入让行）；
   已被供给占用的站点，人工发送最多等 30s，之后提示占用而非无限等待。
 - 时延预期：网页池单轮 10–90s（排队+网页生成+可能的建会话），客户端超时请放宽；live 站保留 6–12s 节奏抖动降风控。
-- 站点窗口在供给后会停留在供给会话上；聚合台手动发送会自动导航回关联会话，无需手动清理。
+- `/v1` 与 MCP 使用后台隐藏会话，可见站点窗口不会停留/导航到供给对话，也不需要手动清理；
+  外部调用不写聚合台回复卡、`pc.history`、会话列表。首次调用会自动后台加载站点（多几秒）。
 - 仅监听 127.0.0.1；令牌泄露请在面板立即「轮换」。

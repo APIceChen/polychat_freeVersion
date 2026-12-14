@@ -4,9 +4,12 @@ const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
 const { memoryPolicyCtx, canReadMemory, canWriteMemory } = require('./src/memory-policy.js');
+const { Server: McpSdkServer, createMcpHandler, isLegacyRequest } = require('@modelcontextprotocol/server');
+const { toNodeHandler, toWebRequest, NodeStreamableHTTPServerTransport } = require('@modelcontextprotocol/node');
 let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.warn('[update] electron-updater unavailable:', e.message); }
 const PKG = require('./package.json');
+const { createLocalServices } = require('./local-services.js');
 const APP_ICON = path.join(__dirname, 'src', 'assets', 'brand-icon.ico');
 
 const CLEAN_UA =
@@ -654,6 +657,21 @@ function createWindow() {
   win.webContents.on('did-attach-webview', (event, guest) => {
     guest.setUserAgent(CLEAN_UA);
     guest.setBackgroundThrottling(false);
+    // OpenCode 是外部应用视图：弹窗/外链交给系统浏览器，不套站点登录窗口逻辑。
+    let part = '';
+    try { part = guest.session.getPartition() || ''; } catch (_) {}
+    if (part === 'persist:opencode') {
+      try {
+        guest.session.setPermissionRequestHandler((wc, permission, cb) => {
+          cb(['clipboard-read', 'clipboard-sanitized-write', 'clipboard-write', 'fullscreen'].includes(permission));
+        });
+      } catch (_) {}
+      guest.setWindowOpenHandler(({ url }) => {
+        if (/^https?:\/\//i.test(url)) { try { shell.openExternal(url); } catch (_) {} }
+        return { action: 'deny' };
+      });
+      return;
+    }
     guest.setWindowOpenHandler(({ url }) => {
       const child = new BrowserWindow({
         width: 980,
@@ -712,8 +730,11 @@ function migrateLegacyVectorFile() {
   } catch (_) { return false; }
 }
 const MCP_PORTS = [17322, 17323, 17324, 17325, 17326];   // 17321 已被 OAuth 回调占用
-const MCP_PROTOCOL = '2025-06-18';
 const MCP_SERVER_INFO = { name: 'polychat', title: '聚言 PolyChat', version: '1.0.1' };
+const MCP_INSTRUCTIONS = '聚言 PolyChat：免费网页端 AI 聚合台。site_status 查站点池 → aggregate_ask 多站对照问答 / site_image_gen 站点生图。发送与人工交互互斥，请容忍排队；禁言站点会被硬拦截。';
+const MCP_BODY_MAX = 2 * 1024 * 1024;
+let mcpSdkHandler = null;   // 2026-07-28 现代协议入口（官方 SDK）
+let mcpNodeHandler = null;  // web-standard handler → node:http 适配
 const MCP_TOOLS = [
   {
     name: 'site_status',
@@ -876,42 +897,52 @@ ipcMain.on('mcp-stream', (event, msg) => {
   if (h) { try { h({ text: String(msg.text || ''), site: String(msg.site || ''), context: String(msg.context || ''), meta: msg.meta || null }); } catch (_) {} }
 });
 
-async function mcpRpc(body, ctx) {
-  const id = body.id === undefined ? null : body.id;
-  const method = String(body.method || '');
-  const params = body.params || {};
-  if (method.startsWith('notifications/')) return { notify: true };   // 通知：202 空响应
-  if (method === 'initialize') {
-    return { id, result: { protocolVersion: MCP_PROTOCOL, capabilities: { tools: { listChanged: false } }, serverInfo: MCP_SERVER_INFO,
-      instructions: '聚言 PolyChat：免费网页端 AI 聚合台。site_status 查站点池 → aggregate_ask 多站对照问答 / site_image_gen 站点生图。发送与人工交互互斥，请容忍排队；禁言站点会被硬拦截。' } };
+async function mcpRunTool(name, args, ctx) {
+  const def = MCP_TOOLS.find((t) => t.name === name);
+  if (!def) return mcpToolResult(false, null, '未知工具：' + name);
+  const a = args && typeof args === 'object' ? args : {};
+  const tms = Math.min(Math.max(Number(a.timeout_ms) || def.timeout, 15000), 660000);
+  mcpStats.calls++; mcpStats.lastAt = Date.now();
+  mcpStats.perTool[name] = (mcpStats.perTool[name] || 0) + 1;
+  try {
+    const pl = await mcpCallRenderer(name, a, tms, ctx);
+    if (pl && pl.ok) return mcpToolResult(true, pl.data);
+    mcpStats.errors++;
+    return mcpToolResult(false, null, (pl && pl.error) || '渲染进程返回未知错误');
+  } catch (e) {
+    mcpStats.errors++;
+    return mcpToolResult(false, null, e.message);
   }
-  if (method === 'ping') return { id, result: {} };
-  if (method === 'tools/list') return { id, result: { tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) } };
-  if (method === 'tools/call') {
-    const name = String(params.name || '');
-    const def = MCP_TOOLS.find((t) => t.name === name);
-    if (!def) return { id, error: { code: -32602, message: '未知工具：' + name } };
-    const args = params.arguments || {};
-    const tms = Math.min(Math.max(Number(args.timeout_ms) || def.timeout, 15000), 660000);
-    mcpStats.calls++; mcpStats.lastAt = Date.now();
-    mcpStats.perTool[name] = (mcpStats.perTool[name] || 0) + 1;
-    try {
-      const pl = await mcpCallRenderer(name, args, tms, ctx);
-      if (pl && pl.ok) return { id, result: mcpToolResult(true, pl.data) };
-      mcpStats.errors++;
-      return { id, result: mcpToolResult(false, null, (pl && pl.error) || '渲染进程返回未知错误') };
-    } catch (e) {
-      mcpStats.errors++;
-      return { id, result: mcpToolResult(false, null, e.message) };
-    }
-  }
-  return { id, error: { code: -32601, message: '不支持的方法：' + method } };
 }
 
-async function mcpRpcOne(b, ctx) {
-  const r = await mcpRpc(b && typeof b === 'object' ? b : {}, ctx);
-  if (r.notify) return null;
-  return { jsonrpc: '2.0', id: r.id, ...(r.result !== undefined ? { result: r.result } : { error: r.error }) };
+/* 低层 Server 由官方 SDK 负责 JSON-RPC / 协议版本 / 错误码；这里只注册工具面。 */
+function mcpBuildServer(ctx) {
+  const srv = new McpSdkServer(MCP_SERVER_INFO, { capabilities: { tools: {} }, instructions: MCP_INSTRUCTIONS });
+  srv.setRequestHandler('tools/list', async () => ({
+    tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }))
+  }));
+  srv.setRequestHandler('tools/call', async (request) => {
+    const p = (request && request.params) || {};
+    return mcpRunTool(String(p.name || ''), p.arguments || {}, ctx);
+  });
+  return srv;
+}
+
+/* 现代 2026-07-28 入口：无状态、每请求一个 Server；legacy 由下面的 Node 传输单独兼容，
+   避免 SDK 默认 legacy SSE 改变旧客户端的 JSON 响应形态。 */
+function mcpCreateSdkHandler() {
+  mcpSdkHandler = createMcpHandler(({ authInfo }) => {
+    const ctx = (authInfo && authInfo.polychatCtx) || accessContext('mcp');
+    return mcpBuildServer(ctx);
+  }, {
+    legacy: 'reject',
+    maxRequestBodySize: MCP_BODY_MAX,
+    onerror: (e) => console.warn('[mcp] ' + (e && e.message))
+  });
+  mcpNodeHandler = toNodeHandler(mcpSdkHandler, {
+    maxRequestBodySize: MCP_BODY_MAX,
+    onerror: (e) => console.warn('[mcp] adapter ' + (e && e.message))
+  });
 }
 
 /* ---- 供给端点（FR-2）：OpenAI 兼容 /v1，与 MCP 同端口同令牌 ---- */
@@ -1114,13 +1145,19 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
     .filter((t) => t && t.type === 'function' && t.function && t.function.name)
     .slice(0, 24);
   const toolChoice = body.tool_choice === undefined ? 'auto' : body.tool_choice;
-  const toolMode = toolsReq.length > 0 && toolChoice !== 'none';
-  const toolBypass = toolsReq.length > 0 || msgs.some((m) => m && (m.role === 'tool' || (Array.isArray(m.tool_calls) && m.tool_calls.length)));
+  const pcExt = body.polychat && typeof body.polychat === 'object' ? body.polychat : {};
+  const rawProfile = String((req && req.headers && req.headers['x-polychat-prompt-profile']) || pcExt.prompt_profile || '').trim().toLowerCase();
+  let promptProfile = ['auto', 'chat', 'tools-auto', 'tools-strict'].includes(rawProfile) ? rawProfile : 'auto';
+  const toolWanted = toolsReq.length > 0 && toolChoice !== 'none';
+  if (!toolWanted) promptProfile = 'chat';
+  else if (promptProfile === 'auto') promptProfile = toolChoice === 'required' ? 'tools-strict' : 'tools-auto';
+  const toolMode = toolWanted && promptProfile !== 'chat';
+  const toolBypass = toolMode || msgs.some((m) => m && (m.role === 'tool' || (Array.isArray(m.tool_calls) && m.tool_calls.length)));
   const traceId = supplyNewId('tr_');
   const clientSession = String((req && req.headers && req.headers['x-polychat-session']) || '').trim();
   const provisionalSession = clientSession || supplyNewId('ps_');
   const extraH = Object.assign({ 'X-Polychat-Trace-Id': traceId },
-    toolsReq.length ? { 'X-Polychat-Tools': toolMode ? 'emulated' : 'off' } : {});
+    toolsReq.length ? { 'X-Polychat-Tools': toolMode ? 'emulated' : 'off', 'X-Polychat-Prompt-Profile': promptProfile } : {});
   const reqMeta = {
     messages: msgs.length,
     user_turns: msgs.filter((m) => m && m.role === 'user').length,
@@ -1129,6 +1166,7 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
     prompt_truncated: false,
     dropped_turns: 0,
     tool_mode: toolMode,
+    prompt_profile: promptProfile,
     tools_offered: toolsReq.length,
     tool_choice: typeof toolChoice === 'string' ? toolChoice : (toolChoice && toolChoice.function && toolChoice.function.name) || 'auto'
   };
@@ -1213,7 +1251,7 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
   try {
     const call = mcpCallRenderer('openai_completion', {
       messages: msgs, timeout_ms: Number(body.timeout_ms) || undefined,
-      tools: toolsReq, tool_choice: toolChoice, tool_mode: toolMode,
+      tools: toolsReq, tool_choice: toolChoice, tool_mode: toolMode, prompt_profile: promptProfile,
       client_session: clientSession, client_ua: String((req && req.headers && req.headers['user-agent']) || '').slice(0, 160), account_id: actx.accountId, trace_id: traceId
     }, 660000, actx, (wantStream && !toolMode) ? (ev) => {
       if (ev.meta) {
@@ -1292,7 +1330,7 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
       web: tr.web || {},
       req: Object.assign({}, reqMeta, tr.req || {}),
       cache: { hit: false, bypass: toolBypass },
-      tool: { mode: toolMode, offered: toolsReq.length, calls: toolCalls.length, parse: toolParse, repair: toolRepair, choice: reqMeta.tool_choice },
+      tool: { mode: toolMode, profile: pl.data.tool_profile || promptProfile, offered: toolsReq.length, calls: toolCalls.length, parse: toolParse, repair: toolRepair, choice: reqMeta.tool_choice },
       run: Object.assign({ queued_ms: qms, total_ms: Date.now() - tStart, first_token_ms: firstTokenMs, status: 'done' }, trRun),
       reply: {
         chars: content.length,
@@ -1308,7 +1346,7 @@ async function mcpSupplyHttp(res, u, body, cfg, ctx, req) {
     supplyTraceAppend(rec, supplyTraceAnomaly(rec.flags), toolUsed ? '' : content);
     const toolH = Object.assign(
       toolBypass ? { 'X-Polychat-Cache': 'BYPASS' } : { 'X-Polychat-Cache': 'MISS' },
-      toolsReq.length ? { 'X-Polychat-Tools': toolMode ? 'emulated' : 'off', 'X-Polychat-Tool-Calls': String(toolCalls.length), 'X-Polychat-Tool-Repair': String(toolRepair) } : {},
+      toolsReq.length ? { 'X-Polychat-Tools': toolMode ? 'emulated' : 'off', 'X-Polychat-Prompt-Profile': promptProfile, 'X-Polychat-Tool-Calls': String(toolCalls.length), 'X-Polychat-Tool-Repair': String(toolRepair) } : {},
       toolParse ? { 'X-Polychat-Tool-Parse': toolParse } : {}
     );
     if (wantStream) {
@@ -1377,8 +1415,13 @@ function mcpHttp(req, res) {
   }
   const cfg = auth.cfg, ctx = auth.ctx;
   const isV1 = u.startsWith('/v1');
-  if (isV1 ? req.method !== 'GET' && req.method !== 'POST' : req.method !== 'POST') {
-    mcpJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '方法不允许（/mcp 仅 POST；/v1/models GET、/v1/chat/completions POST，支持 stream:true 的 SSE）' } });
+  if (!isV1 && req.method !== 'POST') {
+    res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8', 'Allow': 'POST' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Method not allowed.' } }));
+    return;
+  }
+  if (isV1 && req.method !== 'GET' && req.method !== 'POST') {
+    mcpJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32600, message: '方法不允许（/v1/models GET、/v1/chat/completions POST，支持 stream:true 的 SSE）' } });
     return;
   }
   let buf = '';
@@ -1402,20 +1445,59 @@ function mcpHttp(req, res) {
       return;
     }
     if (u === '/mcp' && !cfg.enabled) { mcpJson(res, 503, { jsonrpc: '2.0', id: body.id ?? null, error: { code: -32000, message: 'MCP 工具未启用：请在「生态接入」面板开启 MCP 服务' } }); return; }
-    if (Array.isArray(body)) {
-      const rs = (await Promise.all(body.map((b) => mcpRpcOne(b, ctx)))).filter((x) => x !== null);
-      if (!rs.length) { res.writeHead(202); res.end(); return; }
-      mcpJson(res, 200, rs);
+    if (u === '/mcp') {
+      try {
+        // 官方 SDK 的 Node 适配器把 req.auth 透传给工具工厂；polychatCtx 只在进程内使用。
+        req.auth = {
+          token: String(cfg.token || ''),
+          clientId: String(ctx.accountId || 'local'),
+          scopes: Array.isArray(ctx.scopes) ? ctx.scopes.slice() : [],
+          polychatCtx: ctx
+        };
+        // 本机旧客户端/测试常省略 Accept；Streamable HTTP 两种响应都需要，缺失会 406。
+        const accept = String(req.headers.accept || '');
+        if (!/application\/json/i.test(accept) || !/text\/event-stream/i.test(accept)) {
+          req.headers.accept = 'application/json, text/event-stream';
+        }
+        const webReq = await toWebRequest(req, body);
+        const legacy = await isLegacyRequest(webReq, body);
+        if (legacy) {
+          const srv = mcpBuildServer(ctx);
+          const transport = new NodeStreamableHTTPServerTransport({
+            sessionIdGenerator: undefined,
+            enableJsonResponse: true,
+            maxRequestBodySize: MCP_BODY_MAX
+          });
+          let closed = false;
+          const cleanup = () => {
+            if (closed) return;
+            closed = true;
+            try { transport.close(); } catch (_) {}
+            try { srv.close(); } catch (_) {}
+          };
+          await srv.connect(transport);
+          res.once('close', cleanup);
+          await transport.handleRequest(req, res, body);
+          if (res.writableEnded) cleanup();
+        } else {
+          if (!mcpNodeHandler) throw new Error('MCP 服务尚未初始化');
+          await mcpNodeHandler(req, res, body);
+        }
+      } catch (e) {
+        try {
+          if (!res.headersSent) mcpJson(res, 500, { jsonrpc: '2.0', id: body && body.id !== undefined ? body.id : null, error: { code: -32603, message: 'MCP 协议处理异常：' + ((e && e.message) || e) } });
+          else if (!res.writableEnded) res.end();
+        } catch (_) {}
+      }
       return;
     }
-    const r = await mcpRpcOne(body, ctx);
-    if (!r) { res.writeHead(202); res.end(); return; }
-    mcpJson(res, 200, r);
   });
 }
 
 function mcpStop() {
   if (mcpServer) { try { mcpServer.close(); } catch (_) {} mcpServer = null; }
+  if (mcpSdkHandler) { try { mcpSdkHandler.close(); } catch (_) {} mcpSdkHandler = null; }
+  mcpNodeHandler = null;
   for (const [, p] of [...mcpPending]) p.reject(new Error('MCP 服务已停止'));
   if (mcpCfg && mcpCfg.port) {
     mcpCfg.port = 0;
@@ -1428,6 +1510,7 @@ function mcpServerPort() {
 
 function mcpStart() {
   mcpStop();
+  mcpCreateSdkHandler();
   const cfg = mcpEnsureCfg();
   return new Promise((resolve) => {
     let i = 0;
@@ -1779,6 +1862,9 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
     callback(allow.has(permission));
   });
+
+  // 本机生态服务（Ollama / OpenCode / Hermes / Open WebUI）：独立进程启停，不随 PolyChat 退出。
+  createLocalServices({ app, ipcMain, getToken: () => mcpEnsureCfg().token, getWorkdir: () => harnessRoot });
 
   ipcMain.handle('export-chat', async (event, { defaultName, content, title, filters } = {}) => {
     const ext = path.extname(String(defaultName || '')).slice(1).toLowerCase();

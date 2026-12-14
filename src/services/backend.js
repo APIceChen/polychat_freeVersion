@@ -114,12 +114,14 @@
     if (el) el.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
   }
   function openAcctCard(name) {
-    const map = { svc: 'acctCardSvc', brain: 'acctCardBrain', account: 'acctCardAccount' };
+    // 模型后端已并入本地生态卡：brain 直接展开本地生态，不再有独立卡片。
+    const map = { svc: 'acctCardSvc', brain: 'acctCardLocal', account: 'acctCardAccount' };
     const el = document.getElementById(map[name]);
     if (!el) return;
     document.querySelectorAll('details.acct-card').forEach((o) => { if (o !== el) o.open = false; });
     el.open = true;
-    if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const target = name === 'brain' ? document.getElementById('acctCardBrain') : el;
+    if (target && target.scrollIntoView) target.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
   /* ---------------- UI ---------------- */
   let brainProbeCache = null;

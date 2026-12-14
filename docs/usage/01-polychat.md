@@ -256,6 +256,63 @@
 - 视图偏好写在 `pc.acctMode`，但只在「源码运行 + 已登录」时生效；游客态不会把它写回档案。
 - 安装包里不含 `dev-reload.js`，也不注册这些快捷键；用户版不会因为残留配置启用开发功能。
 
+### 本机生态服务（本地生态卡）
+
+账号弹层里的「本地生态」卡管理本机配套程序，不需要再单独开 PowerShell 脚本：
+
+| 服务 | 端口 | 说明 |
+| --- | --- | --- |
+| Ollama | 11434 | 本地模型；自动指向项目内 `models/ollama`，可用 `POLYCHAT_MODELS_DIR` 覆盖 |
+| OpenCode | 41730 | Web 工作台；PolyChat 的 OpenCode 标签页直接嵌入该地址 |
+| Hermes | 9119 | Agent 面板 |
+| Strata | 8080 | Qwen4 / Qwen4-35B 引擎；需先指定模型目录，可配 8K–512K 上下文，与 Ollama 互斥，不参与「全部启动」 |
+| Open WebUI | 3000 | 可选图形界面，不参与「全部启动」 |
+
+操作：
+
+1. 打开 `账号与同步 → 本地生态`，行内图标：启动/停止、同步令牌、日志、打开（仅 Web 服务）、配置（齿轮）。悬停显示自定义 Tooltip（不使用系统原生提示）。
+2. 启动是**后台静默**的：点击后立即返回，不阻塞界面；Windows 下经隐藏启动器拉起，不会弹出 cmd 黑窗，服务自己的子进程（如 Ollama 的 `llama-server.exe`）也继承隐藏控制台。行内 pill 显示 `启动中 N%` 并出现细进度条，按日志关键标记（如 Ollama `Listening on`、Hermes `HERMES_DASHBOARD_READY`）与端口监听推进；端口就绪即 100%。启动中播放图标变为停止，可随时取消。
+3. `全部启动` 只拉起 Ollama / OpenCode / Hermes；Strata（Qwen4）与 Open WebUI 需单独启动，`全部停止` 则停止当前运行中的全部服务。
+4. 卡片展开时轮询状态：启动中 600ms 一次跟进进度，其余 5 秒一次；关闭卡片或弹层后暂停。
+5. 服务是**独立进程**：关闭 PolyChat 不会结束它们；日志写在 `userData/logs/svc-<id>.log`。进程启动后立即退出时，行内显示 `启动失败` 与退出码提示，日志可查原因。
+
+换一台电脑怎么配（安装位置 / 端口不同）：
+
+1. 展开「本地生态」，行首是各程序 Logo，右侧图标依次是：启动/停止、同步令牌、日志、打开、配置（滑杆）、安装指引；悬停有自定义 Tooltip。
+2. 程序已装但显示「未检测到」：点该行齿轮 `配置` → `浏览…` 选择程序；端口、模型目录不知道就留空。点 `保存` 后立即重新检测。
+3. **Strata 必须指定模型目录**（放置 `Qwen4-35B-A3B-Compact.strata` 等文件的目录）：点 Strata 行齿轮 → `模型目录` 选目录 → `保存`；未配置时行内会提示「需配置模型目录」，启动会被拒绝。默认安装位置是 `%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd`。
+4. **Strata 上下文**在同一弹层的 `上下文窗口` 选择：8K / 32K / 64K / 128K / 256K（模型原生上限）/ 512K（实验性外推）。修改后需停止再启动 Strata，并让客户端重新读取 `/v1/models`。窗口越大，KV 缓存与提示处理越吃内存；本机 24GB 内存建议 128K 以内，8K 最稳。
+5. 配置弹层里 `恢复默认` 清除该服务的所有自定义；`配置文件` 打开高级 JSON。文件里只有 `{"version": 1}` 属于正常，表示全部用默认，不需要手填。
+6. 保存后点播放图标启动；未安装时行尾会多一个 `安装指引`，说明默认安装位置和对应环境变量。
+
+- 配置优先级：环境变量（`POLYCHAT_*_EXE`、`POLYCHAT_MODELS_DIR`）> 配置弹层/JSON > 内置候选路径 > PATH。
+- 端口覆盖支持 Ollama / OpenCode / Strata / Open WebUI（Hermes 暂不支持，保存时会提示）；Ollama 改端口会同步写入 `OLLAMA_HOST`，Open WebUI 的 Ollama 与 Strata 地址随之更新。
+- 模型目录覆盖支持 Ollama / Strata；Strata 会以 `launch --model-path` 与 `--data-dir` 使用该目录。
+- 上下文覆盖只对 Strata 生效，写入 `--context`；可选 8192 / 16384 / 32768 / 65536 / 131072 / 262144 / 524288，默认 8192。
+- 配置文件损坏时自动回退默认并在卡片提示，不影响启停。
+- 仍需要手改 JSON 时，格式如下（字段可缺省）：
+
+```json
+{
+  "version": 1,
+  "services": {
+    "ollama": { "exe": "D:/Tools/Ollama/ollama.exe", "port": 11434, "modelsDir": "D:/models/ollama" },
+    "opencode": { "port": 41730 },
+    "strata": { "port": 8080, "modelsDir": "D:/models/qwen4", "context": 131072 }
+  }
+}
+```
+
+
+
+注意：
+
+- 启动 OpenCode / Hermes 时会注入当前 PolyChat 令牌为 `POLYCHAT_TOKEN`。若客户端配置里写死了旧令牌（`opencode.json` 的 `apiKey`、Hermes 的 `api_key` / MCP `Authorization`），行内会出现 `同步令牌`：点击后先把原文件备份为 `*.bak-时间戳`，只改 PolyChat 相关字段（不动 Ollama/Strata 的 key），再重启对应客户端生效。环境变量不能覆盖字面配置。
+- 端口被其他程序占用时（例如 Grafana 占了 3000），行内显示「端口被占用」并标出占用进程；PolyChat 不会启动失败重试，也不会在「停止」时误杀外部进程。
+- 可执行文件默认按常见安装位置探测；便携安装可用环境变量覆盖：`POLYCHAT_OLLAMA_EXE`、`POLYCHAT_OPENCODE_EXE`、`POLYCHAT_HERMES_EXE`、`POLYCHAT_STRATA_EXE`、`POLYCHAT_OPENWEBUI_EXE`；Strata 模型目录也可用 `POLYCHAT_STRATA_MODEL` 指定。
+- Strata 与 Ollama **不要同时跑**：Qwen4 启动后显存只剩约 300MB，再加载 Ollama 8B 会 OOM；切换前先停另一个，详见 [05 · Qwen4](05-qwen4-strata.md)。
+- 本地服务只是辅助：OpenCode / Hermes 的模型请求仍指向 PolyChat `127.0.0.1:17322/v1`，PolyChat 的 MCP / 供给必须保持开启。
+
 ### 开发热刷新与热重启（仅开发版）
 
 前置：源码运行（`启动源码开发版.bat` / `npm start`）+ 已登录 + 当前处于 `开发版` 视图。改代码不用再关窗口重跑 Bat。
@@ -368,6 +425,16 @@
 
 ### 步骤 2 · 客户端配置
 
+协议面：服务端已升级到 MCP **2026-07-28**（无状态核心、每请求 `_meta`、`server/discover`，
+不再要求 `initialize` 握手与 `Mcp-Session-Id`）。为兼容旧客户端，`initialize`（2025-06-18）
+仍可用；两类客户端都走同一个 `http://127.0.0.1:17322/mcp`，工具清单与 Bearer 令牌不变。
+MCP 只暴露 5 个站点/记忆工具，不暴露 Harness 的 `fs_*`/`shell_*` 或内部 Agent 协议。
+
+数据隔离：MCP 与 `/v1` 的站点调用使用**隐藏 Agent 会话**（与可见站点窗口共享登录 Cookie，
+但对话、DOM、历史完全独立）。外部调用不会出现在聚合台回复卡、`pc.history`、会话列表，
+也不会改变你正在看的站点页面。按 MCP 的 `aggregate_ask` / `site_image_gen` 视为独立请求，
+每次新会话；未打开可见站点窗口也能工作（自动在后台加载，登录态继承站点窗口的 Cookie；需登录的站点仍要先登录一次）。
+
 通用 `mcpServers` JSON（与弹层内示例同构；令牌替换为真实值）：
 
 ```json
@@ -448,7 +515,7 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 
 治理链路同闸门：参数错误 400、鉴权失败 401、节奏/额度治理 429、上游不可达 502/503/504；**缓存命中不计数**。Hermes / OpenCode 把该基地址填进 provider 配置即可对话——**注意这会真实发送到网页端站点**（见 [README · 安全约定](README.md#全局安全约定所有文档通用)）。
 
-> 站点窗口会停留在供给自己的会话上；你在聚合台手动发送时会自动导航回你的关联会话，不需要手动清理。对隔离要求高的任务，无需再手动点「新会话」——供给层会按上述阈值自动隔断。
+> `/v1` 与 MCP 使用后台隐藏会话，可见站点窗口不会被导航或写入；外部调用的对话、图片、原始 JSON 都不会出现在你正在看的聊天里。隐藏会话与可见站点共用登录 Cookie，首次调用会自动后台加载站点（冷启动多几秒），之后按上述阈值复用或隔断。
 
 ### 本地验证会话身份、截断与 trace（031）
 
@@ -571,15 +638,16 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 
 ### 配置表单
 
-`账号与同步` → 顶部「运行状态」+「模型后端」卡片：
+`账号与同步` → 顶部「运行状态」+「本地生态」卡片（模型后端已并入同一张卡）：
 
-![账号与同步 · 运行状态与模型后端](img/polychat-acct-brain.png)
+![账号与同步 · 本地生态（服务 + 模型后端）](img/polychat-acct-brain.png)
 
 | 区域 | 控件 | 说明 |
 | --- | --- | --- |
-| 运行状态 | 四个状态块 | MCP 服务、OpenAI 供给、本地模型、当前大脑；点块展开对应配置卡 |
-| 模式 | 下拉 | `网页协议`（默认，免费 Web 端当大脑）/ `OpenAI 兼容`（原生 tool-calling 后端） |
-| 预设 | 三张卡片 | `Qwen3 8B`（主力对话）/ `Coder 7B`（写代码）/ `Qwen4 35B`（Strata 8080）；点一下即切模型并补齐本机地址 |
+| 运行状态 | 四个状态块 | MCP 服务、OpenAI 供给、本地模型、当前大脑；点块展开对应配置卡，「当前大脑」落到本地生态 |
+| 本地服务 | 五行图标 | Ollama / OpenCode / Hermes / Strata / Open WebUI；先在这里启动对应推理引擎 |
+| 模型后端 · 模式 | 下拉 | `网页协议`（默认，免费 Web 端当大脑）/ `OpenAI 兼容`（原生 tool-calling 后端） |
+| 模型后端 · 预设 | 三张卡片 | `Qwen3 8B`（主力对话）/ `Coder 7B`（写代码）/ `Qwen4 35B`（Strata 8080）；点一下即切模型并补齐本机地址；卡片下方实时显示对应引擎「运行中 / 未启动 / 未安装」 |
 | 当前 | 状态行 + `测试连接` | 显示当前模型与地址；点击后请求该地址的 `/models`，返回模型列表与耗时 |
 | 高级 | 折叠 | 基地址、模型名、Key；本地模型无需 Key，网关 Key 只进本机加密保险箱 |
 

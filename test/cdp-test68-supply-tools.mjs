@@ -66,7 +66,7 @@ try {
     let json = null; try { json = JSON.parse(text); } catch (_) {}
     return { status: r.status, headers: Object.fromEntries(r.headers.entries()), text, json };
   };
-  const comp = (messages, extra) => post({ model: 'polychat-web', messages, ...(extra || {}) });
+  const comp = (messages, extra, opts) => post({ model: 'polychat-web', messages, ...(extra || {}) }, opts);
 
   // A. models 能力
   const mr = await fetch('http://127.0.0.1:' + st.port + '/v1/models', { headers: H });
@@ -94,6 +94,9 @@ try {
   const b0 = (b.json && b.json.choices && b.json.choices[0]) || {};
   const bm = b0.message || {};
   check('tool 结果回传后返回终答', b.status === 200 && b0.finish_reason === 'stop' && String(bm.content || '').includes('工具结果已收到'), JSON.stringify({ st: b.status, fin: b0.finish_reason, content: String(bm.content || '').slice(0, 80) }));
+  const tstats = JSON.parse(await ev(`JSON.stringify(window.PolyChatDebug.supplyToolStats())`));
+  const tsites = JSON.parse(await ev(`JSON.stringify(window.PolyChatDebug.supplyToolSites())`));
+  check('工具轮复用站点会话（非每步新对话）', tstats.reuse >= 1 && tsites.length >= 1, JSON.stringify({ stats: tstats, sites: tsites.map((x) => ({ turns: x.turns, seen: x.seen })) }));
 
   // D. tool_choice:none → 纯文本
   const c = await comp([{ role: 'user', content: 'TOOLTEST-CONTENT' }], { tools: TOOLS, tool_choice: 'none' });
@@ -104,14 +107,38 @@ try {
   const d = await comp([{ role: 'user', content: 'TOOLTEST-PROSE 读取文件' }], { tools: TOOLS, tool_choice: 'auto' });
   const dm = ((d.json && d.json.choices && d.json.choices[0]) || {}).message || {};
   check('prose 首次 → 修复后得到 tool_call', d.status === 200 && dm && dm.tool_calls && dm.tool_calls.length === 1 && d.headers['x-polychat-tool-repair'] === '1' && d.headers['x-polychat-tool-parse'] === 'ok', JSON.stringify({ st: d.status, repair: d.headers['x-polychat-tool-repair'], parse: d.headers['x-polychat-tool-parse'] }));
+  check('tools-auto profile 可见', d.headers['x-polychat-prompt-profile'] === 'tools-auto', JSON.stringify({ profile: d.headers['x-polychat-prompt-profile'] }));
 
-  // F. 始终 prose → 降级文本 + parse failed
-  const e = await comp([{ role: 'user', content: 'TOOLTEST-BAD 读取文件' }], { tools: TOOLS, tool_choice: 'auto' });
+  // F. tools-auto 自然终答 → 不修复、不包 JSON
+  const nat = await comp([{ role: 'user', content: 'TOOLTEST-NATURAL 介绍一下项目' }], { tools: TOOLS, tool_choice: 'auto' });
+  const nat0 = (nat.json && nat.json.choices && nat.json.choices[0]) || {};
+  const natm = nat0.message || {};
+  check('自然终答不触发修复且 parse ok', nat.status === 200 && nat0.finish_reason === 'stop' && !natm.tool_calls && /自然语言终答/.test(String(natm.content || '')) && nat.headers['x-polychat-tool-repair'] === '0' && nat.headers['x-polychat-tool-parse'] === 'ok', JSON.stringify({ st: nat.status, repair: nat.headers['x-polychat-tool-repair'], parse: nat.headers['x-polychat-tool-parse'], content: String(natm.content || '').slice(0, 40) }));
+
+  // G. tools-strict：required 下没有工具调用 → 修复一次后降级
+  const strictRes = await comp([{ role: 'user', content: 'TOOLTEST-NATURAL 只回答不要调用工具' }], { tools: TOOLS, tool_choice: 'required' });
+  const strict0 = (strictRes.json && strictRes.json.choices && strictRes.json.choices[0]) || {};
+  const strictM = strict0.message || {};
+  check('tools-strict/required 无调用 → 修复后降级', strictRes.status === 200 && !strictM.tool_calls && strict0.finish_reason === 'stop' && strictRes.headers['x-polychat-prompt-profile'] === 'tools-strict' && strictRes.headers['x-polychat-tool-repair'] === '1' && strictRes.headers['x-polychat-tool-parse'] === 'failed', JSON.stringify({ st: strictRes.status, profile: strictRes.headers['x-polychat-prompt-profile'], repair: strictRes.headers['x-polychat-tool-repair'], parse: strictRes.headers['x-polychat-tool-parse'] }));
+
+  // H. chat profile：即使带 tools 也走纯文本，不进入工具协议
+  const chat = await comp([{ role: 'user', content: 'TOOLTEST-NATURAL 介绍一下项目' }], { tools: TOOLS, tool_choice: 'auto' }, { headers: { 'X-Polychat-Prompt-Profile': 'chat' } });
+  const chat0 = (chat.json && chat.json.choices && chat.json.choices[0]) || {};
+  const chatm = chat0.message || {};
+  check('chat profile 强制纯文本', chat.status === 200 && !chatm.tool_calls && chat.headers['x-polychat-prompt-profile'] === 'chat' && chat.headers['x-polychat-tools'] === 'off', JSON.stringify({ st: chat.status, profile: chat.headers['x-polychat-prompt-profile'], tools: chat.headers['x-polychat-tools'] }));
+
+  // I. 外部 content 清洗：内部标记不穿透到 /v1
+  const marker = await comp([{ role: 'user', content: 'TOOLTEST-MARKER 普通问题' }]);
+  const markerM = ((marker.json && marker.json.choices && marker.json.choices[0]) || {}).message || {};
+  check('外部 content 不含内部标记', marker.status === 200 && String(markerM.content || '').includes('外部可见答案') && !/\[\[POLYCHAT-|\[\[TOOL-REPAIR\]\]/.test(String(markerM.content || '')), JSON.stringify({ st: marker.status, content: String(markerM.content || '').slice(0, 80) }));
+
+  // J. 始终非法 JSON → 降级文本 + parse failed
+  const e = await comp([{ role: 'user', content: 'TOOLTEST-BADJSON 读取文件' }], { tools: TOOLS, tool_choice: 'auto' });
   const e0 = (e.json && e.json.choices && e.json.choices[0]) || {};
   const em = e0.message || {};
   check('解析失败降级文本且不 5xx', e.status === 200 && !em.tool_calls && e0.finish_reason === 'stop' && e.headers['x-polychat-tool-parse'] === 'failed' && e.headers['x-polychat-tool-repair'] === '1', JSON.stringify({ st: e.status, fin: e0.finish_reason, parse: e.headers['x-polychat-tool-parse'] }));
 
-  // G. 多个工具调用
+  // H. 多个工具调用
   const f = await comp([{ role: 'user', content: 'TOOLTEST-MULTI 读取两个文件' }], { tools: TOOLS, tool_choice: 'auto' });
   const fm = ((f.json && f.json.choices && f.json.choices[0]) || {}).message || {};
   check('一次返回多个 tool_calls', f.status === 200 && fm && fm.tool_calls && fm.tool_calls.length === 2 && f.headers['x-polychat-tool-calls'] === '2', JSON.stringify({ st: f.status, n: fm && fm.tool_calls && fm.tool_calls.length }));
@@ -148,6 +175,16 @@ try {
   const k = await comp([{ role: 'user', content: 'TOOLTEST-CONTENT' }], { tools: TOOLS, tool_choice: 'auto' });
   const km = ((k.json && k.json.choices && k.json.choices[0]) || {}).message || {};
   check('content-only 终答 parse ok', k.status === 200 && String(km.content || '').includes('直接文本回答') && !km.tool_calls && k.headers['x-polychat-tool-parse'] === 'ok' && k.headers['x-polychat-tool-repair'] === '0', JSON.stringify({ st: k.status, parse: k.headers['x-polychat-tool-parse'], repair: k.headers['x-polychat-tool-repair'] }));
+
+  // L. OpenCode 会话标题请求：本地即时生成短标题，不进入网页池
+  const titleMsgs = [{ role: 'user', content: 'Generate a title for this conversation:\nuser: 分析一下工作区中的PolyChat是什么项目\nassistant: （略）' }];
+  const t0 = Date.now();
+  const tt = await comp(titleMsgs);
+  const tms = Date.now() - t0;
+  const tm = ((tt.json && tt.json.choices && tt.json.choices[0]) || {}).message || {};
+  const tcontent = String(tm.content || '');
+  check('标题请求本地生成短标题', tt.status === 200 && tcontent === '分析一下工作区中的PolyChat是什么项目' && tcontent.length <= 50 && !tcontent.includes('\n') && tt.headers['x-polychat-site'] === 'local', JSON.stringify({ st: tt.status, title: tcontent, site: tt.headers['x-polychat-site'] }));
+  check('标题请求即时返回不访问网页池', tms < 3000 && tms >= 0, JSON.stringify({ ms: tms }));
 
   check('无控制台异常', errs.length === 0, errs.slice(0, 2).join(' | '));
 } catch (e) {

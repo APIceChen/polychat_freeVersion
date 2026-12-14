@@ -84,6 +84,9 @@
     <button class="tab tab-brain" data-tab="brain" title="本地大脑：直接与 Ollama / OpenAI 兼容模型对话，不需要任何网页站点">
       <span class="tdot" id="brainTabDot"></span>本地大脑
     </button>
+    <button class="tab tab-opencode" data-tab="opencode" title="OpenCode 工作台：外部本地应用，请先启动 opencode web">
+      <span class="tdot" style="--hue:200"></span>OpenCode
+    </button>
     <!-- 站点 tab 动态生成 -->
   </nav>
   <button class="tab-scroll" id="tabScrollR" title="向右滚动标签" aria-label="向右滚动标签">
@@ -410,6 +413,32 @@
           <span id="brainFootMeta">仅在本机运行 · 对话保存在本机</span>
           <span class="flex-sp"></span>
           <button class="btn ghost small" id="brainClearChat" title="清空这个窗口里的本地对话（不影响聚合会话）">清空本地对话</button>
+        </div>
+      </div>
+
+      <!-- OpenCode 外部应用视图：只承载它自己的 Web UI，不跑站点适配器 -->
+      <div class="view opencode-view" id="opencodeView">
+        <div class="opencode-head">
+          <span class="opencode-ico" aria-hidden="true">OC</span>
+          <div class="opencode-title">
+            <b>OpenCode 工作台</b>
+            <span>外部应用视图 · 127.0.0.1:41730</span>
+          </div>
+          <span class="flex-sp"></span>
+          <span class="opencode-status" id="openCodeStatus">未连接</span>
+          <button class="btn ghost small" id="openCodeReload" title="重新加载 OpenCode Web">刷新</button>
+          <button class="btn ghost small" id="openCodeExternal" title="用系统浏览器打开 OpenCode Web">浏览器打开</button>
+        </div>
+        <div class="opencode-body">
+          <div class="opencode-banner" id="openCodeBanner">
+            <b>OpenCode 未运行或端口不可达</b>
+            <p>先在终端运行 <code>opencode web --port 41730 --hostname 127.0.0.1</code>，再点「刷新」。也可以点「浏览器打开」。</p>
+            <div class="opencode-banner-actions">
+              <button class="btn ghost small" id="openCodeCopyCmd">复制启动命令</button>
+              <button class="btn ghost small" id="openCodeRetry">刷新</button>
+            </div>
+          </div>
+          <webview id="openCodeWv" partition="persist:opencode" allowpopups webpreferences="backgroundThrottling=no"></webview>
         </div>
       </div>
 
@@ -749,65 +778,85 @@
       </div>
     </details>
 
-    <details class="acct-card" id="acctCardBrain">
+    <details class="acct-card" id="acctCardLocal">
       <summary>
-        <span class="acct-card-title">模型后端</span>
-        <span class="pill info" id="brainPill">网页协议</span>
-        <span class="acct-card-brief" id="acctBrainBrief">Harness 大脑</span>
+        <span class="acct-card-title">本地生态</span>
+        <span class="pill info" id="svcPill">—</span>
+        <span class="acct-card-brief" id="svcBrief">Ollama · OpenCode · Hermes</span>
         <span class="acct-caret" aria-hidden="true"></span>
       </summary>
       <div class="acct-card-body">
-        <p class="tuner-sub">Harness 使用哪个模型：本地 Ollama 零发送；网页协议走免费站点池。不可达时本轮自动回退网页协议（Harness 开关不变）。</p>
-        <div class="brain-row">
-          <span class="brain-lbl">模式</span>
-          <select id="brainModeSel" class="mono">
-            <option value="web">网页协议（免费站点大脑，默认）</option>
-            <option value="openai">OpenAI 兼容（本地 / 网关 / 自备 Key）</option>
-          </select>
+        <p class="tuner-sub">管理本机服务的启停与状态，并在下方选择 Harness 使用的模型后端；本地模型需要对应引擎先启动，关闭 PolyChat 不影响已启动的服务。</p>
+        <div class="svc-actions">
+          <button class="btn ghost small" id="svcRefresh">刷新</button>
+          <button class="btn primary small" id="svcStartAll">全部启动</button>
+          <button class="btn ghost small danger" id="svcStopAll">全部停止</button>
+          <span class="svc-hint" id="svcHint"></span>
         </div>
-        <div class="brain-presets">
-          <button class="brain-preset brain-preset-card" data-bmodel="qwen3:8b" data-bbase="http://127.0.0.1:11434/v1" title="日常问答、写作、翻译、资料整理（Ollama · RTX 5060 实测全显存）">
-            <b>Qwen3 8B</b><span>主力对话 · 本地 Ollama</span>
-          </button>
-          <button class="brain-preset brain-preset-card" data-bmodel="qwen2.5-coder:7b" data-bbase="http://127.0.0.1:11434/v1" title="代码生成、审查与重构（切换后本机按需换载，不常驻双模型）">
-            <b>Coder 7B</b><span>写代码 · 本地 Ollama</span>
-          </button>
-          <button class="brain-preset brain-preset-card brain-preset-wide" data-bmodel="qwen4-35b-a3b-custom-qwen4-compact" data-bbase="http://127.0.0.1:8080/v1" title="Qwen4-35B Compact · Strata 本地服务（需先启动 8080；约占 7.6GB 显存，启动前关闭 Ollama 8B）">
-            <b>Qwen4 35B</b><span>MoE · Strata 本地 · 需 8080 服务</span>
-          </button>
-        </div>
-        <div class="brain-now">
-          <i class="brain-dot" id="brainDotOllama"></i>
-          <span id="brainNowText">—</span>
-          <span class="flex-sp"></span>
-          <button class="btn ghost small" id="brainTest">测试连接</button>
-        </div>
-        <p class="brain-test-res" id="brainTestRes"></p>
-        <details class="brain-adv">
-          <summary>高级：基地址 / 模型名 / Key</summary>
-          <div class="brain-form">
-            <div class="brain-row">
-              <span class="brain-lbl">基地址</span>
-              <input id="brainBase" class="mono" placeholder="http://127.0.0.1:11434/v1">
-            </div>
-            <div class="brain-row">
-              <span class="brain-lbl">模型</span>
-              <input id="brainModel" class="mono" placeholder="如 qwen3:8b / qwen2.5-coder:7b / qwen4-35b-a3b-custom-qwen4-compact" list="brainModelPresets">
-              <datalist id="brainModelPresets">
-                <option value="qwen3:8b">主力对话</option>
-                <option value="qwen2.5-coder:7b">写代码专用</option>
-                <option value="qwen4-35b-a3b-custom-qwen4-compact">Qwen4-35B Compact（Strata）</option>
-              </datalist>
-            </div>
-            <div class="brain-row">
-              <span class="brain-lbl">Key</span>
-              <input id="brainKey" type="password" class="mono" placeholder="本地模型可留空">
-              <button class="btn ghost small" id="brainKeySave">保存</button>
-              <button class="btn ghost small" id="brainKeyClear">清除</button>
-            </div>
-          </div>
+        <div class="svc-rows" id="svcRows"></div>
+        <details class="svc-logs" id="svcLogs" hidden>
+          <summary><span id="svcLogTitle">日志</span><button class="btn ghost small" id="svcLogRefresh">刷新</button></summary>
+          <pre class="mono svc-log" id="svcLogText">—</pre>
         </details>
-        <p class="acct-path">本地模型无需 Key；网关或自备 Key 只进本机加密保险箱，不进 localStorage。</p>
+
+        <section class="svc-brain" id="acctCardBrain" aria-label="模型后端">
+          <div class="svc-brain-head">
+            <b>模型后端</b>
+            <span class="pill info" id="brainPill">网页协议</span>
+            <span class="acct-card-brief" id="acctBrainBrief">Harness 大脑</span>
+          </div>
+          <p class="tuner-sub">Harness 使用哪个模型。本地模型需先在上方启动对应引擎（Ollama / Strata）；不可达时本轮自动回退网页协议（Harness 开关不变）。</p>
+          <div class="brain-row">
+            <span class="brain-lbl">模式</span>
+            <select id="brainModeSel" class="mono">
+              <option value="web">网页协议（免费站点大脑，默认）</option>
+              <option value="openai">OpenAI 兼容（本地 / 网关 / 自备 Key）</option>
+            </select>
+          </div>
+          <div class="brain-presets">
+            <button class="brain-preset brain-preset-card" data-bmodel="qwen3:8b" data-bbase="http://127.0.0.1:11434/v1" data-bsvc="ollama" title="日常问答、写作、翻译、资料整理（Ollama · RTX 5060 实测全显存）">
+              <b>Qwen3 8B</b><span>主力对话 · 本地 Ollama</span><em class="brain-preset-svc">引擎未检测</em>
+            </button>
+            <button class="brain-preset brain-preset-card" data-bmodel="qwen2.5-coder:7b" data-bbase="http://127.0.0.1:11434/v1" data-bsvc="ollama" title="代码生成、审查与重构（切换后本机按需换载，不常驻双模型）">
+              <b>Coder 7B</b><span>写代码 · 本地 Ollama</span><em class="brain-preset-svc">引擎未检测</em>
+            </button>
+            <button class="brain-preset brain-preset-card brain-preset-wide" data-bmodel="qwen4-35b-a3b-custom-qwen4-compact" data-bbase="http://127.0.0.1:8080/v1" data-bsvc="strata" title="Qwen4-35B Compact · Strata 本地服务（需先启动 8080；约占 7.6GB 显存，启动前关闭 Ollama 8B）">
+              <b>Qwen4 35B</b><span>MoE · Strata 本地 · 需 8080 服务</span><em class="brain-preset-svc">引擎未检测</em>
+            </button>
+          </div>
+          <div class="brain-now">
+            <i class="brain-dot" id="brainDotOllama"></i>
+            <span id="brainNowText">—</span>
+            <span class="flex-sp"></span>
+            <button class="btn ghost small" id="brainTest">测试连接</button>
+          </div>
+          <p class="brain-test-res" id="brainTestRes"></p>
+          <details class="brain-adv">
+            <summary>高级：基地址 / 模型名 / Key</summary>
+            <div class="brain-form">
+              <div class="brain-row">
+                <span class="brain-lbl">基地址</span>
+                <input id="brainBase" class="mono" placeholder="http://127.0.0.1:11434/v1">
+              </div>
+              <div class="brain-row">
+                <span class="brain-lbl">模型</span>
+                <input id="brainModel" class="mono" placeholder="如 qwen3:8b / qwen2.5-coder:7b / qwen4-35b-a3b-custom-qwen4-compact" list="brainModelPresets">
+                <datalist id="brainModelPresets">
+                  <option value="qwen3:8b">主力对话</option>
+                  <option value="qwen2.5-coder:7b">写代码专用</option>
+                  <option value="qwen4-35b-a3b-custom-qwen4-compact">Qwen4-35B Compact（Strata）</option>
+                </datalist>
+              </div>
+              <div class="brain-row">
+                <span class="brain-lbl">Key</span>
+                <input id="brainKey" type="password" class="mono" placeholder="本地模型可留空">
+                <button class="btn ghost small" id="brainKeySave">保存</button>
+                <button class="btn ghost small" id="brainKeyClear">清除</button>
+              </div>
+            </div>
+          </details>
+          <p class="acct-path">本地模型无需 Key；网关或自备 Key 只进本机加密保险箱，不进 localStorage。</p>
+        </section>
       </div>
     </details>
 
@@ -889,6 +938,51 @@
     </div>
   </div>
 </div>
+
+<!-- 本地生态 · 单服务配置 -->
+<div class="svc-cfg-scrim" id="svcCfgScrim" hidden>
+  <div class="svc-cfg" role="dialog" aria-modal="true" aria-labelledby="svcCfgTitle">
+    <div class="svc-cfg-head">
+      <span class="svc-logo" id="svcCfgLogo">OC</span>
+      <b id="svcCfgTitle">配置</b>
+      <button class="acct-x" id="svcCfgClose" data-tip="关闭（Esc）" aria-label="关闭">✕</button>
+    </div>
+    <label class="svc-cfg-field">程序路径（留空自动检测）
+      <div class="svc-cfg-line">
+        <input id="svcCfgExe" class="mono" placeholder="点「浏览」选择可执行文件">
+        <button class="btn ghost small" id="svcCfgPick">浏览…</button>
+      </div>
+    </label>
+    <label class="svc-cfg-field" id="svcCfgPortWrap">端口（留空使用默认）
+      <input id="svcCfgPort" type="number" min="1" max="65535" placeholder="留空使用默认">
+    </label>
+    <label class="svc-cfg-field" id="svcCfgCtxWrap">上下文窗口（越大越占内存）
+      <select id="svcCfgCtx">
+        <option value="8192">8K · 最省内存（默认）</option>
+        <option value="32768">32K</option>
+        <option value="65536">64K</option>
+        <option value="131072">128K</option>
+        <option value="262144">256K · 模型原生上限</option>
+        <option value="524288">512K · 实验性外推</option>
+      </select>
+    </label>
+    <label class="svc-cfg-field" id="svcCfgMdWrap"><span id="svcCfgMdLabel">模型目录（留空使用默认）</span>
+      <div class="svc-cfg-line">
+        <input id="svcCfgMd" class="mono" placeholder="留空使用默认">
+        <button class="btn ghost small" id="svcCfgPickMd">浏览…</button>
+      </div>
+    </label>
+    <p class="svc-cfg-hint" id="svcCfgHint">不知道填什么？先点「浏览」选择程序；端口和模型目录留空即用默认。</p>
+    <div class="svc-cfg-actions">
+      <button class="btn ghost small" id="svcCfgFile" data-tip="高级：直接编辑 local-services.json">配置文件</button>
+      <button class="btn ghost small svc-stop" id="svcCfgReset" data-tip="清除该服务的自定义路径/端口/模型目录">恢复默认</button>
+      <span class="flex-sp"></span>
+      <button class="btn ghost small" id="svcCfgCancel">取消</button>
+      <button class="btn primary small" id="svcCfgSave">保存</button>
+    </div>
+  </div>
+</div>
+<div class="svc-tip" id="svcTip" role="tooltip" hidden></div>
 
 <!-- 会话历史管理：多条聚合会话 切换 / 重命名 / 删除 / 新建 -->
 <div class="modal-scrim" id="sessionScrim" hidden>
@@ -1161,6 +1255,7 @@
 <script src="services/account.js"></script>
 <script src="services/about.js"></script>
 <script src="services/mcp-bridge.js"></script>
+<script src="services/local-services.js"></script>
 <script src="services/gov.js"></script>
 <script src="core/app.js"></script>
 </body>

@@ -2,7 +2,7 @@
 
 > 前置：Windows x64 · NVIDIA 显卡（本机 RTX 5060 8GB）· 已按 [02 · Ollama](02-ollama.md) 装好 Ollama。
 > 本篇记录 **Qwen4-35B-A3B Compact** 的安装、启动、测速与三平台对接；实测引擎 **Strata 0.2.28** + **q4-lite 0.1.75.1**。
-> 本机实测：24GB 内存、8GB 显存、8K 上下文、MTP 关闭时 decode 约 **19.4 tok/s**，prefill 约 35–38 tok/s。参考视频的 70–80 tok/s 是 32GB 内存 + 专用推理机的结果，本机不能按同速预期。
+> 本机实测：24GB 内存、8GB 显存、MTP 关闭时 decode 约 **19.4 tok/s**，prefill 约 35–38 tok/s（8K 基准；当前可用 128K，但提示越长预填越慢）。参考视频的 70–80 tok/s 是 32GB 内存 + 专用推理机的结果，本机不能按同速预期。
 
 ## 0 · 先读：它和 Ollama 不是一类
 
@@ -118,7 +118,7 @@ curl -L -C - -o Qwen4-35B-A3B-MTP.strata     "$BASE/Qwen4-35B-A3B-MTP.strata"
 ```powershell
 strata launch --model-path "D:\polychat-models\qwen4" `
   --custom-label "Qwen4-Compact" --data-dir "D:\polychat-models\qwen4" `
-  --context 8k --vision off --kv int8 --parallel 1 --mtp off `
+  --context 128k --vision off --kv int8 --parallel 1 --mtp off `
   --tune skip --access local --no-api-key --port 8080 --yes --no-tui
 ```
 
@@ -127,10 +127,14 @@ strata launch --model-path "D:\polychat-models\qwen4" `
 | 参数 | 本机取值 | 原因 |
 | --- | --- | --- |
 | `--mtp off` | 关闭 | 8GB 显存已被 Qwen4 占满，MTP 草稿层没有余量 |
-| `--context 8k` | 8K | 24GB 内存下先保证能启动；上下文越大越吃内存 |
+| `--context 128k` | 128K | 模型原生上限 256K；本机 24GB 内存下 128K 较稳，8K 最省内存，256K+ 需更多内存 |
 | `--vision off` | 关闭 | 不下载/加载 0.9GB 图片模块，纯文本使用 |
 | `--kv int8` | int8 | 降低 KV 缓存占用 |
 | `--parallel 1` | 单并发 | 内存/显存只够一个请求 |
+
+也可以不敲命令，在聚言 `账号与同步 → 本地生态` 的 **Strata** 行点齿轮，把 `模型目录` 选到 `D:\polychat-models\qwen4`，并在 `上下文窗口` 选择 8K–512K 后保存，再点启动；端口可在同一弹层修改。首次使用前需配置模型目录，否则行内会提示「需配置模型目录」。停止同理点行内停止（或 `strata launch --stop`）。
+
+> 上下文窗口大不等于回答快：本机 prefill 约 35–38 tok/s，10 万 token 的提示单次预填就要几十分钟。日常对话/写代码建议 32K 左右；长文档检索再临时开到 128K/256K。
 
 首次启动会校验 22GB 文件并加载专家，约几十秒到数分钟。成功后会打印：
 
@@ -190,16 +194,17 @@ nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
 
 ## 4 · 聚言 PolyChat 对接
 
-已在本机模型后端卡片增加 **Qwen4 35B** 预设：
+模型后端已并入「本地生态」卡，**Qwen4 35B** 预设就在服务列表下方：
 
-![聚言模型后端：Qwen4 35B 预设与 8080 地址](img/polychat-acct-qwen4.png)
+![聚言本地生态：Strata 服务 + Qwen4 35B 预设](img/polychat-acct-qwen4.png)
 
 > 该预设来自本次代码更新；聚言窗口按 `Ctrl+R` 重载或重启后出现。
 
-1. 打开 `账号与同步 → 模型后端`。
-2. 点 `Qwen4 35B`（MoE · Strata 本地 · 需 8080 服务）。
+1. 打开 `账号与同步 → 本地生态`，先在 Strata 行点启动；预设卡下方应显示「引擎运行中」。
+2. 在同一张卡下方点 `Qwen4 35B`（MoE · Strata 本地 · 需 8080 服务）。
 3. 自动填：模式 `OpenAI 兼容`、基地址 `http://127.0.0.1:8080/v1`、模型 `qwen4-35b-a3b-custom-qwen4-compact`。
 4. 点「测试连接」，应返回模型列表；本地服务无需 Key。
+5. 改用 Qwen3 / Coder 前，先在服务列表停止 Strata、启动 Ollama；两者不要同时跑。
 
 点击 `Qwen3 8B` / `Coder 7B` 会把基地址切回 `11434`，避免在 Ollama 端口上请求 Qwen4 模型。
 

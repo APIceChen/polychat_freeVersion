@@ -369,9 +369,9 @@
   }
 
   // 收尾/抓取时收敛宿主不可达图片（blob: → data:、相对路径补绝对）；失败保留原 html 不阻断收尾
-  async function inlineHtml(p, html) {
+  async function inlineHtml(p, html, siteRt) {
     if (!html || !/<img\b/i.test(html)) return html;
-    const rt = RT[p.id];
+    const rt = siteRt || RT[p.id];
     if (!rt || !rt.wv) return html;
     try {
       const res = await execGuest(rt.wv, '(' + guestInlineImages.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 15000);

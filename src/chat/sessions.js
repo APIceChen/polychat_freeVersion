@@ -298,8 +298,8 @@
     persistHistory(); paintBind(); paintSessionBar(); paintAgBind();
     return b;
   }
-  async function convInfoOf(pid) {
-    const p = PROVIDERS.find((x) => x.id === pid); const rt = RT[pid];
+  async function convInfoOf(pid, siteRt) {
+    const p = PROVIDERS.find((x) => x.id === pid); const rt = siteRt || RT[pid];
     if (!p || !rt.wv || !rt.ready) return null;
     try { return await execGuest(rt.wv, '(' + guestConvInfo.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { return null; }
   }

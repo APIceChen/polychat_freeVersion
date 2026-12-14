@@ -80,7 +80,8 @@
     } catch (_) { return false; }
   }
   const restoredFromVault = hydrateFromVault();
-  const RT = {};                     // 每站点运行时
+  const RT = {};                     // 每站点运行时（用户可见 webview）
+  const ART = {};                    // 每站点 Agent 运行时（隐藏 webview；/v1、MCP 聚合专用）
   let joined = new Set(store.get('joined', ['demo']));
   let overrides = store.get('overrides', {});
   let history = store.get('history', []);   // [{id,ts,prompt,atts,ctx,replies:{pid:{status,text,error}}}]

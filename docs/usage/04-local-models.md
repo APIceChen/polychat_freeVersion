@@ -72,13 +72,14 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 
 ## 4 · 聚言：本地大脑配置
 
-入口：顶栏 `账号与同步` → 顶部「运行状态」+「模型后端」卡片。
+入口：顶栏 `账号与同步` → 顶部「运行状态」+「本地生态」卡片（服务列表在上，模型后端在下）。
 
-![聚言运行状态与模型后端](img/polychat-acct-brain.png)
+![聚言本地生态：服务与模型后端](img/polychat-acct-brain.png)
 
 | 区域 | 填写 / 操作 |
 | --- | --- |
 | 运行状态 | 四块：MCP 服务、OpenAI 供给、本地模型、当前大脑；点块展开对应卡片 |
+| 本地服务 | 先启动 Ollama（Qwen3 / Coder）或 Strata（Qwen4）；预设卡显示对应引擎状态 |
 | 模式 | `OpenAI 兼容（本地 / 网关 / 自备 Key）` |
 | 预设 | 点 `Qwen3 8B`（主力）、`Coder 7B`（写代码）或 `Qwen4 35B`（Strata）自动填模型与本机地址 |
 | 测试连接 | 请求当前 `baseURL/models`，显示模型列表与耗时；Ollama 正常约几毫秒 |

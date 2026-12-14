@@ -283,6 +283,48 @@
     b.classList.toggle('show', !!msg);
     b.classList.toggle('err', !!isErr);
   }
+  /* ---------------- Agent 隐藏 webview（035 P1） ----------------
+     /v1 供给、MCP 聚合/生图不再复用用户可见站点会话；隐藏 webview 与可见 webview 使用
+     同一个 persist:<pid> 分区，共享登录 Cookie，但 DOM/会话/滚动位置完全独立。 */
+  function agentRuntimeFor(pid) {
+    const p = PROVIDERS.find((x) => x.id === pid);
+    if (!ART[pid]) {
+      ART[pid] = {
+        wv: null, ready: false, busy: false, state: 'off', url: p ? p.url : '',
+        lastText: '', lastSendTs: 0, lastCid: '', manualNav: null, holdBind: false,
+        selfNavUntil: 0, agent: true
+      };
+    }
+    return ART[pid];
+  }
+  function connectAgent(p) {
+    const rt = agentRuntimeFor(p.id);
+    if (rt.wv) return rt.wv;
+    let host = document.getElementById('agentWebviewHost');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'agentWebviewHost';
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = 'position:fixed;left:-12000px;top:0;width:1280px;height:900px;overflow:hidden;pointer-events:none;';
+      document.body.appendChild(host);
+    }
+    const wv = document.createElement('webview');
+    wv.setAttribute('partition', 'persist:' + p.id);
+    wv.setAttribute('allowpopups', '');
+    wv.setAttribute('webpreferences', 'backgroundThrottling=no');
+    wv.setAttribute('src', p.url);
+    host.appendChild(wv);
+    rt.wv = wv; rt.ready = false; rt.state = 'loading'; rt.url = p.url;
+    wv.addEventListener('dom-ready', () => { rt.ready = true; rt.state = 'ready'; });
+    wv.addEventListener('did-navigate', (e) => { rt.url = e.url || rt.url; });
+    wv.addEventListener('did-navigate-in-page', (e) => { rt.url = e.url || rt.url; });
+    wv.addEventListener('did-fail-load', (e) => {
+      if (e.errorCode === -3) return;
+      rt.ready = false; rt.state = 'error';
+    });
+    wv.addEventListener('destroyed', () => { rt.wv = null; rt.ready = false; rt.state = 'off'; });
+    return wv;
+  }
   function disconnect(p) {
     const rt = RT[p.id];
     if (rt.wv) { rt.wv.remove(); rt.wv = null; }
@@ -321,18 +363,70 @@
     });
     $('#tabs').appendChild(tab);
   }
+  /* ---------------- OpenCode 外部应用视图 ----------------
+     只承载 OpenCode 自己的 Web UI；不跑站点适配器、不参与 joined 聚合。 */
+  const OPENCODE_URL = 'http://127.0.0.1:41730';
+  let openCodeBooted = false;
+  function setOpenCodeState(kind, text) {
+    const st = $('#openCodeStatus');
+    if (st) { st.textContent = text; st.className = 'opencode-status' + (kind ? ' ' + kind : ''); }
+    const bn = $('#openCodeBanner');
+    if (bn) bn.hidden = kind !== 'err';
+  }
+  function loadOpenCode(force) {
+    const wv = $('#openCodeWv');
+    if (!wv) return;
+    if (!openCodeBooted) {
+      openCodeBooted = true;
+      setOpenCodeState('', '连接中…');
+      wv.setAttribute('src', OPENCODE_URL);
+    } else if (force) {
+      setOpenCodeState('', '连接中…');
+      wv.reload();
+    }
+  }
+  (() => {
+    const wv = $('#openCodeWv');
+    if (!wv) return;
+    const syncOpenCodeState = () => {
+      let u = '';
+      try { u = wv.getURL(); } catch (_) {}
+      if (/^https?:\/\/(127\.0\.0\.1|localhost):41730(\/|$)/.test(u)) setOpenCodeState('ok', '已连接');
+      else setOpenCodeState('err', '不可达');
+    };
+    wv.addEventListener('did-start-loading', () => { if (openCodeBooted) setOpenCodeState('', '连接中…'); });
+    wv.addEventListener('dom-ready', syncOpenCodeState);
+    wv.addEventListener('did-stop-loading', syncOpenCodeState);
+    wv.addEventListener('did-navigate-in-page', syncOpenCodeState);
+    wv.addEventListener('did-fail-load', (e) => {
+      if (e.errorCode === -3) return;
+      setOpenCodeState('err', '不可达');
+    });
+    const reload = () => loadOpenCode(true);
+    const ext = $('#openCodeExternal');
+    const retry = $('#openCodeRetry');
+    const copy = $('#openCodeCopyCmd');
+    if ($('#openCodeReload')) $('#openCodeReload').addEventListener('click', reload);
+    if (retry) retry.addEventListener('click', reload);
+    if (ext) ext.addEventListener('click', () => window.polychat.openExternal(OPENCODE_URL));
+    if (copy) copy.addEventListener('click', () => window.polychat.clipboardWrite('opencode web --port 41730 --hostname 127.0.0.1'));
+  })();
   function switchTab(id) {
     activeTab = id;
     $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === id));
     $('#aggregateView').classList.toggle('active', id === 'aggregate');
     $('#agentView').classList.toggle('active', id === 'agent');
     const bv = $('#brainView'); if (bv) bv.classList.toggle('active', id === 'brain');
+    const ov = $('#opencodeView'); if (ov) ov.classList.toggle('active', id === 'opencode');
+    document.body.classList.toggle('opencode-active', id === 'opencode');
     $$('.wv-wrap').forEach((w) => w.classList.toggle('active', w.dataset.pid === id));
-    if (id !== 'aggregate' && id !== 'agent' && id !== 'brain' && focusedPid !== id) setFocus(id, true);
+    if (id === 'opencode') loadOpenCode(false);
+    if (id !== 'aggregate' && id !== 'agent' && id !== 'brain' && id !== 'opencode' && focusedPid !== id) setFocus(id, true);
     revealTab(id);
   }
   $('.tab[data-tab="aggregate"]').addEventListener('click', () => switchTab('aggregate'));
   $('.tab[data-tab="agent"]').addEventListener('click', () => switchTab('agent'));
+  $('.tab[data-tab="opencode"]').addEventListener('click', () => switchTab('opencode'));
 
   /* ---- 标签条横向滚动：滚轮映射 / 两侧按钮 / 边缘渐隐 / 激活标签自动入视 ---- */
   const tabsEl = $('#tabs'), tabbarEl = $('#tabbar');

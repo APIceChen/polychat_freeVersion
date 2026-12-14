@@ -25,10 +25,22 @@ function killTree() {
 }
 let pass = 0, fail = 0;
 const check = (n, ok, x) => { ok ? pass++ : fail++; console.log((ok ? 'PASS' : 'FAIL') + ' | ' + n + (x ? ' | ' + x : '')); };
-const guest = (pid, js) => `(()=>{const wv=document.querySelector('.wv-wrap[data-pid="${pid}"] webview');if(!wv)return Promise.resolve(false);return wv.executeJavaScript(${JSON.stringify(js)})})()`;
+// 035 P1：供给/聚合走隐藏 Agent webview（#agentWebviewHost），捕获与注入都针对它，而非用户可见站点。
+const guest = (pid, js) => `(()=>{const wv=document.querySelector('#agentWebviewHost webview');if(!wv)return Promise.resolve(false);return wv.executeJavaScript(${JSON.stringify(js)})})()`;
 // 供给会为每次新会话重载站点页，webview 内的监听器会丢：挂 dom-ready 重装，确保重置后仍能抓到本次输入。
 const CAP_JS = `(()=>{const i=document.querySelector('#chat-input');if(!i)return false;if(!window.__capOn){window.__capOn=true;window.__lastInput='';i.addEventListener('input',(e)=>{window.__lastInput=e.target.value;});}return true})()`;
-const capInstall = (pid) => ev(`(()=>{const wv=document.querySelector('.wv-wrap[data-pid="${pid}"] webview');if(!wv)return false;const inject=()=>{wv.executeJavaScript(${JSON.stringify(CAP_JS)}).catch(()=>{})};if(!wv.__capHooked){wv.__capHooked=true;wv.addEventListener('dom-ready',inject);}inject();return true})()`);
+// Agent webview 首次供给时才创建：用 MutationObserver 捕获插入并挂钩，保证第一次请求也能抓到。
+const HOOK_JS = (js, flag) => `(()=>{
+  const inject=(wv)=>{wv.addEventListener('dom-ready',()=>{wv.executeJavaScript(${JSON.stringify(js)}).catch(()=>{})});};
+  if(!window['__obs_${flag}']){
+    window['__obs_${flag}']=true;
+    const hook=()=>{const wv=document.querySelector('#agentWebviewHost webview');if(!wv||wv['__${flag}Hooked'])return;wv['__${flag}Hooked']=true;inject(wv);};
+    new MutationObserver(hook).observe(document.body,{childList:true,subtree:true});
+    hook();
+  }
+  return true;
+})()`;
+const capInstall = (pid) => ev(HOOK_JS(CAP_JS, 'cap'));
 const capLast = async (pid) => {
   for (let i = 0; i < 12; i++) {
     try { const v = await ev(guest(pid, `window.__lastInput||''`)); if (v) return v; } catch (_) {}
@@ -38,7 +50,7 @@ const capLast = async (pid) => {
 };
 // 截断演练：把演示站 40ms 的流式计时器放慢 10 倍（挂 dom-ready，供给重置后仍生效）
 const SLOW_JS = `(()=>{if(!window.__slowOn){window.__slowOn=true;const si=window.setInterval;window.setInterval=(fn,ms)=>si(fn,ms===40?400:ms);}return true})()`;
-const slowInstall = (pid) => ev(`(()=>{const wv=document.querySelector('.wv-wrap[data-pid="${pid}"] webview');if(!wv)return false;const inject=()=>{wv.executeJavaScript(${JSON.stringify(SLOW_JS)}).catch(()=>{})};if(!wv.__slowHooked){wv.__slowHooked=true;wv.addEventListener('dom-ready',inject);}inject();return true})()`);
+const slowInstall = (pid) => ev(HOOK_JS(SLOW_JS, 'slow'));
 
 async function connectPage() {
   let page = null;
@@ -137,12 +149,12 @@ try {
   await ev(`localStorage.removeItem('pc.supplySessionChars');true`);
   check('上下文超限 → 新建会话并带完整上下文', b2.status === 200 && b2.headers['x-polychat-context'] === 'fresh' && sentB2.includes(bSys), JSON.stringify({ ctx: b2.headers['x-polychat-context'], full: sentB2.includes(bSys) }));
 
-  // B3. 人工/Harness 在站点发过消息 → 下一次供给不复用该站点会话
-  await ev(`RT.demo.lastSendTs=Date.now()+5;true`);
+  // B3. 隐藏 Agent 被其他通道（MCP 聚合等）用过 → 下一次供给不复用该站点会话
+  await ev(`ART.demo.lastSendTs=Date.now()+5;true`);
   const b3 = await comp([...b2Msgs, { role: 'assistant', content: textOf(b2) }, { role: 'user', content: '人工打断后-' + Date.now() }]);
   const sentB3 = await capLast('demo');
-  await ev(`RT.demo.lastSendTs=0;true`);
-  check('人工/自动用过站点 → 新建会话', b3.status === 200 && b3.headers['x-polychat-context'] === 'fresh' && sentB3.includes(bSys), JSON.stringify({ ctx: b3.headers['x-polychat-context'] }));
+  await ev(`ART.demo.lastSendTs=0;true`);
+  check('其他通道用过 Agent 站点 → 新建会话', b3.status === 200 && b3.headers['x-polychat-context'] === 'fresh' && sentB3.includes(bSys), JSON.stringify({ ctx: b3.headers['x-polychat-context'] }));
 
   // C. models 元数据 + tools 头
   const mr = await fetch('http://127.0.0.1:' + st.port + '/v1/models', { headers: H });

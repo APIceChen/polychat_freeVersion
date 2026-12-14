@@ -81,7 +81,7 @@ hermes proxy start        # 前台常驻，监听 127.0.0.1:8645
 curl -s http://127.0.0.1:8645/v1/models   # 代理自身可用性
 ```
 
-聚言侧：`账号与同步 → 模型后端` 展开「高级」，基地址填 `http://127.0.0.1:8645/v1`，再点「测试连接」应返回模型列表。聚言不再单独探测 8645——Hermes 不是必需依赖，只有把它当网关时才需要这一步；未登录或代理未启动时测试会失败，但不影响 Ollama 或其他后端。
+聚言侧：`账号与同步 → 本地生态`，在下半「模型后端」展开「高级」，基地址填 `http://127.0.0.1:8645/v1`，再点「测试连接」应返回模型列表。聚言不再单独探测 8645——Hermes 不是必需依赖，只有把它当网关时才需要这一步；未登录或代理未启动时测试会失败，但不影响 Ollama 或其他后端。
 
 > 端口实证：**9119 是 Dashboard 网关，不是 OpenAI API**；OpenAI 兼容口是 **8645**（`hermes proxy`）。旧资料里的 8642 在本版本不成立。`hermes proxy start` 未登录时的实际报错为 `Not logged into Nous Portal. Run 'hermes auth add nous' first.`
 
@@ -156,7 +156,9 @@ opencode web --port 41730 --hostname 127.0.0.1
 - MCP 用扁平 `mcp.polychat`；不要写 `mcp.servers` 或 `codemode`，1.19.6 的兼容层会把它们归并/丢弃。
 - 界面的「管理模型」开关会把关闭项写进同一文件的 `disabled_providers` 数组。若下拉里整个「PolyChat 网页池」消失，先查有没有 `"disabled_providers": ["polychat"]`；删掉该项（或把开关打开）再重启。`opencode debug config` 能看到合并后的最终配置。
 - `"tool_call": true` 必须加在模型项里，OpenCode 才会把 `Read/Bash/MCP` 等工具定义发给 `polychat-web`。PolyChat 会把网页模型输出翻译成 OpenAI `tool_calls`，工具仍由 OpenCode 执行；`/v1/models` 的 `capabilities.tools` 应为 `true`。
-- 工具请求每步会新建网页会话并重发完整上下文，比纯文本慢 1–2s；网页模型 JSON 不稳定时会修复一次，仍失败则降级为文本（`X-Polychat-Tool-Parse: failed`），Agent 可能中断。编码任务仍建议用 `qwen3-16k` 等本地工具模型兜底。
+- 普通对话不希望进入工具协议时，可在请求头加 `X-Polychat-Prompt-Profile: chat`（或 body `polychat.prompt_profile:"chat"`）；`tools-auto` 允许网页模型直接给自然语言终答，不会强制 JSON 包装。
+- 工具轮会按消息指纹复用同一网页会话（隐藏 Agent 会话，不占用你正在看的站点窗口），只追加新增的 assistant/tool 消息；首步、站点会话 ID 变化或修复轮次仍会新建。网页模型 JSON 不稳定时会修复一次，仍失败则降级为文本（`X-Polychat-Tool-Parse: failed`），Agent 可能中断。编码任务仍建议用 `qwen3-16k` 等本地工具模型兜底。
+- OpenCode 的会话标题请求（`Generate a title for this conversation:`）由 PolyChat 本地即时生成短标题，不再发往网页模型，不会占用站点轮次，也不会把推理长句写成标题。
 
 ### 2.3 选模型与验证
 

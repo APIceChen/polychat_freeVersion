@@ -40,6 +40,18 @@ contextBridge.exposeInMainWorld('polychat', {
   // 供给真流式（渲染进程 → 主进程 SSE）与客户端断开取消（主进程 → 渲染进程）
   mcpStream: (callId, ev) => ipcRenderer.send('mcp-stream', { callId, text: String((ev && ev.text) || ''), site: String((ev && ev.site) || ''), context: String((ev && ev.context) || ''), meta: (ev && ev.meta) ? ev.meta : null }),
   onMcpAbort: (cb) => ipcRenderer.on('mcp-abort', (_e, msg) => cb(msg)),
+  // 本机生态服务（Ollama / OpenCode / Hermes / Open WebUI）：主进程独立进程托管
+  svcStatus: () => ipcRenderer.invoke('svc-status'),
+  svcStart: (id) => ipcRenderer.invoke('svc-start', id),
+  svcStop: (id) => ipcRenderer.invoke('svc-stop', id),
+  svcLogs: (id, lines) => ipcRenderer.invoke('svc-logs', { id, lines }),
+  svcSyncToken: (id) => ipcRenderer.invoke('svc-sync-token', id),
+  svcPickExe: (id) => ipcRenderer.invoke('svc-pick-exe', id),
+  svcPickDir: (id) => ipcRenderer.invoke('svc-pick-dir', id),
+  svcSetConfig: (patch) => ipcRenderer.invoke('svc-set-config', patch),
+  svcResetConfig: (id) => ipcRenderer.invoke('svc-reset-config', id),
+  svcOpenConfig: () => ipcRenderer.invoke('svc-open-config'),
+  svcHelp: (id) => ipcRenderer.invoke('svc-help', id),
   // FR-3 大脑后端 Key（主进程 safeStorage 保险箱）+ 主进程代理探测/对话（绕开渲染进程私网访问限制）
   brainKeySet: (key) => ipcRenderer.invoke('brain-key-set', key),
   brainKeyGet: () => ipcRenderer.invoke('brain-key-get'),

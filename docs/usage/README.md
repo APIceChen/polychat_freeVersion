@@ -12,7 +12,7 @@
 
 | 接口 | 地址 | 协议 | 用途 |
 | --- | --- | --- | --- |
-| MCP Server | `http://127.0.0.1:17322/mcp` | Streamable HTTP（JSON-RPC） | 让 Hermes / OpenCode / 任意 MCP 客户端调用聚言的问答、生图、记忆工具 |
+| MCP Server | `http://127.0.0.1:17322/mcp` | Streamable HTTP（2026-07-28 无状态 + 旧 `initialize` 兼容） | 让 Hermes / OpenCode / 任意 MCP 客户端调用聚言的问答、生图、记忆工具 |
 | OpenAI 兼容端点 | `http://127.0.0.1:17322/v1` | OpenAI Chat Completions（含 SSE 流式） | 让任意 OpenAI 兼容客户端把"免费网页模型池"当成一个模型（`polychat-web`）使用 |
 
 两个接口**共用同一枚 Bearer 令牌**，令牌只在本机生成与校验，不出本机。
@@ -47,8 +47,8 @@
 | `img/polychat-ctx-menu.png` | 回复卡右键快捷菜单 |
 | `img/polychat-acct-mcp.png` | 账号与同步 · 运行状态 + 本机服务卡片（MCP/供给开关、端点、令牌、示例） |
 | `img/polychat-memory.png` | 记忆库弹窗（列表/编辑、标签、关联会话、自动关联胶囊/三态总开关、向量检索状态） |
-| `img/polychat-acct-brain.png` | 账号与同步 · 运行状态 + 模型后端卡片（预设、测试连接、高级折叠） |
-| `img/polychat-acct-qwen4.png` | 模型后端卡片新增 Qwen4 35B 预设（Strata 8080、当前大脑摘要） |
+| `img/polychat-acct-brain.png` | 账号与同步 · 本地生态卡片（服务列表 + 模型后端预设/引擎状态/测试连接/高级折叠） |
+| `img/polychat-acct-qwen4.png` | 本地生态内 Qwen4 35B 预设（Strata 8080、引擎状态、当前大脑摘要） |
 | `img/polychat-gov.png` | 治理看板（三桶账本、供给统计、站点健康、封禁复盘） |
 | `img/polychat-harness.png` | Agent 工作台（Harness 循环 timeline） |
 | `img/polychat-stream-live.png` | 生成中的回复卡：卡底流式过程条（已接收字数 / 用时） |
