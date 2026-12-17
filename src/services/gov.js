@@ -20,8 +20,8 @@
     const recent = rounds.slice(-6).reverse().map((r) => ({
       ts: r.ts || '', ctx: !!r.ctx, hx: !!r.hx,
       hxSteps: r.hx ? Object.keys(r.hx).reduce((n, pid) => n + ((r.hx[pid] || []).length), 0) : 0,
-      sites: Object.keys(r.replies || {}).filter((pid) => pid !== 'brain').map((pid) => ({
-        pid, cid: ((binds.find((b) => b.pid === pid) || {}).cid) || ''
+      sites: Object.keys(r.replies || {}).map((pid) => ({
+        pid, local: govIsLocalCall(pid), cid: pid === 'brain' ? '' : (((binds.find((b) => b.pid === pid) || {}).cid) || '')
       }))
     }));
     return {
@@ -29,11 +29,19 @@
       bindings: binds, share: rounds.filter((r) => r && r.ctx).length, recent
     };
   }
+  function govRounds() {
+    const list = Array.isArray(sessions) ? sessions : [];
+    if (!list.length) return Array.isArray(history) ? history : [];
+    const out = [];
+    list.forEach((s) => out.push(...((s.id === activeSid ? history : s.rounds) || [])));
+    return out;
+  }
   async function govSnapshot() {
     const st = await window.polychat.mcpStatus().catch(() => ({}));
     const sites = (typeof mcpSiteStatus === 'function') ? mcpSiteStatus() : { sites: [] };
     return {
       buckets: govBuckets(),
+      bill: govBillOf(govRounds(), govRange),
       paceCap: paceCap(),
       local: govLocalSummary(),
       supplyStats: st.supply_stats || null,
@@ -69,6 +77,17 @@
     const b = snap.buckets;
     const set = (id, v) => { const el = $(id); if (el) el.textContent = String(v); };
     set('#govUi', b.ui); set('#govExt', b.ext); set('#govPlan', b.plan); set('#govTotal', b.total);
+    const bill = snap.bill || { web: 0, local: 0, saved: 0, localTokens: 0, bySite: [] };
+    const billEl = $('#govBill');
+    if (billEl) {
+      const rows = (bill.bySite || []).map((s) => { const p = provOf(s.pid); return Object.assign({}, s, { name: p ? p.name : s.pid, mark: p ? pavatarHtml(p, 'sm') : '' }); });
+      billEl.innerHTML = '<div class="gov-metrics">' + [
+        govMetric({ icon: GOVI.users, label: '网页', value: bill.web }),
+        govMetric({ icon: GOVI.db, label: '本地', value: bill.local }),
+        govMetric({ icon: GOVI.check, label: '节省', value: govYuan(bill.fee) })
+      ].join('') + '</div>' + (govChart(rows) || '<p class="gov-trace-empty">无记录</p>');
+    }
+    $$('#govRange button').forEach((btn) => btn.classList.toggle('on', btn.dataset.govrange === govRange));
     const sup = snap.supplyStats || { hit: 0, miss: 0, cache_size: 0, queue_avg_ms: 0, queue_max_ms: 0 };
     const daily = snap.supplyDaily && snap.supplyDaily.n != null ? snap.supplyDaily.n : 0;
     const capTxt = snap.paceCap == null ? '不封顶' : ('上限 ' + snap.paceCap);
@@ -76,7 +95,7 @@
     const supEl = $('#govSupply');
     if (supEl) {
       supEl.innerHTML = !snap.mcp.supply
-        ? '<div class="gov-empty">' + GOVI.db + '<div><b>供给端点未开启</b><br>到「账号与同步 → 本机服务」开启后，这里显示命中率、排队与缓存。</div><span class="flex-sp"></span><button class="btn ghost small" data-govgo="svc">去开启</button></div>'
+        ? '<div class="gov-empty">' + GOVI.db + '<div><b>未开启</b></div><span class="flex-sp"></span><button class="btn ghost small" data-govgo="svc">开启</button></div>'
         : [
           govMetric({ icon: GOVI.check, label: 'HIT', value: sup.hit, tip: '同一完整请求在缓存有效期内直接返回的次数，不占用站点。' }),
           govMetric({ icon: GOVI.cross, label: 'MISS', value: sup.miss, tip: '缓存未命中、需要实际调用站点的次数。' }),
@@ -91,14 +110,14 @@
     const lcEl = $('#govCtxLocal');
     if (lcEl) {
       if (!lc.sid) {
-        lcEl.innerHTML = '<div class="gov-empty">' + GOVI.users + '<div><b>暂无本地会话</b><br>在左侧新建会话并发送一轮后，这里显示会话 ID、轮数与关联 cid。</div></div>';
+        lcEl.innerHTML = '<div class="gov-empty">' + GOVI.users + '<div><b>暂无会话</b></div></div>';
       } else {
         const binds = (lc.bindings || []).map((bb) => {
           const p = provOf(bb.pid);
           return '<span class="gov-bind-chip' + (bb.bad ? ' stale' : '') + '" title="' + esc(bb.cid || '') + '">' +
             '<i></i><b>' + esc(p ? p.name : bb.pid) + '</b><span class="mono">' + esc(String(bb.cid || '').slice(0, 8) || '未关联') + '</span>' +
             (bb.bad ? '<span class="pill warn">失效</span>' : '') + '</span>';
-        }).join('') || '<span class="gov-trace-empty">尚未关联站点 · 点右上「关联…」或左侧会话卡的「关联」入口。</span>';
+        }).join('') || '<span class="gov-trace-empty">未关联</span>';
         lcEl.innerHTML =
           '<div class="gov-local-head"><span class="gov-local-avatar">会</span>' +
           '<div class="gov-local-id"><b>' + esc(lc.name || lc.sid) + '</b><code class="mono">' + esc(lc.sid) + '</code></div>' +
@@ -119,14 +138,14 @@
           rows.map((r) => {
             const sites = (r.sites || []).map((s) => {
               const p = provOf(s.pid);
-              return esc(p ? p.name : s.pid) + (s.cid ? ' ' + esc(String(s.cid).slice(0, 7)) : ' 未关联');
+              return esc(p ? p.name : s.pid) + (s.local ? ' 本地' : ' 网页') + (s.cid ? ' ' + esc(String(s.cid).slice(0, 7)) : (s.local ? '' : ' 未关联'));
             }).join(' · ') || '—';
             return '<div class="gov-lrow local" title="' + esc((r.ts || '') + ' · ' + (lc.name || lc.sid)) + '">' +
               '<span class="mono">' + esc(r.ts || '') + '</span><span>' + sites + '</span>' +
               '<span>' + (r.ctx ? '共享' : '<span class="dim">不共享</span>') + '</span>' +
               '<span>' + (r.hx ? 'Harness ' + r.hxSteps + ' 步' : '<span class="dim">—</span>') + '</span></div>';
           }).join('')
-        : '<div class="gov-trace-empty">当前会话最近还没有发送记录。</div>';
+        : '<div class="gov-trace-empty">无记录</div>';
     }
     // 031：/v1 供给的会话身份与截断监测
     const ctx = (sup && sup.ctx) || {};
@@ -134,9 +153,9 @@
     if (ctxEl) {
       const noHdrPct = ctx.total ? Math.round((ctx.no_header || 0) * 100 / ctx.total) : 0;
       ctxEl.innerHTML = !snap.mcp.supply
-        ? '<div class="gov-empty">' + GOVI.reuse + '<div><b>供给端点未开启</b><br>开启后显示 /v1 的复用率、截断与 cid 变化。本地会话统计见上一节。</div><span class="flex-sp"></span><button class="btn ghost small" data-govgo="svc">去开启</button></div>'
+        ? '<div class="gov-empty">' + GOVI.reuse + '<div><b>未开启</b></div><span class="flex-sp"></span><button class="btn ghost small" data-govgo="svc">开启</button></div>'
         : !ctx.total
-          ? '<div class="gov-empty">' + GOVI.reuse + '<div><b>暂无对外供给</b><br>OpenCode 等客户端调用 /v1 后，这里会出现复用、缓存与异常计数。</div></div>'
+          ? '<div class="gov-empty">' + GOVI.reuse + '<div><b>无记录</b></div></div>'
           : [
             govMetric({ icon: GOVI.reuse, label: '复用会话', value: ctx.reuse || 0, tip: '沿用同一站点会话，仅增量发送新 user。' }),
             govMetric({ icon: GOVI.cross, label: '新建会话', value: ctx.fresh || 0, tip: '因新会话、话术分叉、cid 变化或 Web 侧落后而重开站点会话，并重发上下文。' }),
@@ -162,10 +181,10 @@
               '<span>' + esc((r.mode || '') + '/' + (r.reason || '')) + (flags ? ' ' + flags : '') + '</span>' +
               '<span class="mono">' + sess + '</span><span class="mono">' + Math.round(Number(r.ms) || 0) + 'ms</span></div>';
           }).join('')
-        : '<div class="gov-trace-empty">最近 trace：暂无（收到 /v1 请求后出现）。</div>';
+        : '<div class="gov-trace-empty">无记录</div>';
     }
     const note = $('#govPaceNote');
-    if (note) note.textContent = '节奏闸：' + capTxt + '（pc.paceDailyCap，默认不封死）· 三桶只记账不设硬上限（#36 决议）';
+    if (note) note.textContent = '节奏闸：' + capTxt;
     // 站点健康表
     const box = $('#govHealth');
     if (box) {
@@ -174,20 +193,23 @@
         const chips = [];
         chips.push(s.joined ? '<span class="pill info">参与</span>' : '<span class="pill idle">未参与</span>');
         chips.push(s.ready ? '<span class="pill ok">就绪</span>' : (s.connected ? '<span class="pill warn">连接中</span>' : '<span class="pill idle">未连接</span>'));
-        if (s.restricted) chips.push('<span class="pill warn" title="' + esc(s.restricted.hit || '') + '">受限至 ' + fmtTime(s.restricted.until || 0) + '</span>');
-        if (h.down_until) chips.push('<span class="pill warn" title="连续失败 ' + (h.fail || 0) + ' 次">降权至 ' + fmtTime(h.down_until) + '</span>');
-        else if (h.fail) chips.push('<span class="pill warn">连续失败 ' + h.fail + '</span>');
-        const paceTxt = '今日自动轮 ' + (s.pace_used || 0) + (snap.paceCap == null ? ' / 不封顶' : ' / ' + snap.paceCap);
-        return '<div class="gov-site" title="' + esc((h.last_error || '连接与健康状态；连续失败 ≥3 会临时降权 10 分钟')) + '"><b>' + esc(s.name) + '</b><span class="mono">' + esc(s.pid) + '</span>' +
-          '<span class="gov-chips">' + chips.join('') + '</span><span class="gov-pace mono">' + paceTxt + '</span>' +
-          (h.last_error ? '<span class="gov-err mono" title="' + esc(h.last_error) + '">' + esc(truncStr(h.last_error, 60)) + '</span>' : '') +
-          '</div>';
+        if (s.restricted) chips.push('<span class="pill warn" data-tip="' + esc(s.restricted.hit || '受限') + '">受限</span>');
+        if (h.down_until) chips.push('<span class="pill warn" data-tip="连续失败 ' + (h.fail || 0) + ' 次，降权至 ' + fmtTime(h.down_until) + '">降权</span>');
+        else if (h.fail) chips.push('<span class="pill warn" data-tip="连续失败 ' + h.fail + ' 次">失败 ' + h.fail + '</span>');
+        if (h.last_error) {
+          const short = h.last_error.indexOf('未登录') === 0 ? '未登录' : '异常';
+          chips.push('<span class="pill warn" data-tip="' + esc(h.last_error) + '">' + short + '</span>');
+        }
+        const p = provOf(s.pid);
+        const paceTxt = (s.pace_used || 0) + (snap.paceCap == null ? ' / 不封顶' : ' / ' + snap.paceCap);
+        return '<div class="gov-site"><span class="gov-brand">' + (p ? pavatarHtml(p, 'sm') : '') + '<b>' + esc(s.name) + '</b></span><span class="mono">' + esc(s.pid) + '</span>' +
+          '<span class="gov-chips">' + chips.join('') + '</span><span class="gov-pace mono">' + paceTxt + '</span></div>';
       }).join('');
     }
     // 封禁复盘（FR-2a）
     const bans = $('#govBans');
     const bn = $('#govBanNote');
-    if (bn) bn.textContent = '共 ' + snap.banLog.length + ' 起 · 命中即自动落盘前 24h 调用画像';
+    if (bn) bn.textContent = snap.banLog.length + ' 起';
     if (bans) {
       bans.innerHTML = snap.banLog.length ? snap.banLog.map((ev, i) => {
         const pf = ev.profile || {};
@@ -199,17 +221,23 @@
           '<span>' + esc(truncStr(ev.hit || '禁言命中', 60)) + '</span>' +
           (ev.until ? '<span class="pill warn">解禁 ' + fmtTime(ev.until) + '</span>' : '') + '</summary>' +
           '<pre class="mono gov-ban-pre">' +
-          '24h 调用 ' + (pf.total_all || 0) + ' 次（本站 ' + (pf.total_site || 0) + '）\n' +
-          '来源桶：' + srcTxt + '\n站点分布：' + siteTxt + '\n' +
-          '相邻间隔：中位 ' + (pf.gap_med_s != null ? pf.gap_med_s + 's' : '—') + ' / 最小 ' + (pf.gap_min_s != null ? pf.gap_min_s + 's' : '—') + '\n' +
-          '请求指纹（末 5）：\n' + esc(fps) + '\n' +
-          '画像文件：' + esc(ev.file || '（未落盘）') + '</pre>' +
-          '<div class="gov-ban-acts"><button class="btn ghost small" data-govcopy="' + esc(ev.file || '') + '">复制画像路径</button></div>' +
+          '调用 ' + (pf.total_all || 0) + '（本站 ' + (pf.total_site || 0) + '）\n' +
+          '来源桶：' + srcTxt + '\n站点：' + siteTxt + '\n' +
+          '间隔：' + (pf.gap_med_s != null ? pf.gap_med_s + 's' : '—') + ' / ' + (pf.gap_min_s != null ? pf.gap_min_s + 's' : '—') + '\n' +
+          '请求指纹：\n' + esc(fps) + '</pre>' +
+          (ev.file ? '<div class="gov-ban-acts"><button class="btn ghost small" data-govcopy="' + esc(ev.file || '') + '">复制</button></div>' : '') +
           '</details>';
-      }).join('') : '<p class="sess-none">暂无封禁记录（真正命中禁言横幅时自动生成画像并落盘 docs/ban-forensics/）</p>';
+      }).join('') : '<p class="sess-none">无记录</p>';
     }
   }
+  let govRange = 'all';
   async function refreshGov() { const s = await govSnapshot(); paintGov(s); return s; }
+  $('#govRange').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-govrange]');
+    if (!b || b.dataset.govrange === govRange) return;
+    govRange = b.dataset.govrange;
+    refreshGov();
+  });
   $('#govBtn').addEventListener('click', () => { $('#govScrim').hidden = false; refreshGov(); });
   $('#govClose').addEventListener('click', () => { $('#govScrim').hidden = true; });
   $('#govScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) $('#govScrim').hidden = true; });
@@ -237,7 +265,7 @@
     catch (_) { toast('复制失败：系统剪贴板被占用', 'warn'); }
   });
   /* 迟到补挂调试面（轮询兜底，同 mcp-bridge/backend：app.js 的 PolyChatDebug 可能晚于本文件宏任务） */
-  const GOV_DEBUG = { govBuckets, govBucketOf, govSnapshot, refreshGov };
+  const GOV_DEBUG = { govBuckets, govBucketOf, govBillOf, govEstTokens, govSnapshot, refreshGov };
   let govAugN = 0;
   const govAugIv = setInterval(() => {
     if (window.PolyChatDebug) { Object.assign(window.PolyChatDebug, GOV_DEBUG); clearInterval(govAugIv); }

@@ -93,7 +93,7 @@ const fin = await ev(`(()=>{const D=window.PolyChatDebug;const ss=D.getSessions(
 const F = JSON.parse(fin);
 const rootFin = (await ev(`window.polychat.harness.root()`)).root;
 check('恢复后工作区回到原根目录', rootFin === root0, rootFin);
-check('恢复后会话/轮数/参与配置完好', F.sessions === JSON.parse(S['pc.sessions'] || '[]').length && F.rounds === (JSON.parse(S['pc.sessions'] || '[]').find((s) => s.id === F.active) || { rounds: [] }).rounds.length && F.joined === S['pc.joined'] && F.focused === S['pc.focused'], fin);
+check('恢复后会话/轮数/参与配置完好', F.sessions === JSON.parse(S['pc.sessions'] || '[]').length && F.rounds === (JSON.parse(S['pc.sessions'] || '[]').find((s) => s.id === F.active) || { rounds: [] }).rounds.length && F.joined === (S['pc.joined'] ?? null) && F.focused === (S['pc.focused'] ?? null), fin);
 check('运行期无渲染异常', errs.length === 0, errs.slice(0, 2).join(' | '));
 await shot('104-hx-root-restored');
 

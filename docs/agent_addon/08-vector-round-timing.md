@@ -1,5 +1,7 @@
 # 08 · 每轮对话与向量化时机
 
+> **实现与历史验证**。本页区分查询与持久写入，最新测试范围见[测试分级](../development/testing.md)。
+
 > 状态：已实现并验证。2026-12-08 套件 44 14/14；完整向量化流水线 9/9 suites、132 项断言。
 > 关联：[01-memory.md](01-memory.md) · [06-lancedb-vector-store.md](06-lancedb-vector-store.md) · [07-vector-testing.md](07-vector-testing.md)
 

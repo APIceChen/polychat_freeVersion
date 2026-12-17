@@ -1,5 +1,7 @@
 # 09 · 记忆 Embedding 模型对比与 8GB 显存策略
 
+> **硬件实测快照**。显存和时延不可直接类推；基准脚本需要模型服务，不属于纯离线单测。
+
 > 状态：nomic-embed-text 已实测；bge-m3 / bge-zh 未安装，对比脚本已提供，质量评测待补。日期：2026-12-09。
 > 关联：[06-lancedb-vector-store.md](06-lancedb-vector-store.md) · [07-vector-testing.md](07-vector-testing.md) · [usage/06-memory.md](../usage/06-memory.md)
 

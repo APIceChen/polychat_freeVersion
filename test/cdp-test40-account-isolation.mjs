@@ -1,8 +1,7 @@
-// 套件 40（todo-011 单机游客模型）：OAuth 只绑定身份，不切数据目录
-//   ① 本机数据固定 accounts/local/profile.vault；匿名/登录/解绑都不搬目录
-//   ② 登录 A 后 accountIdSync 仍为 local；MCP 令牌不变、不重启、不产生 A 账号目录
-//   ③ 登录前后同一令牌均可读写记忆；/v1 缓存不因登录失效；解绑后数据仍在
-//   ④ profile.account 只做身份署名；profileLoadSync 可见绑定/解绑变化
+// 套件 40：登录切到该账号自己的工作区，退出回到游客
+//   ① 游客数据在 accounts/local
+//   ② 登录 A 后 accountId 变为 A，档案目录跟着走；A 还没有档案时领走游客工作区
+//   ③ A 使用自己的 MCP 令牌；退出后游客令牌仍是原来那枚，A 的档案留在 A 的目录
 // 安全约束：demo-only；独立 test profile；pc.* 快照/回写；不改真实站点。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -103,50 +102,51 @@ const CP = 'SINGLE-GUEST-CACHE ' + Date.now() + '：一句话回答';
 const c1 = await comp(CP, LTOK);
 check('/v1 缓存预热 MISS', c1.status === 200 && c1.cache === 'MISS', JSON.stringify({ st: c1.status, c: c1.cache }));
 
-// 登录 A：只绑定身份，不 reload、不切目录
+// 登录 A：页面会自己重载进 A 的工作区
 await ev(`document.querySelector('#acctBtn').click(); true`); await sleep(600);
-await ev(`(()=>{const s=document.querySelector('#oauthPreset');s.value='custom';s.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#oauthIssuer').value=${JSON.stringify(issuer)};document.querySelector('#oauthClient').value='single-client';document.querySelector('#oauthLink').click();return true})()`);
+try {
+  await ev(`(()=>{const s=document.querySelector('#oauthPreset');s.value='custom';s.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#oauthIssuer').value=${JSON.stringify(issuer)};document.querySelector('#oauthClient').value='single-client';document.querySelector('#oauthLink').click();return true})()`);
+} catch (_) {}
+await sleep(1200);
+try { ws.close(); } catch (_) {}
+await connectCDP();
+await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getMemories === 'function'`, 25000);
 const linkedA = await waitFor(`window.polychat.oauthStatus().then((s)=>s.linked && s.accountId===${JSON.stringify(AID)})`, 30000, 500);
-check('OAuth A 绑定完成（identity accountId 写入 status）', linkedA);
+check('OAuth A 绑定完成，工作区切到 A', linkedA);
 const pathA = await ev(`window.polychat.profilePath().then((x)=>x.path)`);
 const aidA = await ev(`window.polychat.accountIdSync()`);
-check('登录后数据 accountId 仍为 local', aidA === 'local', aidA);
-check('登录后 profile 仍在 accounts/local', pathA === path0 || /accounts[\\/]local[\\/]profile\.vault$/.test(pathA), pathA);
-check('不会创建 OAuth 身份的数据目录', !fs.existsSync(A_PROFILE), A_PROFILE);
+check('登录后 accountId 是 A', aidA === AID, aidA);
+check('登录后 profile 在 A 的目录', pathA === A_PROFILE || /accounts[\\/]/.test(pathA) && pathA.includes(AID), pathA);
+check('游客档案已被领进 A', fs.existsSync(A_PROFILE) && !fs.existsSync(LOCAL_PROFILE), A_PROFILE);
 
 const stA = await ev(`window.polychat.mcpStatus().then((s)=>JSON.stringify(s))`).then(JSON.parse);
-check('登录不改 MCP 令牌/账号作用域', stA.token === LTOK && stA.accountId === 'local' && stA.running === true, JSON.stringify({ same: stA.token === LTOK, aid: stA.accountId, run: stA.running }));
+check('登录后使用 A 自己的 MCP 令牌', stA.token && stA.token !== LTOK && stA.accountId === AID && stA.running === true, JSON.stringify({ same: stA.token === LTOK, aid: stA.accountId, run: stA.running }));
 const wrong = await rpc(stA.port, 'wrong-token', { jsonrpc: '2.0', id: ++rid, method: 'ping' });
-check('错误令牌仍 401（没有账号 409 分支）', wrong.status === 401, String(wrong.status));
-const pingA = await rpc(stA.port, LTOK, { jsonrpc: '2.0', id: ++rid, method: 'ping' });
-check('登录后旧游客令牌继续可用', pingA.status === 200 && pingA.json.result, String(pingA.status));
+check('错误令牌仍 401', wrong.status === 401, String(wrong.status));
+const pingOld = await rpc(stA.port, LTOK, { jsonrpc: '2.0', id: ++rid, method: 'ping' });
+check('游客令牌在 A 的工作区不可用', pingOld.status === 401, String(pingOld.status));
+const pingA = await rpc(stA.port, stA.token, { jsonrpc: '2.0', id: ++rid, method: 'ping' });
+check('A 的令牌可用', pingA.status === 200 && pingA.json.result, String(pingA.status));
+const wA = await call('memory_write', { text: '账号 A 的记忆', title: 'account A' }, stA.token, stA.port);
+check('登录后 MCP 写入落在 A', !wA.isError && wA.data.accountId === AID, JSON.stringify(wA.data));
 
-const sA = await call('memory_search', { query: 'SINGLE-GUEST-SECRET' }, LTOK, stA.port);
-check('登录后游客记忆仍可检索（不因绑定身份丢失）', !sA.isError && sA.data.total >= 1 && sA.data.items.every((m) => m.accountId === 'local'), JSON.stringify({ total: sA.data.total }));
-const wA = await call('memory_write', { text: '登录后仍写游客账户', title: 'guest after login' }, LTOK, stA.port);
-check('登录后 MCP 写入仍落 local', !wA.isError && wA.data.accountId === 'local', JSON.stringify(wA.data));
-const cA = await comp(CP, LTOK, stA.port);
-check('登录后同一 prompt 缓存仍 HIT（未切账号）', cA.status === 200 && cA.cache === 'HIT', JSON.stringify({ c: cA.cache }));
-const profA = await ev(`window.polychat.profileLoadSync()`);
-check('profile.account 绑定到 A，但数据不动', profA.account && profA.account.accountId === AID && !fs.existsSync(A_PROFILE), JSON.stringify(profA.account && { sub: profA.account.sub, aid: profA.account.accountId }));
-
-// 解绑：仍是同一个游客档案
+// 退出：回到游客工作区，A 的档案留在 A 的目录
 await ev(`document.querySelector('#acctBtn').click(); true`); await sleep(800);
-check('解绑按钮可见', await waitFor(`!!document.querySelector('#oauthUnlink') && !document.querySelector('#oauthUnlink').hidden`, 5000));
-await ev(`document.querySelector('#oauthUnlink').click()`); await sleep(1500);
+check('退出按钮可见', await waitFor(`!!document.querySelector('#oauthUnlink') && !document.querySelector('#oauthUnlink').hidden`, 5000));
+try { await ev(`document.querySelector('#oauthUnlink').click()`); } catch (_) {}
+await sleep(1200);
+try { ws.close(); } catch (_) {}
+await connectCDP();
+await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getMemories === 'function'`, 25000);
 const stOut = await ev(`window.polychat.oauthStatus()`);
-check('解绑后 OAuth 断开关联', stOut.linked === false);
-check('解绑后 accountId 仍为 local', (await ev(`window.polychat.accountIdSync()`)) === 'local');
-check('解绑后 profile 仍是 accounts/local', /accounts[\\/]local[\\/]profile\.vault$/.test(await ev(`window.polychat.profilePath().then((x)=>x.path)`)));
-check('解绑不创建/复制 A 数据目录', !fs.existsSync(A_PROFILE));
+check('退出后 OAuth 断开', stOut.linked === false);
+check('退出后 accountId 回到 local', (await ev(`window.polychat.accountIdSync()`)) === 'local');
+check('退出后 profile 回到 accounts/local', /accounts[\\/]local[\\/]profile\.vault$/.test(await ev(`window.polychat.profilePath().then((x)=>x.path)`)));
+check('A 的档案还在', fs.existsSync(A_PROFILE));
 const stBack = await ev(`window.polychat.mcpStatus().then((s)=>JSON.stringify(s))`).then(JSON.parse);
-check('解绑后 MCP 令牌不变且仍可用', stBack.token === LTOK && stBack.running === true, JSON.stringify({ same: stBack.token === LTOK, run: stBack.running }));
-const sBack = await call('memory_search', { query: 'SINGLE-GUEST-SECRET' }, LTOK, stBack.port);
-check('解绑后游客记忆仍在', !sBack.isError && sBack.data.total >= 1, JSON.stringify({ total: sBack.data.total }));
-const cBack = await comp(CP, LTOK, stBack.port);
-check('解绑后缓存仍 HIT', cBack.status === 200 && cBack.cache === 'HIT', JSON.stringify({ c: cBack.cache }));
-const profOut = await ev(`window.polychat.profileLoadSync()`);
-check('解绑后 profile.account 清空为游客', !profOut.account, JSON.stringify(profOut.account));
+check('退出后恢复游客 MCP 令牌', stBack.token === LTOK && stBack.accountId === 'local' && stBack.running === true, JSON.stringify({ same: stBack.token === LTOK, aid: stBack.accountId, run: stBack.running }));
+const sBack = await call('memory_search', { query: '账号 A 的记忆' }, LTOK, stBack.port);
+check('游客工作区看不到 A 的记忆', !sBack.isError && sBack.data.total === 0, JSON.stringify({ total: sBack.data && sBack.data.total }));
 
 await ev(`(()=>{const S=${JSON.stringify(S)};Object.keys(localStorage).filter(k=>k.startsWith('pc.')).forEach(k=>localStorage.removeItem(k));Object.entries(S).forEach(([k,v])=>localStorage.setItem(k,v));return true})()`);
 await reload();

@@ -40,7 +40,7 @@ const shotSteps = async (n) => {
   await sleep(400); await shot(n);
   await ev(`(()=>{const th=document.querySelector('#thread');if(th)th.style.scrollBehavior='';return true})()`);
 };
-const reload = async () => { await Promise.race([ev(`location.reload();true`).catch(() => {}), sleep(4000)]); await sleep(4500); try { ws.close(); } catch (_) {} await connectCDP(); await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions === 'function'`, 25000); await sleep(1200); };
+const reload = async () => { try { await send('Page.reload', { ignoreCache: true }); } catch (_) {} await sleep(3500); try { ws.close(); } catch (_) {} await connectCDP(); await waitFor(`!!window.PolyChatDebug && typeof window.PolyChatDebug.getSessions === 'function'`, 25000); await sleep(1200); };
 const lastRound = `(()=>{const h=window.PolyChatDebug.getHistory();return h[h.length-1]})()`;
 // 终态判定：runProvider 收尾 await 期间 status 已 done 但 hx 尚未起步，仅看 status+hxActive 会误判完成
 // 发送后必须等新轮真正入列：sendPrompt 先 await hxEnvLine 再 push round，
@@ -57,7 +57,7 @@ const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){cons
 fs.writeFileSync(path.resolve('test/.pre-23-backup.json'), JSON.stringify(S));
 const hist0 = (() => { const ss = JSON.parse(S['pc.sessions'] || '[]'); const act = JSON.parse(S['pc.activeSession'] || 'null'); const a = ss.find((s) => s.id === act) || ss[0]; return a ? (a.rounds || []).length : JSON.parse(S['pc.history'] || '[]').length; })();
 const sess0 = S['pc.sessions'] ? JSON.parse(S['pc.sessions']).length : 1;
-const joined0 = S['pc.joined'], focused0 = S['pc.focused'], def0 = S['pc.defaultPrimary'] ?? null, set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
+const joined0 = S['pc.joined'] ?? null, focused0 = S['pc.focused'] ?? null, def0 = S['pc.defaultPrimary'] ?? null, set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
 console.log('snapshot: rounds=' + hist0 + ' keys=' + Object.keys(S).length);
 // 基线归一：本套件需要 Harness 开启，直接写 settings 后 reload（结束按快照恢复真实设置）
 await ev(`(()=>{const s=JSON.parse(localStorage.getItem('pc.settings')||'{}');s.hx=true;localStorage.setItem('pc.settings',JSON.stringify(s));return true})()`);
@@ -68,11 +68,11 @@ check('演示站点已连接就绪', await waitFor(`window.PolyChatDebug.getSite
 await sleep(1500);
 
 // ---------- A. 提示词 / 约束语：输出契约、白名单、路径规则、阶段预算 ----------
-const A = JSON.parse(await ev(`(()=>{const D=window.PolyChatDebug;const b=D.getHxBudget();const goal='巡检工作区并确认技术栈';const p=D.hxProtocol(goal,'环境快照：{}\\n','' ,b.max,b.phases);const w=D.hxProtocol(goal,'环境快照：{}\\n','',6);const rep=D.hxRepairMsg('x'.repeat(900));const steps=[{tool:'fs.list',args:{path:'.'},obs:{ok:true,preview:'x'.repeat(3000)}},{tool:'fs.read',args:{path:'polychat/package.json'},obs:{ok:true,preview:'y'.repeat(3000)}}];const con=D.hxContinueMsg(goal,steps,2);return JSON.stringify({b,p,w,rep,con,digest:D.hxDigest(steps)})})()`));
+const A = JSON.parse(await ev(`(async()=>{const D=window.PolyChatDebug;const b=D.getHxBudget();const goal='巡检工作区并确认技术栈';const p=D.hxProtocol(goal,'环境快照：{}\\n','' ,b.max,b.phases);const w=D.hxProtocol(goal,'环境快照：{}\\n','',6);const rep=D.hxRepairMsg('x'.repeat(900));const steps=[{tool:'fs.list',args:{path:'.'},obs:{ok:true,preview:'x'.repeat(3000)}},{tool:'fs.read',args:{path:'polychat/package.json'},obs:{ok:true,preview:'y'.repeat(3000)}}];const con=D.hxContinueMsg(goal,steps,2);const env=await D.hxEnvLine();return JSON.stringify({b,p,w,rep,con,env,digest:D.hxDigest(steps)})})()`));
 check('步数预算：每阶段 4 步 × 3 阶段 = 12 步，提醒上限 2 次', A.b.max === 4 && A.b.phases === 3 && A.b.total === 12 && A.b.repair === 2, JSON.stringify(A.b));
 check('协议头 + 输出契约 + 只输出一个 JSON 代码块', A.p.includes('[[POLYCHAT-AGENT]] v1') && A.p.includes('输出契约') && A.p.includes('只输出一个 JSON 代码块') && A.p.includes('块外不要有任何文字'));
 check('给出可照抄的 fenced JSON 示例（tool/final 双形态）', A.p.includes('```json') && A.p.includes('"tool":"fs.list"') && A.p.includes('"final":"给用户的终答纯文本"'));
-check('执行白名单逐个列明 + 禁止 shell 元字符', ['node', 'npm', 'npx', 'git', 'python', 'pip', 'dir', 'ls', 'pwd'].every((x) => A.p.includes(x)) && A.p.includes('cmd 内禁止'));
+check('执行白名单 + Python 主语言环境注入 + 执行分级（不新增组合工具）', ['node', 'npm', 'npx', 'git', 'python', 'pip', 'dir', 'ls', 'pwd'].every((x) => A.p.includes(x)) && A.p.includes('cmd 内禁止') && A.p.includes('【本机执行环境】') && A.p.includes('python 脚本.py') && A.p.includes('【执行分级】') && /Python：/.test(A.env));
 check('路径规则：相对工作区 + 正斜杠 + 越界拒绝 + 切换工作区指引', A.p.includes('相对工作区根目录') && A.p.includes('正斜杠') && A.p.includes('越出工作区会被沙箱拒绝') && A.p.includes('「工作区」切换'));
 check('合法 JSON 转义约束（双引号/反斜杠/换行）齐备', A.p.includes('\\"') && A.p.includes('\\\\') && A.p.includes('\\n'));
 check('聚合模式声明阶段续跑预算且目标在末尾', A.p.includes('[[CONTINUE]]') && A.p.includes('3 阶段 / 12 步') && A.p.endsWith('目标：巡检工作区并确认技术栈'));
@@ -98,7 +98,7 @@ await shotSteps('105-hx-protocol-repair');
 check('真实点击发送任务拆解演练', await sendUi('任务拆解演练（Harness）'));
 const cDone = await waitFor(chainIdleFor('任务拆解演练（Harness）'), 120000, 800);
 check('拆解循环完成（跨阶段续跑）', cDone);
-const C = JSON.parse(await ev(`(()=>{const r=${lastRound};const s=r.hx.demo;const ph=s.filter(x=>x.k==='phase');const card=document.querySelector('.round:last-child .rcard[data-pid="demo"]');const fin=card.querySelector('.hx-steps details.final');return JSON.stringify({n:s.length,ks:s.map(x=>x.k),tools:s.filter(x=>x.tool).map(x=>x.tool),phases:ph.map(x=>x.phase),phaseText:ph[0]&&ph[0].text,perms:s.filter(x=>x.tool).map(x=>x.perm),body:r.replies.demo.text,bodyShown:getComputedStyle(card.querySelector('.rcard-body')).display!=='none',head:(document.querySelector('.round:last-child .hx-head .hx-sub')||{}).textContent||'',divs:document.querySelectorAll('.round:last-child .hx-steps .hx-div.phase').length,stepsDom:card.querySelectorAll('.hx-steps .ag-step').length,finalOut:!!(fin&&fin.querySelector('.ag-final')),finalOpen:!!(fin&&fin.open),md:window.PolyChatDebug.buildExportMarkdown()})})()`));
+const C = JSON.parse(await ev(`(()=>{const r=${lastRound};const s=r.hx.demo;const ph=s.filter(x=>x.k==='phase');const card=document.querySelector('.round:last-child .rcard[data-pid="demo"]');const fin=card.querySelector('.hx-steps details.final');const bodyEl=card.querySelector('.rcard-body');const stepsEl=card.querySelector('.hx-steps');return JSON.stringify({n:s.length,ks:s.map(x=>x.k),tools:s.filter(x=>x.tool).map(x=>x.tool),phases:ph.map(x=>x.phase),phaseText:ph[0]&&ph[0].text,perms:s.filter(x=>x.tool).map(x=>x.perm),body:r.replies.demo.text,bodyShown:getComputedStyle(bodyEl).display!=='none',bodyAfterSteps:!!(stepsEl&&bodyEl&&(stepsEl.compareDocumentPosition(bodyEl)&Node.DOCUMENT_POSITION_FOLLOWING)),head:(document.querySelector('.round:last-child .hx-head .hx-sub')||{}).textContent||'',divs:document.querySelectorAll('.round:last-child .hx-steps .hx-div.phase').length,stepsDom:card.querySelectorAll('.hx-steps .ag-step').length,finalOut:!!(fin&&fin.querySelector('.ag-final')),finalOpen:!!(fin&&fin.open),md:window.PolyChatDebug.buildExportMarkdown()})})()`));
 check('阶段 1 执行 4 步：fs.list → fs.read → fs.read → shell.exec', C.tools.join(',') === 'fs.list,fs.read,fs.read,shell.exec', JSON.stringify(C.tools));
 check('步数用尽后落阶段标记并进入阶段 2 终答', C.phases.join(',') === '2' && C.ks.join(',') === 'tool,tool,tool,tool,phase,final' && C.n === 6, JSON.stringify({ phases: C.phases, ks: C.ks, n: C.n }));
 check('阶段标记说明压缩了多少步上下文', /已压缩 4 步上下文/.test(C.phaseText || '') && /阶段 2\/3/.test(C.phaseText || ''), C.phaseText);
@@ -110,7 +110,7 @@ const nums = await ev(`[...document.querySelectorAll('.round:last-child .hx-step
 check('步骤序号连续，阶段分隔条也占用编号', nums.length === 6 && nums.every((n, i) => n === i + 1), JSON.stringify(nums));
 const divStyle = JSON.parse(await ev(`(()=>{const d=document.querySelector('.round:last-child .hx-steps .hx-div.phase');return JSON.stringify({text:d.querySelector('span:last-child').textContent,idx:d.querySelector('.hx-div-idx').textContent,align:getComputedStyle(d).alignItems})})()`));
 check('阶段分隔条文案精简，换行时序号/标签垂直居中', divStyle.text === '压缩 4 步上下文后继续' && divStyle.idx === '5' && divStyle.align === 'center', JSON.stringify(divStyle));
-check('终答内容进气泡（步骤折叠不挡正文）', C.bodyShown === true && !!(C.body || '').length, JSON.stringify({ shown: C.bodyShown, len: (C.body || '').length }));
+check('终答内容进气泡（步骤折叠不挡正文）', C.bodyShown === true && C.bodyAfterSteps === true && !!(C.body || '').length, JSON.stringify({ shown: C.bodyShown, afterSteps: C.bodyAfterSteps, len: (C.body || '').length }));
 check('导出 Markdown 含阶段续跑轨迹', C.md.includes('Harness 步骤 5：phase') && C.md.includes('进入阶段 2/3 继续拆解任务'));
 check('拆解步骤轨持久化（6 步含阶段标记）', await ev(`(()=>{const ss=JSON.parse(localStorage.getItem('pc.sessions'));const s=ss.find(x=>x.id===localStorage.getItem('pc.activeSession').replace(/"/g,''));const r=s.rounds[s.rounds.length-1];return r.hx.demo.length===6&&r.hx.demo.some(x=>x.k==='phase')})()`));
 await shotSteps('106-hx-phase-continue');
@@ -153,7 +153,7 @@ await ev(`(()=>{const S=${JSON.stringify(S)};Object.keys(localStorage).filter(k=
 await reload();
 const F = JSON.parse(await ev(`(()=>{const ss=JSON.parse(localStorage.getItem('pc.sessions')||'[]');return JSON.stringify({rounds:JSON.parse(localStorage.getItem('pc.history')||'[]').length,sessions:ss.length,joined:localStorage.getItem('pc.joined'),focused:localStorage.getItem('pc.focused'),def:localStorage.getItem('pc.defaultPrimary'),settings:localStorage.getItem('pc.settings'),active:localStorage.getItem('pc.activeSession')})})()`));
 check('还原后轮数/会话数与快照一致', F.rounds === hist0 && F.sessions === sess0, JSON.stringify(F));
-check('还原后参与/聚焦/默认采用/设置/当前会话与快照一致', F.joined === joined0 && F.focused === focused0 && F.def === def0 && F.settings === set0 && F.active === act0);
+check('还原后参与/聚焦/默认采用/设置/当前会话与快照一致', F.joined === joined0 && F.focused === focused0 && F.def === def0 && F.settings === set0 && F.active === act0, JSON.stringify({ F, exp: { joined: joined0, focused: focused0, def: def0, settings: set0, active: act0 } }));
 check('历史 Harness 终答启动自愈为富文本（与 mdToHtml 同源）', await ev(`(()=>{const h=JSON.parse(localStorage.getItem('pc.history')||'[]');for(const rd of h){if(!rd.hx)continue;for(const pid of Object.keys(rd.replies||{})){const st=rd.hx[pid]||[];const last=st[st.length-1];const r=rd.replies[pid];if(last&&last.k==='final'&&r&&r.status==='done'&&r.html!==window.PolyChatDebug.mdToHtml(last.text))return false}}return true})()`));
 check('全程无控制台异常', errs.length === 0, errs.slice(0, 3).join(' | '));
 console.log('==== ' + pass + ' passed, ' + fail + ' failed ====');

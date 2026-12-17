@@ -1,19 +1,21 @@
 # 05 · 单机游客账户、数据目录与本地服务边界
 
-> 状态：**单机游客账户模型**（2026-12-08 简化）。每个安装只有一份 `accounts/local/` 数据；OAuth 只绑定身份，不切换 profile、不轮换 MCP 令牌、不创建身份数据目录。多租户字段继续保留，等未来服务端化再用。
-> 关联：[01-memory.md](01-memory.md) · [04-rag-stack-review.md](04-rag-stack-review.md) · [06-lancedb-vector-store.md](06-lancedb-vector-store.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
+> **单机模型说明**。下文“每个安装”按一份 `userData` 理解，源码和安装版的默认档案彼此独立。账号分区是这台机器上的目录，不是多人权限系统。
+
+> 状态：**按账号分区**（2026-12-17）。游客是 `accounts/local/`。登录后的分区键是 `a_<issuer 与用户 id 的哈希>`，配置、历史、记忆、向量、MCP 令牌和沙箱路径都在 `accounts/<账号>/`。这把钥匙与以后的后端账号相同。2026-12-08 的「只绑定身份、不切目录」已撤销。共享 UI 仍不开放。
+> 关联：[01-memory.md](01-memory.md) · [04-rag-stack-review.md](04-rag-stack-review.md) · [06-lancedb-vector-store.md](06-lancedb-vector-store.md) · 本地任务 `docs/todo/011-lancedb-multitenant-vector.md`
 
 ## 0 · 已确认的四条边界
 
 1. **PolyChat 是独立应用。** 它自己提供 MCP 服务，聚合 Web 网页模型；不把 PolyChat 改造成 RAGFlow/Hermes/OpenCode 的插件或前端。
-2. **当前不引入外部依赖，也不要求与外部平台完全兼容。** 本地模型基础设施（Ollama、Strata）除外；不引入 RAGFlow、Chroma、Milvus 服务，不深度适配 Hermes/OpenCode 的记忆格式。
-3. **当前定位为本地单机服务。** 每个安装只有一个本地游客账户；记忆、Agent、MCP、聚合对话共用这一份数据。OAuth 只是把身份绑定到这个游客账户，不产生第二份数据。
-4. **必须预留多租户、多账号字段。** 本地仍用 `tenantId/accountId/ownerId/visibility/sharedWith`，但现在固定 `local`；未来服务端化或多端同步时再启用真正的分区与共享。**字段预留不等于现在就做本地多账号权限系统。**
+2. **当前不要求外部 RAG 服务，也不要求与外部平台完全兼容。** 本地模型基础设施（Ollama、Strata）除外；不引入 RAGFlow、Chroma、Milvus 服务，不深度适配 Hermes/OpenCode 的记忆格式。
+3. **当前仍是本地应用。** 数据按账号分目录。没有登录时用游客目录；登录后进入该账号的目录。以后上后端时，用同一把账号钥匙取同一份工作区，而不是另做一套 id。
+4. **分区键现在就用。** `accountId` 决定目录。`tenantId` 仍是这台安装。`visibility` 默认 `private`，共享界面不做。以后后端沿用同一把 `accountId`，不用另起一套。
 
 ## 1 · 三种“账号”不要混在一起
 
-1. **本机游客账户**：每个安装一份；所有配置、历史、记忆、MCP 令牌都属于它，固定 `accountId='local'`。
-2. **OAuth 身份**（Gitea 等）：只用于显示、云备份署名与未来服务端鉴权；绑定/解绑不改变本机数据目录。
+1. **游客工作区**：未登录时的目录，`accountId='local'`。
+2. **登录账号**：GitHub / Gitea / GitLab / 自定义 OIDC。目录由 issuer 和用户 id 决定。GitHub 与 Gitea 还能把这份工作区备份到私有仓库。
 3. **网页端站点账号**（豆包/千问等）：只影响 webview 登录态，和本机数据无关。
 4. **团队/租户**：当前没有，未来服务端化才引入。
 
@@ -21,20 +23,20 @@
 
 ## 2 · 当前隔离现状
 
-- 所有本机数据固定在 `accounts/local/`：`profile.vault`、`private.lance`/`memory-vectors.json`、`mcp.vault`。
-- `accountIdSync()` 始终返回 `local`；记忆/向量行的 `tenantId/accountId/ownerId` 固定 `local`。
-- OAuth 绑定后 `profile.account`、`oauth-status.accountId` 显示身份 hash；它只用于署名/展示/云备份，不参与数据路径。
-- 登录/解绑不 reload、不清 `pc.*`、不切 MCP 令牌；同一个游客档案继续使用。
-- 旧版本留下的 `accounts/a_<hash>/`、根 `profile.vault`、`mcp.vault` 在启动时归并到 `local`（profile/MCP/JSON 向量）；旧 LanceDB 目录不复制，按 `pc.memory` 重建。旧文件保留作回滚。
+- 当前工作区在 `accounts/<accountId>/`：`profile.vault`、`private.lance`/`memory-vectors.json`、`mcp.vault`、`harness-root.json`。
+- `accountIdSync()` 返回当前分区键。未登录是 `local`，登录后是 `a_<hash>`。
+- 第一次登录某个还没有档案的账号时，若游客档案没有别的账号署名，就把游客工作区领进这个账号，再给游客留一个空目录。
+- 登录和退出会清掉界面缓存并重载，避免把上一份工作区写进下一份。过期保存带的 `accountId` 与当前不一致时，主进程直接丢掉。
+- 更早放在 userData 根目录的 `profile.vault` 只归并进游客目录。已经分开的 `accounts/a_<hash>/` 不再倒回去。
 
 | 资产 | 位置 | 说明 |
 | --- | --- | --- |
-| 配置/历史/记忆 | `accounts/local/profile.vault` | safeStorage 加密；OAuth 身份仅写入 `account` 字段 |
-| 向量 | `accounts/local/private.lance` / `memory-vectors.json` | 派生数据，可重建 |
-| MCP/`/v1` 令牌 | `accounts/local/mcp.vault` | 每个安装一枚；OAuth 绑定不更换 |
-| 旧身份目录 | `accounts/a_<hash>/` | 迁移来源，不再读写 |
+| 配置/历史/记忆 | `accounts/<账号>/profile.vault` | safeStorage 加密；游客目录名是 `local` |
+| 向量 | `accounts/<账号>/private.lance` / `memory-vectors.json` | 派生数据，可重建 |
+| MCP/`/v1` 令牌 | `accounts/<账号>/mcp.vault` | 每个工作区一枚 |
+| 沙箱路径 | `accounts/<账号>/harness-root.json` | 没有记录的新账号用自己的 `workspace/` |
 
-结论：**这是单机游客账户，不是本地多账号系统。** 多租户字段和 `tenantId` 仅作为未来服务端化的预留。
+结论：**本地按账号分目录，共享权限以后再做。** `tenantId` 现在表示这台安装。
 
 ## 3 · 账号命名空间
 
@@ -47,23 +49,23 @@
       profile.vault
       private.lance/          # LanceDB；JSON 回退为 memory-vectors.json
       mcp.vault
-    a_<hash>/                 # 旧版本迁移来源；新版不再读写
+    a_<hash>/                 # 登录账号的工作区，与 local 同一套文件
   tenants\
     local\
       shared.lance/           # 预留：未来服务端共享记忆
 ```
 
-- 数据路径只取决于“本机游客”，固定 `local`；与 OAuth 用户名/ID 无关。
-- OAuth 身份 hash 只出现在 `profile.account.accountId`、`oauth-status.accountId` 与旧迁移目录名中。
-- 旧根目录 `profile.vault`、`mcp.vault`、旧 `accounts/a_<hash>/` 在启动时归并到 `local`；旧文件改名/保留，不删除。
+- 数据路径只取决于当前账号。未登录是 `local`，登录后是 `a_<issuer 与用户 id 的哈希>`。
+- 同一把钥匙用于目录名、`profile.account.accountId` 和 `oauth-status.accountId`。以后后端用它认账号。
+- 旧的根目录 `profile.vault` 归并进游客目录后改名保留。账号目录不再并回 `local`。
 - 单写入者：同一安装单窗口；LanceDB 目录被锁时回退 JSON/关键词。
 
 ### 3.2 绑定 OAuth
 
-- 未登录：`local` 游客档案，`profile.account=null`。
-- 登录：主进程写入 `oauth.vault`，同时把 `profile.account` 更新为当前身份；**不复制、不切换、不重建数据**。
-- 解绑：删除 `oauth.vault`，`profile.account` 清空；游客数据保持不变。
-- 重新登录另一个身份：仍绑定同一个游客档案；这是单机程序的预期行为，不做本地 A/B 档案切换。
+- 未登录：`local` 游客档案。
+- 登录：写入 `oauth.vault`，当前目录改为这个账号。对方还没有档案时领走游客工作区。
+- 退出：删掉 `oauth.vault`，回到 `local`。账号目录留在原地。
+- 再登录另一个身份：进入另一个目录，不和上一个账号混用。
 
 ## 4 · 数据模型与访问上下文
 
@@ -110,16 +112,14 @@ AccessContext = {
 
 ## 5 · MCP / OpenAI 供给的账号作用域
 
-单机游客模型下只有**一枚本机令牌**：`accounts/local/mcp.vault`，记录 `tenantId/accountId='local'/tokenId/scopes`。MCP 与 `/v1` 共用它；未知令牌 401。OAuth 登录/解绑不轮换令牌、不重启服务，客户端无需改配置。
+每个工作区一枚令牌：`accounts/<accountId>/mcp.vault`。MCP 与 `/v1` 认当前工作区的令牌；其他令牌 401，没有 409。换账号后，外部客户端要改用新工作区里的令牌。游客目录里的旧令牌在退出后仍然有效。
 
-旧版本按身份目录或根目录保存的令牌，启动时复制到 `local`；令牌值保持，避免已有 OpenCode/Hermes 客户端失效。缓存 key 仍含 `accountId`（当前恒为 `local`），为未来服务端多租户保留分区能力。
-
-> 2026-12-08 决议：撤销“按 OAuth 身份切换 MCP 令牌/返回 409”的本地多账号设计；本机只有一个游客账户。
+根目录的旧令牌只迁进游客目录一次，不再把账号目录倒回 `local`。
 
 ## 6 · 向量存储边界
 
 - 向量存储选型：LanceDB Embedded，当前 `@lancedb/lancedb@0.42.1`（Electron 45 / Node 24）；JSON 保留为回退。
-- 私有向量库：`accounts/local/private.lance`；共享向量库：`tenants/<tenantId>/shared.lance`（预留，不启用）。
+- 私有向量库：`accounts/<accountId>/private.lance`；共享向量库仍只预留，不启用。
 - 每行必须带 `tenantId/accountId/ownerId/visibility`；查询由主进程拼装过滤条件，不接受渲染进程传入的原始 SQL。
 - 向量库是派生数据，可由 `pc.memory` 重建；不进 `profile.vault`，不默认上传 Gitea。
 - 迁移与打包细节见 [06-lancedb-vector-store.md](06-lancedb-vector-store.md)。
@@ -128,7 +128,7 @@ AccessContext = {
 
 ### RAGFlow
 
-RAGFlow 适合团队文档知识库，但它是外部服务，需要 Docker/Python、独立资源与运维，不符合“当前不引入外部依赖”的边界。当前不接入、不做兼容；未来如果做团队文档 RAG，再作为独立项目评估。
+RAGFlow 适合团队文档知识库，但它是外部服务，需要 Docker/Python、独立资源与运维，不符合“当前不要求外部 RAG 服务”的边界。当前不接入、不做兼容；未来如果做团队文档 RAG，再作为独立项目评估。
 
 ### Hermes / OpenCode
 
@@ -142,9 +142,9 @@ Milvus 是服务端向量库，适合未来 B/S + C/S 双端、多人并发、�
 
 ## 8 · 验证顺序
 
-1. **字段保留**：`tenantId/accountId/ownerId/visibility/sharedWith` 固定 `local`，旧记录归一到 local。
-2. **固定游客目录**：profile、向量、MCP 令牌都在 `accounts/local/`；旧根/旧身份目录启动时归并。
-3. **身份绑定测试**：登录/解绑不切目录、不换令牌、不清记忆、不 invalidate 缓存。套件 40 27/27 已覆盖。
+1. **字段**：工作区里的记忆改记当前 `accountId`。`tenantId` 仍是 `local`（这台机器）。`visibility` 默认 `private`。
+2. **目录**：游客 `accounts/local/`；登录后 `accounts/a_<hash>/`。旧的 userData 根档案只归并进游客目录。
+3. **切换测试**：套件 40 覆盖登录进入 A 的目录、A 使用自己的令牌、退出后游客看不到 A 的记忆。
 4. **LanceDB 双后端**：JSON 与 LanceDB 结果对比；原生模块失败自动回退。
 5. **打包测试**：asarUnpack、中文路径、升级、杀毒误报。
 6. **共享字段**：只做类型/过滤/测试，不开放 UI；等真实共享需求再设计权限界面。

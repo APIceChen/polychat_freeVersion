@@ -95,7 +95,7 @@ const dq = '套件32降权夹具 ' + Date.now() + '：一句话回答';
 const d1 = await comp(dq);
 check('降权站点被跳过：defaultPrimary=kimi 仍落 demo', d1.status === 200 && d1.site === 'demo', JSON.stringify({ st: d1.status, site: d1.site }));
 await fxClick('#govRefresh');
-check('健康表明示 kimi 降权/失败', await waitFor(`(()=>{const t=document.querySelector('#govHealth').textContent;return t.includes('kimi')&&/降权至|连续失败/.test(t)})()`, 8000, 300), (await ev(`document.querySelector('#govHealth').textContent`)).slice(0, 120));
+check('健康表明示 kimi 降权/失败', await waitFor(`(()=>{const row=[...document.querySelectorAll('#govHealth .gov-site')].find((el)=>el.textContent.includes('kimi'));if(!row)return false;const tip=[...row.querySelectorAll('[data-tip]')].map((el)=>el.getAttribute('data-tip')||'').join(' ');return row.textContent.includes('降权')&&/连续失败/.test(tip)})()`, 8000, 300), (await ev(`document.querySelector('#govHealth').textContent`)).slice(0, 120));
 await ev(`(()=>{localStorage.removeItem('pc.siteHealth');localStorage.setItem('pc.joined',JSON.stringify(['demo']));window.PolyChatDebug.setDefaultPrimary(null);return true})()`);
 
 // ---------- E. 封禁复盘面板（FR-2a 展示层） ----------
@@ -103,7 +103,8 @@ const fr = JSON.parse(await ev(`window.PolyChatDebug.banForensics('demo','套件
 await fxClick('#govRefresh');
 const E = JSON.parse(await ev(`JSON.stringify({txt:document.querySelector('#govBans').textContent,note:document.querySelector('#govBanNote').textContent})`));
 check('复盘面板出现事件（时间/站点/命中/解禁）', E.txt.includes('套件32复盘夹具') && E.txt.includes('demo'), E.txt.slice(0, 90));
-check('复盘项含 24h 画像字段与文件路径', /24h 调用/.test(E.txt) && /来源桶/.test(E.txt) && /请求指纹/.test(E.txt) && E.txt.includes('ban-forensics'), '');
+check('复盘项含调用、来源桶与请求指纹', /调用/.test(E.txt) && /来源桶/.test(E.txt) && /请求指纹/.test(E.txt) && !E.txt.includes('画像文件'), E.txt.slice(0, 120));
+check('画像路径只留在复制按钮', await ev(`(()=>{const b=document.querySelector('#govBans [data-govcopy]');return !!b&&b.dataset.govcopy.includes('ban-forensics')})()`));
 check('banLog 计数文案更新', /共 \d+ 起/.test(E.note), E.note);
 const fpath = path.resolve('..', fr.event.file);
 if (fs.existsSync(fpath)) fs.rmSync(fpath);

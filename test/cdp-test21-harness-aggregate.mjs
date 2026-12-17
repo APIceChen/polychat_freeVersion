@@ -50,7 +50,7 @@ const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){cons
 fs.writeFileSync(path.resolve('test/.pre-21-backup.json'), JSON.stringify(S));
 const hist0 = JSON.parse(S['pc.history'] || '[]').length;
 const sess0 = S['pc.sessions'] ? JSON.parse(S['pc.sessions']).length : 1;
-const joined0 = S['pc.joined'], focused0 = S['pc.focused'], def0 = S['pc.defaultPrimary'] ?? null, set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
+const joined0 = S['pc.joined'] ?? null, focused0 = S['pc.focused'] ?? null, def0 = S['pc.defaultPrimary'] ?? null, set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
 console.log('snapshot: rounds=' + hist0 + ' keys=' + Object.keys(S).length);
 // 基线归一：用户可能已开启 Harness（settings.hx=true），先运行时复位为关，保证「点击开启→持久化→重启保持」流程确定；结束按快照恢复真实设置
 await ev(`(()=>{const t=document.querySelector('#hxToggle');if(t)t.checked=false;return true})()`);

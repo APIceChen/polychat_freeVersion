@@ -55,7 +55,7 @@
       const k = localStorage.key(i);
       if (k && k.startsWith('pc.')) data[k.slice(3)] = store.get(k.slice(3), null);
     }
-    return { v: 1, savedAt: Date.now(), data };
+    return { v: 1, savedAt: Date.now(), accountId: ACCOUNT_ID, data };
   }
   function scheduleVaultSave() {
     clearTimeout(vaultTimer);
@@ -69,12 +69,19 @@
   }
   function hydrateFromVault() {
     try {
+      let bound = null;
+      try { bound = JSON.parse(localStorage.getItem('pc.accountScope') || 'null'); } catch (_) { bound = null; }
+      if (bound && bound !== ACCOUNT_ID) {
+        Object.keys(localStorage).filter((k) => k.startsWith('pc.')).forEach((k) => localStorage.removeItem(k));
+      }
+      localStorage.setItem('pc.accountScope', JSON.stringify(ACCOUNT_ID));
       if (localStorage.getItem('pc.joined') !== null) return false;
       const mirror = window.polychat.profileLoadSync();
       if (!mirror || !mirror.data) return false;
       Object.entries(mirror.data).forEach(([k, v]) => {
         try { localStorage.setItem('pc.' + k, JSON.stringify(v)); } catch (_) {}
       });
+      localStorage.setItem('pc.accountScope', JSON.stringify(ACCOUNT_ID));
       vaultMeta.savedAt = mirror.savedAt || null;
       return true;
     } catch (_) { return false; }

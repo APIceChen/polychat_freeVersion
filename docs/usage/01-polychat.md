@@ -1,6 +1,8 @@
 # 01 · 聚言 PolyChat 本体使用（含 MCP 接入重点）
 
-> 前置：Windows 10/11 · 已安装并启动聚言（Electron 桌面应用）· 至少一个免费站点账号（豆包 / 通义千问等，可选；仅用演示站点或本地大脑则不需要）。
+> [使用手册](README.md) · 适用当前源码；[查阅与发行版的差异](../releases/unreleased.md)。截图为历史示例，菜单和端口以当前实例为准。
+
+> 前置：Windows 10/11 · 已安装并启动聚言（Electron 桌面应用）· 真实站点按需登录；只使用演示站点或本机模型无需网页账号。
 > 本篇截图：`img/polychat-main.png`、`img/polychat-main-light.png`、`img/polychat-topbar-more.png`、`img/polychat-provider-logos.png`、`img/polychat-site-caps-tip.png`、`img/polychat-account-guest.png`、`img/polychat-about.png`、`img/polychat-brain-window.png`、`img/polychat-ctx-menu.png`、`img/polychat-appearance-card-light.png`、`img/polychat-appearance-card-dark.png`、`img/polychat-acct-mcp.png`、`img/polychat-acct-brain.png`、`img/polychat-gov.png`、`img/polychat-gov-ctx.png`、`img/polychat-gov-linkage.png`、`img/polychat-bind-collapsed.png`、`img/polychat-sess-binds.png`、`img/polychat-sess-binds-open.png`、`img/polychat-harness.png`、`img/polychat-stream-live.png`、`img/polychat-hx-timeline.png`、`img/polychat-hx-phase.png`、`img/polychat-hx-fold.png`、`img/polychat-hx-fold-all.png`、`img/polychat-hx-filelink.png`、`img/polychat-web-newconv.png`、`img/polychat-web-reseed-site.png`、`img/polychat-acct-view-dev.png`、`img/polychat-acct-view-user.png`。
 
 ## 界面总览
@@ -68,8 +70,8 @@
 2. **提问**：在聚合对话输入框写问题 → 发送。默认并发向所有参与站点发送；每站回复独立成卡，流式入列。
 3. **对照与聚焦**：点某站回复卡可聚焦该站继续追问；标签条切到站点标签可直接操作原网页。
 4. **会话接力**：顶栏 `会话接力` → 选择源（聚合记录 / 站点网页）→ 本地提取或免费 Web 大脑压缩成纪要 → 勾选目标站点 → `开新会话并接力`，把上下文注入目标站新会话，重置网页侧轮次。
-5. **记忆库**：顶栏 `记忆库` → 写入结论 / 约定 / 偏好（仅存本机）；可关联会话、逐条切换 `自动/手动` 自动关联、一键注入 Agent 目标；回复卡书签可把本轮问答存入记忆库；也可经 MCP `memory_search` / `memory_write` 对外调用。完整操作见 [06-memory.md](06-memory.md)。
-6. **Agent 工作台**：切到 `Agent 工作台` 标签 → 选推理大脑（免费 Web 端 / 演示 / 本地模型）→ 写目标 → `运行`。Harness 循环每步输出一个 JSON 决策（工具调用或终答），沙箱工具在本机执行，批准闸门可配。
+5. **记忆库**：顶栏 `记忆库` → 写入结论 / 约定 / 偏好（本机保存；关联后可能随提示发送给所选模型）；可关联会话、逐条切换 `自动/手动` 自动关联、一键注入 Agent 目标；回复卡书签可把本轮问答存入记忆库；也可经 MCP `memory_search` / `memory_write` 对外调用。完整操作见 [06-memory.md](06-memory.md)。
+6. **Agent 工作台**：切到 `Agent 工作台` 标签 → 选站点大脑（网页 / 演示；本地模型请在聚合台开启 Harness）→ 写目标 → `运行`。Harness 循环每步输出一个 JSON 决策（工具调用或终答），沙箱工具在本机执行，批准闸门可配。
 
 ![Agent 工作台 Harness 循环](img/polychat-harness.png)
 
@@ -88,7 +90,7 @@
 
 - **左侧当前会话卡**：关联明细**默认完全收起**，只显示一行 `› 关联 N` 和 `⋯`；点 `关联 N` 才展开等宽 cid 列表（箭头转向下），再点收起，展开状态记在 `pc.sessBindsOpen`。点 `⋯` 直接打开关联面板；还没有关联时显示 `+ 关联当前窗口`，一次把**已连接且拿到了 cid** 的站点全部关联到当前会话。
 - **关联面板（不再是模糊模态框）**：从左侧、Agent 栏或治理看板打开后，面板嵌在会话栏与主区之间，**同屏**看到会话列表、关联管理和主区内容。站点选择改为等宽网格，不再出现横向滚动条；面板内纵向滚动条统一为细线。收起后边界只留一个 `›` 展开箭头；展开时箭头转为 `‹`，点它可完全收起，左右拖动同一条边界可调宽（方向与鼠标一致，宽度存本机 `pc.bindDockW`）；`×` 或 `Esc` 也可关闭。手动粘贴关联固定在面板底部，不随长历史列表滚走。
-- **治理看板 · 本地聚合**：`s... / 轮数 / 共享上下文 / 各站 cid` 改成图标指标卡+关联行；右侧 `关联…` 会先收起看板再打开关联面板，`打开关联` 关闭看板并直接打开已关联站点。会话历史列表在轮数旁标 `N 关联`。
+- **治理看板 · 本地聚合**：`s... / 轮数 / 共享上下文 / 各站 cid` 改成图标指标卡+关联行；右侧 `关联…` 会先收起看板再打开关联面板，`打开关联` 关闭看板并直接打开已关联站点。会话历史列表在轮数旁标 `N 关联`。**计费**可切换今日、7 天、30 天和全部；节省显示为金额，只有网页站点计入。
 
 #### 验证
 
@@ -217,12 +219,22 @@
 聚言默认以**游客模式**运行，不登录也能用聚合、本地大脑、MCP、记忆、外观等全部本机功能。
 
 - 打开顶栏 `账号与同步`，顶部身份卡显示当前身份：
-  - 游客：灰色头像、「游客模式」、`登录 Gitea` 按钮；
-  - 已登录：Gitea 头像/用户名、`退出登录` 按钮。
-- 登录只绑定身份与云备份资格，不切换数据目录、不换 MCP 令牌、不清本地记忆。
+  - 游客：灰色头像、「游客模式」、`登录` 按钮；
+  - 已登录：头像/用户名、`退出登录` 按钮。
+- 点身份卡上的 `登录`，在单独弹窗里选 GitHub，浏览器会打开 GitHub 授权页。这个 OAuth App 需要勾选 Enable Device Flow，授权范围含仓库读写，才能备份。自建 Gitea / GitLab 仍在开发版的「自建 OAuth 应用」里登记。
+- 每个账号有自己的工作区：配置、历史、记忆、向量和沙箱目录都在 `accounts/<账号>/`。游客是 `accounts/local/`。第一次登录某个还没有档案的账号时，当前游客工作区会跟着走；退出后回到一份新的游客工作区。分区键与以后的后端账号相同。
 - 游客可用：外观、本机服务、模型后端、本机档案导出/导入。
-- 游客不可用：Gitea 云备份/恢复、个人配置云记录；这些区域显示为隐藏/禁用，登录后出现。
-- 退出登录后回到游客，`accounts/local` 中的数据保持不变。
+- GitHub 和 Gitea 都可以把当前工作区备份到自己的私有仓库 `polychat-profile`。GitLab 登录只进入自己的工作区，不打开云备份。
+
+加密闭环是这一条：
+
+1. 每个账号第一次备份时，在本机生成一对 RSA 密钥。私钥写进该账号目录的 `backup-key.vault`，用系统保险箱加密，不上传。
+2. 档案正文用 AES-256-GCM 加密。AES 密钥再用 RSA-OAEP（SHA-256）包进信封。仓库里的 `profile.json` 只有 `alg`、`kid`、`ek`、`iv`、`tag`、`ct`。
+3. 上传前，本机用刚才那把私钥把信封解开，核对 `savedAt` 与原档案一致。对不上就取消上传。
+4. 界面显示「已加密」、仓库名和本机密钥编号。仓库里只有一个文件 `profile.json`。打开后开头应是 `{"v":1,"alg":"RSA-OAEP-256+A256GCM"`，正文里看不到对话原文。账号页下方的「本机旧档案」只在这台电脑，不会上传。
+5. 「从 GitHub 恢复」下载同一份信封，用本机私钥解开，写回这个账号的工作区并重载。密钥不在这台机器上，或密文被改过，恢复会失败。
+6. 已经推上去的明文旧文件仍可恢复一次，并提示再备份覆盖。Git 历史里的旧提交不会自动消失。
+- 换账号会换一枚本机 MCP 令牌。外部客户端要改用当前工作区里显示的令牌。
 
 ![游客身份卡](img/polychat-account-guest.png)
 
@@ -258,12 +270,12 @@
 
 ### 本机生态服务（本地生态卡）
 
-账号弹层里的「本地生态」卡管理本机配套程序，不需要再单独开 PowerShell 脚本：
+当前源码的「本地生态」卡管理本机配套程序，不需要再单独开 PowerShell 脚本：
 
 | 服务 | 端口 | 说明 |
 | --- | --- | --- |
-| Ollama | 11434 | 本地模型；自动指向项目内 `models/ollama`，可用 `POLYCHAT_MODELS_DIR` 覆盖 |
-| OpenCode | 41730 | Web 工作台；PolyChat 的 OpenCode 标签页直接嵌入该地址 |
+| Ollama | 11434 | 本地模型。模型目录自动检测：用户配置 > `POLYCHAT_MODELS_DIR` / `OLLAMA_MODELS` > 用户目录里已有清单的 Ollama 库 > 仅开发版的仓库 `models/ollama`。都没有则不覆盖，跟随 Ollama 自己的默认库。安装包不读安装目录 |
+| OpenCode | 41730 | Web 工作台；启动后可用浏览器打开实际地址 |
 | Hermes | 9119 | Agent 面板 |
 | Strata | 8080 | Qwen4 / Qwen4-35B 引擎；需先指定模型目录，可配 8K–512K 上下文，与 Ollama 互斥，不参与「全部启动」 |
 | Open WebUI | 3000 | 可选图形界面，不参与「全部启动」 |
@@ -281,14 +293,15 @@
 1. 展开「本地生态」，行首是各程序 Logo，右侧图标依次是：启动/停止、同步令牌、日志、打开、配置（滑杆）、安装指引；悬停有自定义 Tooltip。
 2. 程序已装但显示「未检测到」：点该行齿轮 `配置` → `浏览…` 选择程序；端口、模型目录不知道就留空。点 `保存` 后立即重新检测。
 3. **Strata 必须指定模型目录**（放置 `Qwen4-35B-A3B-Compact.strata` 等文件的目录）：点 Strata 行齿轮 → `模型目录` 选目录 → `保存`；未配置时行内会提示「需配置模型目录」，启动会被拒绝。默认安装位置是 `%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd`。
-4. **Strata 上下文**在同一弹层的 `上下文窗口` 选择：8K / 32K / 64K / 128K / 256K（模型原生上限）/ 512K（实验性外推）。修改后需停止再启动 Strata，并让客户端重新读取 `/v1/models`。窗口越大，KV 缓存与提示处理越吃内存；本机 24GB 内存建议 128K 以内，8K 最稳。
-5. 配置弹层里 `恢复默认` 清除该服务的所有自定义；`配置文件` 打开高级 JSON。文件里只有 `{"version": 1}` 属于正常，表示全部用默认，不需要手填。
-6. 保存后点播放图标启动；未安装时行尾会多一个 `安装指引`，说明默认安装位置和对应环境变量。
+4. **Strata 上下文**在同一弹层的 `上下文窗口` 选择：8K / 16K / 32K / 64K / 128K / 256K（模型原生上限）/ 512K（实验性外推）。修改后需停止再启动 Strata，并让客户端重新读取 `/v1/models`。窗口越大，KV 缓存与提示处理越吃内存；本机 24GB 内存建议 128K 以内，8K 最稳。
+5. **Ollama 上下文**也在同一位置：`跟随 Ollama 默认（按显存自动，本机约 4K）` / 8K / 16K / 32K / …。保存后 PolyChat 启动 Ollama 时会注入 `OLLAMA_CONTEXT_LENGTH`；若 Ollama 已在运行，需先停止再启动才生效。模型 Modelfile 自带的 `num_ctx`（如 `qwen3-16k`）优先于这里的设置。
+6. 配置弹层里 `恢复默认` 清除该服务的所有自定义；`配置文件` 打开高级 JSON。文件里只有 `{"version": 1}` 属于正常，表示全部用默认，不需要手填。
+7. 保存后点播放图标启动；未安装时行尾会多一个 `安装指引`，说明默认安装位置和对应环境变量。
 
 - 配置优先级：环境变量（`POLYCHAT_*_EXE`、`POLYCHAT_MODELS_DIR`）> 配置弹层/JSON > 内置候选路径 > PATH。
 - 端口覆盖支持 Ollama / OpenCode / Strata / Open WebUI（Hermes 暂不支持，保存时会提示）；Ollama 改端口会同步写入 `OLLAMA_HOST`，Open WebUI 的 Ollama 与 Strata 地址随之更新。
 - 模型目录覆盖支持 Ollama / Strata；Strata 会以 `launch --model-path` 与 `--data-dir` 使用该目录。
-- 上下文覆盖只对 Strata 生效，写入 `--context`；可选 8192 / 16384 / 32768 / 65536 / 131072 / 262144 / 524288，默认 8192。
+- 上下文覆盖对 Ollama / Strata 生效：Ollama 注入 `OLLAMA_CONTEXT_LENGTH`（留空=跟随默认），Strata 写入 `--context`（默认 8192）；可选 8192 / 16384 / 32768 / 65536 / 131072 / 262144 / 524288。
 - 配置文件损坏时自动回退默认并在卡片提示，不影响启停。
 - 仍需要手改 JSON 时，格式如下（字段可缺省）：
 
@@ -296,7 +309,7 @@
 {
   "version": 1,
   "services": {
-    "ollama": { "exe": "D:/Tools/Ollama/ollama.exe", "port": 11434, "modelsDir": "D:/models/ollama" },
+    "ollama": { "exe": "D:/Tools/Ollama/ollama.exe", "port": 11434, "modelsDir": "D:/models/ollama", "context": 16384 },
     "opencode": { "port": 41730 },
     "strata": { "port": 8080, "modelsDir": "D:/models/qwen4", "context": 131072 }
   }
@@ -308,10 +321,10 @@
 注意：
 
 - 启动 OpenCode / Hermes 时会注入当前 PolyChat 令牌为 `POLYCHAT_TOKEN`。若客户端配置里写死了旧令牌（`opencode.json` 的 `apiKey`、Hermes 的 `api_key` / MCP `Authorization`），行内会出现 `同步令牌`：点击后先把原文件备份为 `*.bak-时间戳`，只改 PolyChat 相关字段（不动 Ollama/Strata 的 key），再重启对应客户端生效。环境变量不能覆盖字面配置。
-- 端口被其他程序占用时（例如 Grafana 占了 3000），行内显示「端口被占用」并标出占用进程；PolyChat 不会启动失败重试，也不会在「停止」时误杀外部进程。
+- 识别到端口冲突时，聚言会提示并拒绝操作。进程名相同不保证归属相同，尤其是 Python 服务；点停止或全部停止前先确认它们确实属于本次操作。
 - 可执行文件默认按常见安装位置探测；便携安装可用环境变量覆盖：`POLYCHAT_OLLAMA_EXE`、`POLYCHAT_OPENCODE_EXE`、`POLYCHAT_HERMES_EXE`、`POLYCHAT_STRATA_EXE`、`POLYCHAT_OPENWEBUI_EXE`；Strata 模型目录也可用 `POLYCHAT_STRATA_MODEL` 指定。
 - Strata 与 Ollama **不要同时跑**：Qwen4 启动后显存只剩约 300MB，再加载 Ollama 8B 会 OOM；切换前先停另一个，详见 [05 · Qwen4](05-qwen4-strata.md)。
-- 本地服务只是辅助：OpenCode / Hermes 的模型请求仍指向 PolyChat `127.0.0.1:17322/v1`，PolyChat 的 MCP / 供给必须保持开启。
+- OpenCode / Hermes 仅在模型配置指向聚言时需要开启 `/v1`，调用聚言工具时才需要 MCP。改端口后同步检查客户端和 Open WebUI 的地址。
 
 ### 开发热刷新与热重启（仅开发版）
 
@@ -346,7 +359,7 @@
 - 显示当前身份（游客或 Gitea 用户）；账号页切到开发版视图时，额外显示本机数据目录与构建提交。
 - `在线更新`：检查更新 → 下载 → 安装并重启；状态会显示已是最新/有新版本/下载进度/失败原因。
 - 安装包默认使用内置更新源（地址不展示）；也可手动填写自定义源。源码运行不读取隐藏默认源，必须填写自定义源，且只支持检查版本。
-- 当前安装包未签名，Windows 可能提示风险；正式发布前需补签名。
+- 历史记录中的 1.0.1 安装包未签名，Windows 可能提示风险；正式发布前需补签名。
 
 ![关于聚言](img/polychat-about.png)
 
@@ -406,7 +419,7 @@
 
 ### 前置
 
-- 聚言已启动；至少接入演示站点（`demo`，无需登录）即可完整演练工具链路。
+- 聚言已启动；只查看工具列表不要求登录，演练问答时只勾选 `demo`，不要使用真实站点。
 - 客户端与聚言同机（服务**仅监听 127.0.0.1**，不对外网开放）。
 
 ### 步骤 1 · 开启服务并取令牌
@@ -417,8 +430,8 @@
 
 对照截图自上而下：
 
-1. `启动 MCP 服务` 开关 → 打开后端口 `17322` 开始监听，`MCP 端点` 行显示 `http://127.0.0.1:17322/mcp`（旁有 `复制`）。
-2. `令牌` 行：默认掩码 `••••••••••••`；`显示` / `复制` / `轮换` 三按钮。**轮换会立即作废旧令牌**，所有客户端需同步更新并重启（Open WebUI 还需更新 `webui.db` 里的 Key；见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)）。
+1. `启动 MCP 服务` 开关 → 打开后监听 `17322`–`17326` 中首个可用端口（下文按 `17322` 举例），`MCP 端点` 行显示 `http://127.0.0.1:17322/mcp`（旁有 `复制`）。
+2. `令牌` 行：默认掩码 `••••••••••••`；`显示` / `复制` / `轮换` 三按钮。**轮换会立即作废旧令牌**，所有客户端需同步更新并重启（Open WebUI 还需更新 `webui.db` 里的 Key；见 [03 · 令牌轮换](03-hermes-opencode.md#4--令牌轮换与客户端重启)）。
 3. `OpenAI 供给 /v1` 开关：与 MCP 共用端口与令牌，把模型池包装成 OpenAI provider（下节）。
 4. 两个可展开示例：`curl 调用示例（chat.completions）` 与 `客户端配置示例（mcpServers JSON）`，均带一键复制（复制内容含真实令牌，勿外传）。
 5. 底部统计行：本次运行调用次数 / 错误数 / 最近调用时间 / 逐工具计数。
@@ -458,7 +471,9 @@ curl -s http://127.0.0.1:17322/mcp \
   -H "Authorization: Bearer <你的令牌>" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/list" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"polychat-docs","version":"1.0"}}}}'
 ```
 
 期望：返回 5 个工具（下表）。旧令牌 / 无令牌 → HTTP 401。
@@ -471,9 +486,9 @@ curl -s http://127.0.0.1:17322/mcp \
 | `aggregate_ask` | 向一个或多个站点并发/串行提问并回收全部回复（多模型对照）；返回 primary 主回复、逐站文本、图片外链、治理信息 | `question`（≤4000 字，必填）、`sites`（缺省=全部参与站）、`timeout_ms`（15000–600000，默认 180000） | **是** |
 | `site_image_gen` | 指定站点生图，返回可下载外链 `image_urls` 与内联图计数；prompt 需明确「生成图片」意图 | `site`、`prompt`（必填）、`timeout_ms`（默认 240000） | **是** |
 | `memory_search` | 检索本机记忆库（关键词 + 可选向量语义混合，最多 20 条、正文截 800 字；向量不可用回退关键词） | `query`（空串=最近记忆）、`limit`（1–20，默认 10） | 否 |
-| `memory_write` | 写入一条本机记忆（与记忆库 UI 同源，不上云）；返回 `vector.synced/pending` | `text`（≤8000 字，必填）、`title`、`tags` | 否 |
+| `memory_write` | 写入一条本机记忆（与记忆库 UI 同源，可随档案备份）；返回 `vector.synced/pending` | `text`（≤8000 字，必填）、`title`、`tags` | 否 |
 
-调用约定：MCP 调用与人工交互发送、`/v1` 供给轮**互斥**（人工优先）。人工正在发送时 MCP 最多排队 120s，超时报错而非插队；供给占用的站点会让人工发送最多等待 30s，超时提示「站点正被外部供给调用占用」。
+调用约定：MCP 的问答和生图与人工交互发送、`/v1` 供给轮**互斥**（人工优先）。人工正在发送时 MCP 最多排队 120s，超时报错而非插队；供给占用的站点会让人工发送最多等待 30s，超时提示「站点正被外部供给调用占用」。
 
 ### 验证
 
@@ -483,9 +498,9 @@ curl -s http://127.0.0.1:17322/mcp \
 
 ### 常见坑
 
-- **401**：令牌轮换后客户端仍持旧令牌；或 `Authorization` 头漏写 `Bearer ` 前缀；OpenCode 还可能是 `provider.polychat.options.apiKey` 为空/过期。轮换后要同时更新 `apiKey` 与 MCP header 两处，并**重启客户端进程**（只在启动时读配置，刷新浏览器无效）；恢复步骤与进程核对见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。
+- **401**：令牌轮换后客户端仍持旧令牌；或 `Authorization` 头漏写 `Bearer ` 前缀；OpenCode 还可能是 `provider.polychat.options.apiKey` 为空/过期。轮换后要同时更新 `apiKey` 与 MCP header 两处，并**重启客户端进程**（只在启动时读配置，刷新浏览器无效）；恢复步骤与进程核对见 [03 · 令牌轮换](03-hermes-opencode.md#4--令牌轮换与客户端重启)。
 - **排队超时**：人工正在聚合发送时 MCP 问答排队上限 120s；`/v1` 供给已支持跨站并发（上限 `pc.supplyConcurrency`），但同一站点仍严格串行，仍应避开交互高峰。
-- **客户端不回传会话 ID**：每轮会按用户话术指纹尝试归并；归并不了就新建会话（隔离优先）。需要稳定复用请让客户端回传响应头里的 `X-Polychat-Session`。
+- **仅 `/v1`：客户端不回传会话 ID**：每轮会按用户话术指纹尝试归并；归并不了就新建会话（隔离优先）。需要稳定复用请让客户端回传响应头里的 `X-Polychat-Session`。
 - **生图未命中**：prompt 未含明确生图意图时返回 note 提示；改写 prompt 重试。
 - **把 MCP 当聊天模型**：MCP 是工具协议；要把模型池当"一个模型"聊天，用下节 `/v1`。
 
@@ -496,15 +511,15 @@ curl -s http://127.0.0.1:17322/mcp \
 - 基地址：`http://127.0.0.1:17322/v1`
 - 模型名：`polychat-web`（免费网页模型池；`/models` 返回 `context_length` 与能力元数据，`capabilities.tools: true`、`supports_tools: true`）
 - 鉴权：与 MCP 同一枚 Bearer 令牌
-- **messages 保真**：system + 多轮历史会按预算合并后发给网页（默认 8000 字，`pc.supplyMaxChars` 可调）；单条 user 原样发送。缓存按完整 messages 哈希，不同历史不会互相命中。
+- **messages 保真**：system + 多轮历史会按预算合并后发给网页（默认 8000 字，`pc.supplyMaxChars` 可调）；单条 user 原样发送。主进程只取最近 60 条有效消息，普通文本缓存按账号、模型和这些消息计算。
 - **会话身份**：外部客户端可在请求头带 `X-Polychat-Session: ps_...` 复用同一逻辑会话；不带时按「账号 + UA + system + 首条 user」指纹与用户话术前缀兜底。响应头 `X-Polychat-Session` 回传，`X-Polychat-Session-Source` 标明 header/genesis/new。
 - **上下文一致性**：同一用户会话只新增 1 个 user 轮且站点 cid 未变 → 复用站点会话、只发送新 user（客户端改写 assistant 内容不影响判断）；新会话 / 用户话术分叉 / cid 变化 / 缓存或换站造成 Web 侧落后多轮 / 人工或 Harness 插队 / 超时超限 → 重开站点会话并重发完整上下文。响应头 `X-Polychat-Context: reuse|fresh|cache`。
 - **隔断阈值**：站点侧累计字数超过 `pc.supplySessionChars`（默认 8000）、轮数超过 `pc.supplySessionTurns`（默认 20）、或空闲超过 `pc.supplySessionTtlMs`（默认 30 分钟）时，下一次调用自动新建站点会话。首轮和新会话会重置一次站点页（单次多 1–2s 建会话时间）。
 - **截断可见**：提示词被预算截断 → `X-Polychat-Prompt-Truncated: 1`；超时只收回部分正文 → `finish_reason: length` 且 `X-Polychat-Truncated: 1`；疑似结构不完整会带 `X-Polychat-Reply-Suspect: 1`。
-- **可复盘**：每轮返回 `X-Polychat-Trace-Id`；非流式且实际调用站点时还回传 `X-Polychat-Web-Session`（站点侧会话 ID，缓存命中不带；流式以 trace / 面板为准）。治理看板分「本地会话」与「供给上下文」两行，后者显示复用率、无会话头比例、截断/cid/gap 计数与最近 trace。明细账本在 `docs/supply-traces/`（内部资料，不入库/不打包），默认只存长度/哈希/尾部，不存令牌与正文。
-- **真流式**：`stream:true` 时首 token 随站点增量实时下发（不再等全量），响应头 `X-Polychat-First-Token-Ms`；客户端断开即取消该轮并尝试停止站点。
+- **可复盘**：每轮返回 `X-Polychat-Trace-Id`；非流式且实际调用站点时还回传 `X-Polychat-Web-Session`（站点侧会话 ID，缓存命中不带；流式以 trace / 面板为准）。治理看板分「本地会话」与「供给上下文」两行，后者显示复用率、无会话头比例、截断/cid/gap 计数与最近 trace。明细账本在 `docs/supply-traces/`（内部资料，不入库/不打包），安装版位于应用数据目录。日文件保存会话标识、长度和哈希等元数据，异常快照可含回复最后 200 个字符。
+- **真流式**：普通文本未命中缓存时，`stream:true` 可随站点增量下发；缓存命中走回放，工具轮等待解析后才输出，响应头 `X-Polychat-First-Token-Ms`；客户端断开即取消该轮并尝试停止站点。
 - **并发**：跨站并行、同站严格串行（网页端单账号单对话）。并发上限 `pc.supplyConcurrency`（默认 2）；人工发送优先，供给占用的站点会让人工最多等 30s。
-- **工具调用（OpenAI tools）**：`/v1` 接受 `tools` / `tool_choice`，把网页模型的 JSON 决策翻译成 `tool_calls` 返回；工具由客户端执行，PolyChat 不执行 `fs.*/shell.*`。工具请求每步新建网页会话、不走文本缓存，响应头 `X-Polychat-Tools: emulated` 并附调用数/修复/解析状态。`tool_choice:"none"` 按纯文本处理；解析失败会修复一次，仍失败降级文本（`X-Polychat-Tool-Parse: failed`）。OpenCode 模型项需 `"tool_call": true`。
+- **工具调用（OpenAI tools）**：`/v1` 接受 `tools` / `tool_choice`，把网页模型的 JSON 决策翻译成 `tool_calls` 返回；工具由客户端执行，PolyChat 不执行 `fs.*/shell.*`。工具请求不走文本缓存，同一任务满足条件时复用独立的工具会话，仅发送新增内容，响应头 `X-Polychat-Tools: emulated` 并附调用数/修复/解析状态。`tool_choice:"none"` 按纯文本处理；解析失败会修复一次，仍失败降级文本（`X-Polychat-Tool-Parse: failed`）。OpenCode 模型项需 `"tool_call": true`。
 
 ```bash
 curl http://127.0.0.1:17322/v1/chat/completions \
@@ -519,7 +534,7 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 
 ### 本地验证会话身份、截断与 trace（031）
 
-前置：源码运行（`npm start` 或 `启动源码开发版.bat`）、`OpenAI 兼容供给 /v1` 已开启、演示站点 `demo` 已连接。下面命令在 Git Bash 执行；PowerShell 用 `curl.exe`，并把 `SID` 一行改成 `$SID="ps_demo_" + [DateTimeOffset]::Now.ToUnixTimeSeconds()`。每次重测用一个新 `SID`，避免命中上次的本地会话映射。
+前置：源码运行（`npm start` 或 `启动源码开发版.bat`）、`OpenAI 兼容供给 /v1` 已开启、只接入并勾选演示站点 `demo`。下面命令在 Git Bash 执行；PowerShell 用 `curl.exe`，并把 `SID` 一行改成 `$SID="ps_demo_" + [DateTimeOffset]::Now.ToUnixTimeSeconds()`。每次重测用新 `SID`，并给两轮共同的首条提问加同一段新标识，避免命中之前的文本缓存（缓存键不含 SID）。
 
 #### 步骤
 
@@ -546,7 +561,7 @@ curl http://127.0.0.1:17322/v1/chat/completions \
       -d '{"model":"polychat-web","messages":[{"role":"system","content":"你是测试助手"},{"role":"user","content":"第一轮"},{"role":"assistant","content":"上一轮回答"},{"role":"user","content":"第二轮"}]}'
     ```
 
-    期望 `X-Polychat-Context: reuse`、`X-Polychat-Session-Source: header`；站点窗口只收到「第二轮」，历史不重发。
+    期望 `X-Polychat-Context: reuse`、`X-Polychat-Session-Source: header`；后台站点只收到「第二轮」，历史不重发。
 4. 触发隔断：改首条 user（如加「（已编辑）」）或一次补两个 user 轮 → 下一轮 `fresh`；去掉会话头并换 system / 首条 user → `Source: new`、`fresh`。这些是主动重建，不是故障。
 5. 看治理面板：顶栏 `治理` → 「本地聚合」区块用指标卡显示当前左侧会话 `s...`、轮数、共享上下文与关联站点 cid；「供给上下文」区块用指标卡显示 `/v1` 的 reuse/fresh/cache、无会话头比例、提示词截断、回复不完整、收尾后增长、cid 缺失/变化、gap 重建。下方分别列出本地最近轮次与最近供给 trace（时间 / 站点 / 模式与原因 / ps 与 cid / 耗时），悬停指标卡可看口径。调用后点 `刷新`；面板是内存统计，重启清零。
 6. 查明细账本：开发版写 `docs/supply-traces/YYYY-MM-DD.jsonl`，每轮一行；异常场景另存 `anomalies/<traceId>.json`（含回复尾部 ≤200 字）。安装版写应用数据目录下的 `supply-traces/`，可在账号与同步的「开发版」视图或「关于」里看当前目录；`POLYCHAT_SUPPLY_TRACE_DIR` 可改路径（测试用）。普通日文件保留 7 天 / 单文件 5MB，异常保留 30 天。
@@ -563,15 +578,7 @@ curl http://127.0.0.1:17322/v1/chat/completions \
     ```
 
     把 `pc.supplyMaxChars` 调小后发一段长历史，响应头应出现 `X-Polychat-Prompt-Truncated: 1`。超时部分返回要放慢站点，见下面的自动化套件。
-8. 自动化回归：套件会自起隔离实例，只连本地演示站，trace 写 `test/.tmp-67-traces` 并清理，不碰真实站点和你的档案：
-
-    ```bash
-    node test/cdp-test67-supply-executor.mjs   # 031 主套件（37 项）
-    node test/cdp-test30-openai-supply.mjs     # /v1 基础回归
-    node test/cdp-test32-governance.mjs        # 治理面板回归
-    ```
-
-    不要与其他 CDP 套件同时跑；窗口保持前台，避免截图 / 点击失败。
+8. 开发者回归入口和隔离前提见[测试分级](../development/testing.md)，不要在日常实例上执行。
 
 ![治理看板 · 本地会话与供给上下文](img/polychat-gov-ctx.png)
 
@@ -583,7 +590,7 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 - 客户端改写 assistant 内容仍 `reuse`；编辑旧 user 或跳过轮次 → `fresh`，重建时重发完整上下文。
 - 治理面板「上下文」与「最近 trace」随调用增长，最近一条的 traceId 能在账本里找到。
 - 小 `supplyMaxChars` 发长历史 → `X-Polychat-Prompt-Truncated: 1` 并落异常快照；超时部分返回 → `finish_reason: length` + `X-Polychat-Truncated: 1`。
-- 账本中无令牌、无 Authorization、无完整正文；开发版 trace 目录不入库、不打包。
+- 不要在账本中记录令牌或 Authorization；异常快照会保留回复尾部，短回复可能完整出现；开发版 trace 目录不入库、不打包。
 
 #### 常见坑
 
@@ -605,13 +612,13 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 
 ![本地大脑独立窗口](img/polychat-brain-window.png)
 
-上图：`本地大脑` 标签页。顶部四格是 `模式 / 基地址 / 模型 / 状态`，右侧 `检测连接` 现场探测、`配置大脑` 打开设置；中部是纯本机对话线；底部显示轮数并声明「仅在本机运行 · 不影响聚合会话」。输入框支持 `Ctrl+Enter` 发送、`Shift+Enter` 换行。
+上图：`本地大脑` 标签页。顶部四格是 `模式 / 基地址 / 模型 / 状态`，右侧 `检测连接` 现场探测、`配置大脑` 打开设置；中部是独立对话记录；底部显示轮数并声明「仅在本机运行 · 不影响聚合会话」。输入框支持 `Ctrl+Enter` 发送、`Shift+Enter` 换行。
 
 ### 独立窗口：不选站点也能直接对话
 
 1. 点标签条 `本地大脑`，首次使用点 `配置大脑`（或空态里的 `配置本地模型`）填写基地址与模型名，例如 `http://127.0.0.1:11434/v1` + `qwen3:8b`（主力对话）或 `qwen2.5-coder:7b`（写代码）。
 2. 点 `检测连接`（或空态里的 `检测 Ollama`）：标签圆点变绿、状态显示 `就绪 · Nms` 即连通；不可达只显示红灯与原因，不弹错误。
-3. 在输入框提问 → `Ctrl+Enter` 或点 `发送`。回复以 Markdown 渲染，完全在本机完成，**不会向任何网页站点发消息**。
+3. 在输入框提问 → `Ctrl+Enter` 或点 `发送`。回复以 Markdown 渲染。此窗口直接调用所配后端，不经过网页站点；只有后端也在本机且不转发请求时，推理才完全本地。
 4. `清空本地对话`（标签右键或窗口底部）只清空这条本地聊天线，不触碰聚合会话历史。
 
 ![右键菜单](img/polychat-ctx-menu.png)
@@ -626,7 +633,7 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 - `Harness 开关开`：在本地大脑上跑原生 tool-calling 循环（`sys.info`、`fs.*`、`shell.exec` 等本机工具），步骤轨、批准闸门与网页协议模式一致。
 - 本地大脑**不可达**时才提示「请勾选站点或配置大脑」，并给出 `打开本地大脑` 按钮；已勾选站点时则回退为「仅发送站点」，不会阻塞本轮。
 
-显式勾选站点时，本地大脑默认**不**参与（避免每次多花一次本地推理）；需要在「链接窗口」里单独打开它的 `参与聚合` 开关——打开后与站点并列回答，关掉后零站点仍会自动接管。
+在普通聚合（Harness 关闭）中显式勾选站点时，本地大脑默认**不**参与（避免每次多花一次本地推理）；需要在「链接窗口」里单独打开它的 `参与聚合` 开关——打开后与站点并列回答，关掉后零站点仍会自动接管。
 
 ### 链接窗口里的「本地大脑」卡片
 
@@ -649,7 +656,7 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 | 模型后端 · 模式 | 下拉 | `网页协议`（默认，免费 Web 端当大脑）/ `OpenAI 兼容`（原生 tool-calling 后端） |
 | 模型后端 · 预设 | 三张卡片 | `Qwen3 8B`（主力对话）/ `Coder 7B`（写代码）/ `Qwen4 35B`（Strata 8080）；点一下即切模型并补齐本机地址；卡片下方实时显示对应引擎「运行中 / 未启动 / 未安装」 |
 | 当前 | 状态行 + `测试连接` | 显示当前模型与地址；点击后请求该地址的 `/models`，返回模型列表与耗时 |
-| 高级 | 折叠 | 基地址、模型名、Key；本地模型无需 Key，网关 Key 只进本机加密保险箱 |
+| 高级 | 折叠 | 基地址、模型名、Key；本地模型无需 Key，网关 Key 存入本机档案，加密不可用或失败时回退明文 |
 
 不再单独探测 Hermes：Hermes 不是必需依赖，只有把它当 OpenAI 兼容网关时才在「高级」里填 `http://127.0.0.1:8645/v1`，再用「测试连接」验证。状态卡只检查聚言自身服务（MCP `/mcp`、供给 `/v1`）与本地 Ollama 连通性。
 
@@ -657,7 +664,11 @@ curl http://127.0.0.1:17322/v1/chat/completions \
 
 `Qwen4 35B` 预设走独立的 Strata 服务 `http://127.0.0.1:8080/v1`，不占 Ollama 端口；它启动后约占 7.6GB 显存，不能再同时加载 Qwen3 8B。安装、启动和显存冲突见 [05 · Qwen4](05-qwen4-strata.md)。
 
-行为约定：OpenAI 后端不可达时**本轮自动回退网页协议**（Harness 开关不变）；状态探测与「测试连接」只读不写。Ollama 部署见 [02](02-ollama.md)，Hermes proxy 作为可选网关见 [03](03-hermes-opencode.md#14-hermes--proxy8645openai-兼容网关)。
+行为约定：开启 Harness 且已选站点时，OpenAI 后端预检失败会**本轮自动回退网页协议**（Harness 开关不变）；状态探测与「测试连接」只读不写。Ollama 部署见 [02](02-ollama.md)，Hermes proxy 作为可选网关见 [03](03-hermes-opencode.md#14-hermes--proxy8645openai-兼容网关)。
+
+### 使用本机工具前
+
+检查 Harness 的工作区和准备发送的内容。只读步骤可自动执行；批准写入或命令前先查看参数。当前是应用层检查，不是系统级沙箱，脚本可能读写其他目录或联网。网页大脑也可能请求本机工具，观察结果会回传给模型。工作区原型会尝试把部分附件登记到 `.pc-files/`，不要将该目录当成可公开的文档或临时缓存。
 
 ## 右键快捷菜单
 

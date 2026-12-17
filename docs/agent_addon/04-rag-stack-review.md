@@ -1,9 +1,11 @@
 # 04 · 向量化与 RAG 技术路线评审（开源项目参考）
 
+> **选型快照**。保留当时决策；后续打包验证见 [10](10-packaging.md)，不以此处的待办判断交付范围。
+
 > 状态：评审完成；LanceDB 已由 011 落地为本地向量存储（默认 + JSON 回退）；打包/共享策略仍待完成。日期：2026-12-08。
 > 目的：在继续扩写 PolyChat 记忆/RAG 前，先确认哪些轮子应该复用，避免把 JSON 向量文件、手写混合排序和文档切块长期做成自研基础设施。
 > 决策：PolyChat 保持独立本地应用；不引入外部 RAG 服务；LanceDB 作为嵌入式向量库默认实现，JSON 保留为回退。详见 [06-lancedb-vector-store.md](06-lancedb-vector-store.md)。
-> 关联：[01-memory.md](01-memory.md) · [03-roadmap.md](03-roadmap.md) · [07-vector-testing.md](07-vector-testing.md) · [008 todo](../todo/008-agent-memory-rag.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
+> 关联：[01-memory.md](01-memory.md) · [03-roadmap.md](03-roadmap.md) · [07-vector-testing.md](07-vector-testing.md) · 本地任务 `docs/todo/008-agent-memory-rag.md` · 本地任务 `docs/todo/011-lancedb-multitenant-vector.md`
 
 ## 1 · 当前 PolyChat 实现的位置
 

@@ -9,7 +9,7 @@
 记忆库不是聊天记录，也不是自动记忆。
 
 - **聊天记录**：`pc.history`，按会话保存每轮问答。
-- **记忆库**：人工确认过的长期条目，保存在本机 `accounts/local/profile.vault`，用于后续检索与注入。
+- **记忆库**：通过界面或获授权的工具写入的长期条目，保存在当前账号的 `accounts/<账号>/profile.vault`（游客是 `accounts/local/`），用于后续检索与注入。
 - **向量库**：记忆条目的派生索引（LanceDB/JSON），可重建；开启后用于语义补充检索。
 
 默认情况下，每轮对话**不会自动写入记忆库**。只有以下动作会新增/修改记忆：
@@ -242,16 +242,18 @@ N 条 · LanceDB · nomic-embed-text · 最近 HH:MM:SS（写入）
 
 ## 8 · 数据位置、备份与隐私
 
+下表按 Windows 默认安装版举例。源码版 `npm start` 在项目 `.pc-run/dev/` 下使用独立档案；显式指定数据目录时以实际路径为准。
+
 | 数据 | 位置 | 说明 |
 | --- | --- | --- |
-| 记忆正文 | `%APPDATA%\聚言 PolyChat\accounts\local\profile.vault` | safeStorage 加密；`pc.memory` 是唯一事实来源 |
-| 向量索引 | `accounts/local/private.lance` 或 `memory-vectors.json` | 派生数据，可删除重建 |
-| MCP 令牌 | `accounts/local/mcp.vault` | 与 OAuth 绑定无关；勿公开 |
+| 记忆正文 | `%APPDATA%\聚言 PolyChat\accounts\<账号>\profile.vault` | 系统支持时使用 safeStorage；`pc.memory` 是唯一事实来源。游客账号目录名是 `local` |
+| 向量索引 | `accounts/<账号>/private.lance` 或 `memory-vectors.json` | 派生数据，可删除重建 |
+| MCP 令牌 | `accounts/<账号>/mcp.vault` | 跟着工作区走；换账号后外部客户端要换令牌。勿公开 |
 
-- 记忆不会自动上传；只有你主动用「备份到 Gitea」时，`pc.memory` 才会随 profile 进入私有仓库。
-- Gitea 备份不包含 MCP 令牌和向量库；恢复后向量会按 `pc.memory` 重建。
+- 用 GitHub 或 Gitea 备份时，`pc.memory` 会随档案进入该账号的私有仓库，文件本身是密文。即使不做云备份，关联记忆也可随提示发给站点或后端；向量化会把待嵌入文本发往配置的嵌入服务。仅保存于本机不等于内容永不外发。
+- 云备份不包含 MCP 令牌和向量库；恢复后向量会按 `pc.memory` 重建。
 - 截图/分享前先删除敏感内容；不要把真实令牌、邮箱、绝对用户目录放进记忆。
-- 当前是单机游客账户，不做本地多账号切换；OAuth 只绑定身份，不切数据目录。
+- 换账号会换成那份工作区里的记忆。退出登录回到游客工作区。
 
 ## 9 · 验证清单
 
@@ -277,7 +279,7 @@ N 条 · LanceDB · nomic-embed-text · 最近 HH:MM:SS（写入）
 | 状态显示“索引加载中”很久 | embedding 较慢或服务不可达；可先关闭向量，用关键词继续 |
 | 删除后搜索仍命中 | 等待索引重建/刷新；若仍存在，检查是否又保存了同内容条目 |
 | 回复卡没有书签按钮 | 该回复尚未完成，或卡片已失败；完成后的卡片才会出现 |
-| 担心记忆被上传 | 只有主动「备份到 Gitea」才会上传 profile；向量与令牌不进入备份 |
+| 担心记忆被上传 | 关闭不需要的自动关联，检查嵌入地址与 MCP 授权，谨慎备份或导出档案 |
 
 ## 11 · 边界
 

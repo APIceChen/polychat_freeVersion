@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import pkg from '../local-services.js';
 
-const { createLocalServices } = pkg;
+const { createLocalServices, ollamaStopImages, detectOllamaModelsDir } = pkg;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-svccfg-'));
 const handlers = {};
 const ipcMain = { handle: (n, f) => { handlers[n] = f; } };
@@ -16,6 +16,14 @@ const cfgPath = svc.configPath;
 const byId = (list, id) => list.find((s) => s.id === id);
 
 try {
+  check('真 Ollama 停止时连托盘一起结束', ollamaStopImages('C:\\Users\\a\\Programs\\Ollama\\ollama.exe').join(',') === 'ollama app.exe,ollama.exe');
+  check('替身进程不误杀本机 Ollama', ollamaStopImages(process.execPath).length === 0);
+  const see = (hit) => ({ hasModels: (d) => hit.includes(d), existsDir: (d) => d === 'pointed' || hit.includes(d) });
+  check('有清单的 Ollama 目录优先于开发目录', detectOllamaModelsDir(Object.assign({ explicit: [], standard: ['std'], dev: ['dev'] }, see(['std', 'dev']))).source === 'ollama');
+  check('只有开发目录有模型时才用它', detectOllamaModelsDir(Object.assign({ standard: ['empty'], dev: ['dev'] }, see(['dev']))).dir === 'dev');
+  check('环境变量目录有模型时优先', detectOllamaModelsDir(Object.assign({ explicit: ['pointed'], standard: ['std'], dev: ['dev'] }, see(['pointed', 'std', 'dev']))).source === 'env');
+  check('都没有清单时采用已存在的环境变量目录', detectOllamaModelsDir(Object.assign({ explicit: ['pointed'], standard: ['std'], dev: ['dev'] }, see([]))).dir === 'pointed');
+  check('发布版没有模型库时不覆盖 Ollama 默认', detectOllamaModelsDir({ standard: ['missing'], dev: [], hasModels: () => false, existsDir: () => false }).source === 'default');
   check('配置路径在 userData', cfgPath === path.join(dir, 'local-services.json'));
   check('新增 IPC 已注册', ['svc-set-config', 'svc-reset-config', 'svc-pick-exe', 'svc-pick-dir', 'svc-open-config', 'svc-help'].every((n) => typeof handlers[n] === 'function'));
 
@@ -56,10 +64,13 @@ try {
   fs.mkdirSync(md, { recursive: true });
   const r3 = await handlers['svc-set-config'](null, { id: 'ollama', modelsDir: md });
   check('Ollama 模型目录可保存', r3.ok === true && JSON.parse(fs.readFileSync(cfgPath, 'utf8')).services.ollama.modelsDir === md);
+  const rCtx = await handlers['svc-set-config'](null, { id: 'ollama', context: 16384 });
+  const olCtx = byId(await svc.statusAll(), 'ollama');
+  check('Ollama 上下文可保存并显示 16K', rCtx.ok === true && String(olCtx.config.context) === '16384' && olCtx.overrides.includes('context') && /16K/.test(olCtx.desc || ''));
   const rr = await handlers['svc-reset-config'](null, 'ollama');
   list = await svc.statusAll();
   const ol2 = byId(list, 'ollama');
-  check('重置恢复默认端口且清空覆盖', rr.ok === true && ol2.port === 11434 && ol2.overrides.length === 0);
+  check('重置恢复默认端口且清空覆盖', rr.ok === true && ol2.port === 11434 && ol2.overrides.length === 0 && !ol2.config.context);
   check('其他服务配置不受影响', byId(await svc.statusAll(), 'opencode').port === 19556);
 
   // Strata（Qwen4）：默认 8080；未配模型目录时不可启动；端口/目录可覆盖。
@@ -82,6 +93,18 @@ try {
   const rrStrata = await handlers['svc-reset-config'](null, 'strata');
   const st2 = byId(await svc.statusAll(), 'strata');
   check('Strata 重置恢复默认', rrStrata.ok === true && st2.port === 8080 && st2.overrides.length === 0 && /模型目录/.test(st2.preflight_error || '') && /8K/.test(st2.desc || ''));
+
+  // 默认 Ollama 定义：启动时把上下文注入 OLLAMA_CONTEXT_LENGTH（用假 .cmd 回显环境变量，不拉起真服务）。
+  if (process.platform === 'win32') {
+    const fake = path.join(dir, 'env-dump.cmd');
+    fs.writeFileSync(fake, '@echo off\r\necho CTX=%OLLAMA_CONTEXT_LENGTH% HOST=%OLLAMA_HOST%\r\n');
+    const rEnv = await handlers['svc-set-config'](null, { id: 'ollama', exe: fake, port: 19558, context: 32768 });
+    const rStart = await svc.start('ollama');
+    let envLog = '';
+    for (let i = 0; i < 40 && !/CTX=32768/.test(envLog); i++) { await new Promise((r) => setTimeout(r, 150)); envLog = svc.logs('ollama', 50).text || ''; }
+    check('Ollama 启动注入 OLLAMA_CONTEXT_LENGTH=32768', rEnv.ok === true && rStart.ok === true && /CTX=32768/.test(envLog) && /HOST=127\.0\.0\.1:19558/.test(envLog), envLog.trim().slice(-160));
+    await svc.stop('ollama');
+  }
 } catch (e) {
   fail++;
   console.log('FAIL | 套件异常 | ' + (e && e.message));

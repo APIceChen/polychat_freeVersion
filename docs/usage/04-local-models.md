@@ -44,7 +44,7 @@ Qwen4-35B / Strata 8080 ──► 聚言（Qwen4 预设）· Hermes（fallback �
 
 ## 3 · 启动顺序与访问地址
 
-推荐一键启动仓库根目录的脚本：
+推荐在聚言「账号与同步 → 本地生态」逐项启动。界面「全部启动」只含 Ollama、OpenCode、Hermes。源码用户也可单独运行根目录脚本（还会启动 Open WebUI，不启动 Strata 或聚言本身）：
 
 ```bat
 启动本地服务.bat
@@ -56,19 +56,19 @@ Qwen4-35B / Strata 8080 ──► 聚言（Qwen4 预设）· Hermes（fallback �
 powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 ```
 
-脚本会检测端口，缺哪个补哪个；OpenCode 使用聚言当前令牌。Open WebUI 的 Key 持久化在 `webui.db`，脚本只在首次初始化时注入，已有数据库需在管理设置里更新；已有服务不会重复启动。
+脚本会检测端口，缺哪个补哪个；脚本先从 OpenCode 已有 MCP 配置取令牌，缺省时用 `POLYCHAT_TOKEN`，不是从聚言实时获取。Open WebUI 的 Key 持久化在 `webui.db`，脚本只在首次初始化时注入，已有数据库需在管理设置里更新；已有服务不会重复启动。
 
 | 平台 | 地址 | 说明 |
 | --- | --- | --- |
 | Ollama API | <http://127.0.0.1:11434> | 原生 API；OpenAI 兼容面为 `/v1` |
-| Open WebUI（Ollama 图形界面） | <http://127.0.0.1:3000> | 首次打开需创建本地管理员 |
+| Open WebUI（Ollama 图形界面） | <http://127.0.0.1:3000> | 按实际认证设置进入，不要对外开放 |
 | Hermes Dashboard | <http://127.0.0.1:9119> | Chat / Models / MCP 页 |
 | OpenCode Web | <http://127.0.0.1:41730> | 模型下拉含聚言、Ollama 与 Qwen4 |
 | Qwen4 Strata（可选） | <http://127.0.0.1:8080/v1> | 独立进程，不随一键脚本启动；见 [05](05-qwen4-strata.md) |
 | 聚言 MCP | <http://127.0.0.1:17322/mcp> | Bearer 令牌鉴权；5 工具 |
 | 聚言 OpenAI 供给 | <http://127.0.0.1:17322/v1> | 模型名 `polychat-web` |
 
-全部服务只监听 `127.0.0.1`，不要改成 `0.0.0.0` 暴露到局域网。
+确认所有服务只监听 `127.0.0.1`，不要改成 `0.0.0.0` 暴露到局域网。
 
 ## 4 · 聚言：本地大脑配置
 
@@ -84,12 +84,17 @@ powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 | 预设 | 点 `Qwen3 8B`（主力）、`Coder 7B`（写代码）或 `Qwen4 35B`（Strata）自动填模型与本机地址 |
 | 测试连接 | 请求当前 `baseURL/models`，显示模型列表与耗时；Ollama 正常约几毫秒 |
 | 高级 | Ollama 基地址 `http://127.0.0.1:11434/v1`；Qwen4 为 `http://127.0.0.1:8080/v1`；Key 本地可留空 |
+| 上下文 | Ollama 行齿轮选 `上下文`，启动时注入 `OLLAMA_CONTEXT_LENGTH`；已运行需停止再启动；模型自带 `num_ctx` 优先 |
 
 快捷操作：
 
 - 预设卡当前生效项高亮；右键 `本地大脑` 标签也可直接切换模型（当前项带 ✓）。
-- 未连接任何站点时，聚合发送会自动交给本地大脑：Harness 关 = 普通回答卡；Harness 开 = 原生 tool-calling 步骤轨。
-- 配置存于本机 `pc.brain`；Key 只进加密保险箱，不进 localStorage。
+- 未勾选任何站点且已配置可达后端时，聚合发送会自动交给本地大脑：Harness 关 = 普通回答卡；Harness 开 = 原生 tool-calling 步骤轨。
+- Harness 不新增组合工具：环境快照会带 `Python：<版本>`。读 PDF/二进制、数据处理、网络等任务，模型用现有 `fs.write` 写 `.py` + `shell.exec python` 自己实现（`fs.read` 拒读二进制）；缺库 `pip install` 需批准；常用脚本留在工作区复用。
+- [工作区原型](../releases/unreleased.md)：Harness 开启时会尝试将二进制附件（PDF/图片等）登记到 FileStore（工作区 `.pc-files/<id>/<文件名>`），本轮目标注入 `pcfile://<id> (相对路径, mime, 大小)`；引用本身不会提取正文；能否解析取决于工具、文件和授权。文本附件仍直接内联。
+- 执行分级：网页站点大脑优先用站点自带容器/在线执行产出文件，由 Harness 协助下载，但仍可能请求本机工具；本地模型大脑在本机执行，当前为 **L0+批准闸门+工作区约定**（非 OS 强制隔离），目标 L1（OS 原生沙箱）列路线图。Windows 无 seccomp/Landlock，真 L1 需 AppContainer/受限令牌 native 或容器，未内置。
+- 想让它和已勾选站点并列回答：左下 `链接窗口` → 本地大脑卡 → 勾选 **参与聚合**；底部摘要会显示 `大脑 xxx · 参与`。
+- 配置存于本机 `pc.brain`；Key 另存于主进程管理的档案，不进 localStorage；系统加密不可用或失败时会回退明文。
 - 不再单独探测 Hermes 8645：它不是必需依赖；只有把 Hermes proxy 当网关时才在「高级」里填地址并用「测试连接」验证。
 
 验证：在 `本地大脑` 标签发一句短问能收到回复；Harness 开时问"用 sys.info 查看本机信息并总结"，步骤轨应出现 `sys.info` 工具步骤并收敛终答（实测 `[tool, final]`）。
@@ -270,7 +275,7 @@ $env:DATA_DIR                 = "$env:LOCALAPPDATA\open-webui-data"
 & "$env:LOCALAPPDATA\open-webui-venv\Scripts\open-webui.exe" serve --host 127.0.0.1 --port 3000
 ```
 
-打开 <http://127.0.0.1:3000>；首次访问按页面提示创建本地管理员账号（之后 `WEBUI_AUTH=false` 不再强制登录）。之后：
+打开 <http://127.0.0.1:3000>；上述配置关闭了 WebUI 身份验证，只适用于可信本机。若采用要求认证的配置，请按页面提示完成首次设置。之后：
 
 - 模型选择器里直接聊 `qwen3:8b` / `qwen2.5-coder:7b`；
 - `polychat-web` 来自 OpenAI 连接（聚言 `/v1`），会真实发送网页端站点；
@@ -319,7 +324,7 @@ Open WebUI 的下拉同时聚合两类来源，不要把它们混在一起：
 | Open WebUI | `DATA_DIR/webui.db` + 启动环境 | `openai.api_keys`（持久） / `OPENAI_API_KEYS`（首次） | 管理设置改 Key，或更新 DB 后重启 |
 | 一键启动脚本 | 仓库根目录 `启动本地服务.ps1` | 从 OpenCode 配置读取令牌 | 先同步 OpenCode 配置 |
 
-令牌只在聚言「账号与同步 → 本机服务」里复制；不要写进仓库、文档或截图。轮换流程、单边 401 的判断与进程启动时间核对见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启)。
+令牌只在聚言「账号与同步 → 本机服务」里复制；不要写进仓库、文档或截图。轮换流程、单边 401 的判断与进程启动时间核对见 [03 · 令牌轮换](03-hermes-opencode.md#4--令牌轮换与客户端重启)。
 
 ## 9 · 验证清单
 

@@ -21,6 +21,41 @@ function svcCtxValue(v) {
 }
 function svcCtxLabel(n) { return n % 1024 === 0 ? (n / 1024) + 'K' : String(n); }
 function exists(p) { try { return !!p && fs.existsSync(p); } catch (_) { return false; } }
+/* Windows 托盘 ollama app.exe 是 serve 的父进程。只结束 serve，托盘会立刻再拉起一个不带模型目录的进程。 */
+function ollamaStopImages(exe) {
+  return /(?:^|[\\/])ollama\.exe$/i.test(String(exe || '')) ? ['ollama app.exe', 'ollama.exe'] : [];
+}
+function dirHasModels(dir) {
+  const root = path.join(String(dir || ''), 'manifests');
+  if (!exists(root)) return false;
+  const stack = [root];
+  let n = 0;
+  while (stack.length && n < 80) {
+    const cur = stack.pop();
+    let ents = [];
+    try { ents = fs.readdirSync(cur, { withFileTypes: true }); } catch (_) { continue; }
+    for (const e of ents) {
+      if (++n > 80) return true;
+      if (e.isFile()) return true;
+      if (e.isDirectory()) stack.push(path.join(cur, e.name));
+    }
+  }
+  return false;
+}
+/* 发布版不读安装目录。顺序：环境变量 → 用户目录里已有清单的 Ollama 库 → 仅开发版的仓库 models/ollama。都没有就留空，让 Ollama 用自己的默认库。 */
+function detectOllamaModelsDir(input) {
+  const o = input || {};
+  const clean = (list) => (list || []).map((d) => String(d || '').trim()).filter(Boolean);
+  const explicit = clean(o.explicit);
+  const standard = clean(o.standard);
+  const dev = clean(o.dev);
+  const has = o.hasModels || dirHasModels;
+  const ex = o.existsDir || exists;
+  const found = [...explicit, ...standard, ...dev].find((d) => has(d));
+  if (found) return { dir: found, source: explicit.includes(found) ? 'env' : (standard.includes(found) ? 'ollama' : 'dev') };
+  const bare = explicit.find((d) => ex(d));
+  return bare ? { dir: bare, source: 'env' } : { dir: '', source: 'default' };
+}
 
 function which(names) {
   const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
@@ -200,7 +235,7 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
     }
     if ('context' in patch) {
       if (patch.context == null || patch.context === '') delete cur.context;
-      else if (s.id !== 'strata') return { ok: false, error: s.name + ' 暂不支持上下文设置' };
+      else if (s.id !== 'ollama' && s.id !== 'strata') return { ok: false, error: s.name + ' 暂不支持上下文设置' };
       else {
         const n = svcCtxValue(patch.context);
         if (!SVC_CTX_CHOICES.includes(n)) return { ok: false, error: '上下文需为 8K/16K/32K/64K/128K/256K/512K' };
@@ -221,14 +256,22 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
   }
 
   function modelsDir() {
-    if (exists(process.env.POLYCHAT_MODELS_DIR)) return process.env.POLYCHAT_MODELS_DIR;
+    const home = process.env.USERPROFILE || process.env.HOME || '';
+    const local = process.env.LOCALAPPDATA || '';
     const work = getWorkdir ? getWorkdir() : '';
-    const cands = [
-      path.join(__dirname, 'models', 'ollama'),
-      work && path.join(work, 'polychat', 'models', 'ollama'),
-      work && path.join(work, 'models', 'ollama')
-    ].filter(Boolean);
-    return cands.find(exists) || '';
+    const packaged = !!(app && app.isPackaged);
+    return detectOllamaModelsDir({
+      explicit: [process.env.POLYCHAT_MODELS_DIR, process.env.OLLAMA_MODELS],
+      standard: [
+        home && path.join(home, '.ollama', 'models'),
+        local && path.join(local, 'Ollama', 'models')
+      ],
+      dev: packaged ? [] : [
+        path.join(__dirname, 'models', 'ollama'),
+        work && path.join(work, 'polychat', 'models', 'ollama'),
+        work && path.join(work, 'models', 'ollama')
+      ]
+    });
   }
   function envToken() { try { return String((getToken && getToken()) || ''); } catch (_) { return ''; } }
   function workdir() { try { return (getWorkdir && getWorkdir()) || process.cwd(); } catch (_) { return process.cwd(); } }
@@ -248,6 +291,8 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
     };
     const overrides = (id, keys) => keys.filter((k) => ent(id)[k] != null && ent(id)[k] !== '');
     const ollamaPort = cfgPort('ollama', 11434);
+    const ollamaCtxCfg = svcCtxValue(ent('ollama').context);
+    const ollamaCtx = SVC_CTX_CHOICES.includes(ollamaCtxCfg) ? ollamaCtxCfg : 0;   // 0 = 跟随 Ollama 默认
     const opencodePort = cfgPort('opencode', 41730);
     const webuiPort = cfgPort('open-webui', 3000);
     const strataPort = cfgPort('strata', 8080);
@@ -255,13 +300,15 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
     const strataCtx = SVC_CTX_CHOICES.includes(strataCtxCfg) ? strataCtxCfg : 8192;
     const strataMdCfg = ent('strata').modelsDir;
     const strataMd = (process.env.POLYCHAT_STRATA_MODEL || '') || (typeof strataMdCfg === 'string' ? strataMdCfg.trim() : '');
-    const mdCfg = ent('ollama').modelsDir;
-    const md = (process.env.POLYCHAT_MODELS_DIR || '') || (typeof mdCfg === 'string' ? mdCfg.trim() : '') || modelsDir();
+    const mdCfg = typeof ent('ollama').modelsDir === 'string' ? ent('ollama').modelsDir.trim() : '';
+    const found = modelsDir();
+    const md = mdCfg || found.dir;
+    const mdSource = mdCfg ? 'config' : found.source;
     const token = envToken();
     const def = (o) => Object.assign(o, { config_error: cfgError, cfg: ent(o.id) });
     return [
       def({
-        id: 'ollama', name: 'Ollama', desc: '本地模型 · ' + ollamaPort, port: ollamaPort,
+        id: 'ollama', name: 'Ollama', desc: '本地模型 · ' + ollamaPort + (ollamaCtx ? ' · ' + svcCtxLabel(ollamaCtx) : ''), port: ollamaPort,
         url: 'http://127.0.0.1:' + ollamaPort, web: false, bulk: true, images: ['ollama.exe'],
         exe: () => [process.env.POLYCHAT_OLLAMA_EXE, cfgExe('ollama'),
           path.join(localAppData, 'Programs', 'Ollama', 'ollama.exe'),
@@ -269,8 +316,10 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
         bins: ['ollama.exe', 'ollama'],
         args: ['serve'],
         env: () => Object.assign(md ? { OLLAMA_MODELS: md } : {},
+          ollamaCtx ? { OLLAMA_CONTEXT_LENGTH: String(ollamaCtx) } : {},
           ollamaPort !== 11434 ? { OLLAMA_HOST: '127.0.0.1:' + ollamaPort } : {}),
-        overrides: overrides('ollama', ['exe', 'port', 'modelsDir']),
+        modelsDirResolved: md, modelsSource: mdSource,
+        overrides: overrides('ollama', ['exe', 'port', 'modelsDir', 'context']),
         cwd: () => workdir()
       }),
       def({
@@ -480,6 +529,8 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
       overrides: Array.isArray(s.overrides) ? s.overrides : [],
       config_error: s.config_error || '',
       config: s.cfg ? { exe: s.cfg.exe || '', port: s.cfg.port || '', modelsDir: s.cfg.modelsDir || '', context: s.cfg.context || '' } : {},
+      models_dir: s.modelsDirResolved || '',
+      models_source: s.modelsSource || '',
       preflight_error: s.preflight ? (s.preflight() || '') : '',
       syncable: s.id === 'opencode' || s.id === 'hermes',
       token_state: (s.id === 'opencode' || s.id === 'hermes')
@@ -578,6 +629,12 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
       phase: running ? '就绪' : '已拉起进程', status: st
     };
   }
+  function killImages(images) {
+    if (process.platform !== 'win32') return Promise.resolve();
+    return Promise.all(images.map((image) => new Promise((resolve) => {
+      execFile('taskkill', ['/IM', image, '/T', '/F'], { windowsHide: true, timeout: 8000 }, () => resolve());
+    })));
+  }
   function killTree(pid) {
     return new Promise((resolve) => {
       if (process.platform === 'win32') {
@@ -604,14 +661,25 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
       const cur = await one(s);
       if (cur.conflict) return { ok: false, error: '端口 ' + s.port + ' 被 ' + (cur.image || '其他程序') + ' 占用（PID ' + pid + '），不是 ' + s.name + '，未执行停止' };
     }
+    const images = ollamaStopImages(findExe(s));
+    const stopFamily = () => images.length ? killImages(images) : Promise.resolve();
+    if (images.length) await killImages(images.slice(0, 1));
     if (pid) await killTree(pid);
+    if (images.length > 1) await killImages(images.slice(1));
     children.delete(s.id);
     trackers.delete(s.id);
     cleanExitFiles(s.id);
     let running = true;
-    for (let i = 0; i < 24 && running; i++) { running = await portOpen(s.port); if (running) await sleep(250); }
+    let nudged = false;
+    for (let i = 0; i < 24 && running; i++) {
+      running = await portOpen(s.port);
+      if (running && images.length && !nudged && i >= 2) { nudged = true; await stopFamily(); }
+      if (running) await sleep(250);
+    }
     cleanExitFiles(s.id);
-    return { ok: true, pid, running, status: await one(s) };
+    const status = await one(s);
+    if (running) return { ok: false, error: '停止后端口仍在监听', pid, running: true, status };
+    return { ok: true, pid, running: false, status };
   }
   function syncToken(id) {
     if (id !== 'opencode' && id !== 'hermes') return { ok: false, error: '该服务不需要同步令牌：' + id };
@@ -697,4 +765,4 @@ child.on('exit', (code, sig) => finish(code == null ? (sig ? 'signal ' + sig : '
   return { statusAll, start, stop, logs, syncToken, setServiceConfig, resetServiceConfig, configPath: configFile };
 }
 
-module.exports = { createLocalServices };
+module.exports = { createLocalServices, ollamaStopImages, detectOllamaModelsDir, dirHasModels };

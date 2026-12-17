@@ -18,8 +18,8 @@
     const el = $('#aboutIdentity');
     if (!el) return;
     el.textContent = aboutOauth && aboutOauth.linked
-      ? '已登录 Gitea：' + (aboutOauth.name || aboutOauth.sub || '用户') + (aboutOauth.issuer ? ' · ' + aboutOauth.issuer : '')
-      : '游客模式 · 未登录（本机功能可用，云备份未启用）';
+      ? '已登录：' + (aboutOauth.name || aboutOauth.sub || '用户') + (aboutOauth.issuer ? ' · ' + aboutOauth.issuer : '')
+      : '游客工作区 · 未登录（本机功能可用；GitHub / Gitea 登录后可云备份）';
   }
   function renderAboutState(st) {
     aboutUpdateState = st || aboutUpdateState || {};

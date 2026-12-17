@@ -1,7 +1,7 @@
 # 02 · Ollama 本地部署与启动（聚言本地大脑 / 平台本地模型）
 
 > 前置：Windows 10/11 x64 · 独立显卡（实测 NVIDIA RTX 5060 8GB；无 GPU 也可 CPU 跑小模型，速度较慢）· 约 10GB 磁盘空间（两套基座）。
-> 本篇无界面截图（命令行操作），所有命令均在本机实测通过；输出示例为实测值。
+> 本篇无界面截图（命令行操作），命令和输出为下述历史环境示例。
 > 实测版本：Ollama **0.33.3** · 基座 **qwen3:8b**（主力对话）+ **qwen2.5-coder:7b**（写代码）。
 
 ## 为什么需要本地模型
@@ -45,7 +45,7 @@ curl -s http://127.0.0.1:11434/api/tags
 
 连接被拒绝 = 服务没起：先 `ollama serve` 或检查托盘。
 
-> **本仓库的模型库位置**：实测把 Ollama 模型迁到了项目内 `polychat\models\ollama`，并通过用户环境变量 `OLLAMA_MODELS` 指向它；`启动本地服务.ps1` 启动 Ollama 前也会自动设置。`models/` 已写入本机 `.git/info/exclude`，只在本机忽略，不会提交模型文件。若在别处启动 Ollama，需先设置同一个 `OLLAMA_MODELS` 再重启服务，否则会回到默认的 `C:\Users\<用户>\.ollama\models`。
+> **模型库怎么找到**：从聚言启动 Ollama 时不再写死项目路径。先用账号里保存的目录，其次用 `POLYCHAT_MODELS_DIR` 或 `OLLAMA_MODELS`，再在 `%USERPROFILE%\.ollama\models` 和 `%LOCALAPPDATA%\Ollama\models` 里找已经有清单的库。只有开发版、并且上面都没有模型时，才用仓库里的 `models/ollama`。安装包不读安装目录；哪里都没有模型时不设置 `OLLAMA_MODELS`，和托盘启动的 Ollama 用同一套默认库。本机这份开发库仍会被检测到，因为用户目录里还没有模型。托盘自己拉起的进程不会带上这个目录，要先停止再从聚言启动。
 
 ## 步骤 3 · 拉取并试跑基座模型
 
@@ -91,9 +91,19 @@ curl -s http://127.0.0.1:11434/v1/chat/completions \
 1. 聚言顶栏 `账号与同步` → 「本地生态」卡片：上半是服务列表，先启动 Ollama；下半「模型后端」选模式与预设（顶部「运行状态」同时显示 MCP、OpenAI 供给、本地模型与当前大脑）。
 2. 模式选 `OpenAI 兼容`；点预设卡 `Qwen3 8B` 可自动填 `qwen3:8b` 与本机地址；也可展开「高级」手动填基地址 `http://127.0.0.1:11434/v1`、模型名，Key 留空。右键 `本地大脑` 标签也可直接切换。
 3. 点「测试连接」：应返回 `qwen3:8b` 等模型列表与耗时；顶部「本地模型」状态变绿（界面见 [01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端) 截图）。
-4. Agent 工作台选该大脑运行一个巡检目标演练。
+4. 先在 `本地大脑` 标签发一条普通问题。要测试工具调用，在聚合台取消所有网页站点，开启 Harness，再使用空白工作区演练；Agent 工作台只提供站点大脑。
 
-验证（本机实测）：Harness 循环出现 `sys.info` 工具步骤并收敛为终答（如 `[tool, final]`）——原生 tool-calling 生效，零协议重试；后端不可达时本轮自动回退网页协议模式。
+### 上下文大小（Ollama）
+
+本地生态 → Ollama 行齿轮 → `上下文`：
+
+- `跟随 Ollama 默认`：按显存自动，本机 RTX 5060 8GB 实测约 4K；留空即此值。
+- 可选 8K / 16K / 32K / 64K / 128K / 256K / 512K。保存后由 PolyChat 启动 Ollama 时注入 `OLLAMA_CONTEXT_LENGTH`。
+- **已在运行的 Ollama 不会热更新**：改完先在行内停止，再点启动；`ollama ps` 的 `CONTEXT` 列应变成所选值。
+- Modelfile 里显式写了 `num_ctx` 的模型优先，例如本机 `qwen3-16k` 固定 16K；`qwen3:8b` 没有该参数，会跟随这里。
+- 8GB 显存下 Qwen3 8B 在 16K 时已约 7.8GB（20% CPU 卸载）；32K 会更多卸载到 CPU，速度下降。Qwen4 用 Strata 的独立上下文设置（与 Ollama 互斥）。
+
+验证（本机实测）：Harness 循环出现 `sys.info` 工具步骤并收敛为终答（如 `[tool, final]`）——原生 tool-calling 生效，零协议重试；后端不可达时，只有已选网页站点才会回退网页协议，零站点时停止发送。
 
 ## 步骤 5 · 接入 Hermes / OpenCode（可选）
 
@@ -125,7 +135,7 @@ OpenCode `~/.config/opencode/opencode.json` 的 `provider` 段追加（两个基
 
 改完**重启对应服务**（两者不热加载配置）。在模型选择器里选 `qwen3:8b` 做日常问答、选 `qwen2.5-coder:7b` 写代码，对话即走本机 GPU，不触碰任何网页端站点——演练 / 回归测试的安全默认。
 
-> 想要图形化界面而不只用命令行：仓库根目录 `启动本地服务.bat` 会启动 Open WebUI，打开 <http://127.0.0.1:3000> 即可直接和两个基座聊天（首次访问创建本地管理员）；同一页面也能通过 OpenAI 连接选中聚言的 `polychat-web`（下拉缺失时见 [04 · §7.3](04-local-models.md#73-模型来源与-polychat-web-缺失排查)）。安装、环境变量与地址表见 [04 · 本地模型配置](04-local-models.md#7--open-webuiollama-图形界面)。
+> 想要图形化界面而不只用命令行：仓库根目录 `启动本地服务.bat` 会启动 Open WebUI，打开 <http://127.0.0.1:3000> 即可直接和两个基座聊天（脚本设置 `WEBUI_AUTH=false`，只应在可信本机使用）；同一页面也能通过 OpenAI 连接选中聚言的 `polychat-web`（下拉缺失时见 [04 · §7.3](04-local-models.md#73-模型来源与-polychat-web-缺失排查)）。安装、环境变量与地址表见 [04 · 本地模型配置](04-local-models.md#7--open-webuiollama--qwen4-图形界面)。
 
 > 诚实标注：聚言 brain=openai/11434 链路已本机实测；Hermes / OpenCode 挂 Ollama 为标准 OpenAI 兼容配置示例，未在本机逐一对练。
 

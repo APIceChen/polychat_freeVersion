@@ -3,18 +3,18 @@
 'use strict';
   /* ---------------- 记忆库：本机记忆条目 存储 / 检索 / 关联会话 / 注入 Agent ---------------- */
   let memories = store.get('memory', []);
-  /* 单机游客模型：每个安装只有 accounts/local 一份数据；历史版本可能留下 OAuth hash
-     的 accountId，这里一次性归一到 local，避免 MCP/AccessContext 过滤后“记忆消失”。 */
-  (function migrateLocalGuestMemories() {
+  /* 这份工作区里的记忆属于当前账号。从游客领过来的旧记录仍标着 local，这里改成当前分区键。 */
+  (function migrateWorkspaceMemories() {
+    const aid = (typeof ACCOUNT_ID !== 'undefined' && ACCOUNT_ID) ? ACCOUNT_ID : 'local';
     let changed = false;
     memories.forEach((m) => {
       if (!m || m.draft) return;
-      if (m.tenantId !== 'local' || m.accountId !== 'local' || m.ownerId !== 'local') {
-        m.tenantId = 'local'; m.accountId = 'local'; m.ownerId = 'local'; m.schemaVersion = 2;
+      if (m.tenantId !== 'local' || m.accountId !== aid || m.ownerId !== aid) {
+        m.tenantId = 'local'; m.accountId = aid; m.ownerId = aid; m.schemaVersion = 2;
         changed = true;
       }
     });
-    if (changed) store.set('memory', memories.filter((m) => !m.draft).map((m) => memStamp(m, { tenantId: 'local', accountId: 'local' })));
+    if (changed) store.set('memory', memories.filter((m) => !m.draft).map((m) => memStamp(m, { tenantId: 'local', accountId: aid })));
   })();
   let memEditing = null;
   let memoryIndex = (typeof MemoryIndex === 'function') ? new MemoryIndex(memories.filter((m) => !m.draft)) : null;
