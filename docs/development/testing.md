@@ -40,7 +40,7 @@ Windows x64，Node 24.24.0，项目 Electron 45.6.1，基线 `0b9ad1b` 加工作
 
 ## FileStore 打包核对
 
-**已证实的是文件规则漏选，未复现新包启动失败。** 本次不修改打包配置，也不生成安装包。
+1.0.2 的 `build.files` 已列入根目录 `file-store.js`。下面三条是纳入之前的核对：当时规则漏选，没有改配置，也没有因此生成安装包。
 
 1. 当前 `main.js` 顶层加载 `./file-store.js`。`package.json` 的 `build.files` 明列根脚本、`package.json`、`src/**/*` 和 `node_modules/**/*` 等；后两项不匹配根目录文件。Windows 未声明补充文件、额外资源或构建钩子。`asarUnpack` 只处理已收集的 LanceDB 和 Arrow 文件，不会补收根模块。
 2. 对当前 Windows 配置调用已安装的 `app-builder-lib` 26.18.0 `getMainFileMatchers()` 与 `createFilter()`：`main.js`、`preload.js`、`local-services.js`、`client-token-sync.js`、`package.json`、`src/index.html` 均匹配，`file-store.js` 不匹配。配置含正向模式，不触发空列表或纯排除模式下的默认全收集。入口中的 `require()` 不会自动扩展此列表。

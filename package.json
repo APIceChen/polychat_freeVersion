@@ -48,6 +48,7 @@
       "preload.js",
       "local-services.js",
       "client-token-sync.js",
+      "file-store.js",
       "package.json",
       "src/**/*",
       "node_modules/**/*",
