@@ -2,7 +2,7 @@
 
 > **历史发布记录与维护流程**。仓库可见性、资产和状态按当时记录，不代表在线现状。版本范围以[全版本汇总](../../CHANGELOG.md)为准。以下发布操作只能在授权的发布环境执行，不是回归测试。
 
-> 状态：已发布 v1.0.1 并完成 1.0.0 → 1.0.1 在线更新实测（2026-12-09/10）。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
+> 状态：安装包基线仍是 v1.0.1（2026-12-09/10 已完成 1.0.0 → 1.0.1 在线更新实测）。源码版本已到 1.0.2（2026-12-17，北京时间），安装包未上传，见 [1.0.2](../releases/1.0.2.md)。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
 > 关联：[10-packaging.md](10-packaging.md) · 本地任务 `docs/todo/017-release-identity-update.md`
 
 ## 0 · 当前发布基线（v1.0.1）
