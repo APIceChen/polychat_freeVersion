@@ -57,7 +57,7 @@ const S = await ev(`(()=>{const o={};for(let i=0;i<localStorage.length;i++){cons
 fs.writeFileSync(path.resolve('test/.pre-24-backup.json'), JSON.stringify(S));
 const hist0 = (() => { const ss = JSON.parse(S['pc.sessions'] || '[]'); const act = JSON.parse(S['pc.activeSession'] || 'null'); const a = ss.find((s) => s.id === act) || ss[0]; return a ? (a.rounds || []).length : JSON.parse(S['pc.history'] || '[]').length; })();
 const sess0 = S['pc.sessions'] ? JSON.parse(S['pc.sessions']).length : 1;
-const joined0 = S['pc.joined'], focused0 = S['pc.focused'], def0 = S['pc.defaultPrimary'] ?? null, set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
+const joined0 = S['pc.joined'] ?? null, focused0 = S['pc.focused'] ?? null, def0 = S['pc.defaultPrimary'] ?? null, set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
 console.log('snapshot: rounds=' + hist0 + ' keys=' + Object.keys(S).length);
 await ev(`(()=>{const s=JSON.parse(localStorage.getItem('pc.settings')||'{}');s.hx=true;localStorage.setItem('pc.settings',JSON.stringify(s));return true})()`);
 await ev(`localStorage.setItem('pc.joined',JSON.stringify(['demo']));localStorage.setItem('pc.focused',JSON.stringify('demo'));localStorage.removeItem('pc.brain');true`); // 基线归一：临时回 web 大脑（结束全量恢复）

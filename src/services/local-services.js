@@ -105,6 +105,7 @@
       const metaTitle = [
         st.desc || ('端口 ' + st.port),
         st.path ? '路径：' + st.path : '',
+        st.id === 'ollama' ? ('模型目录：' + (st.models_dir || '跟随 Ollama 默认') + (st.models_source && st.models_source !== 'config' ? '（' + ({ env: '环境变量', ollama: '自动', dev: '开发目录', default: '默认' }[st.models_source] || st.models_source) + '）' : '')) : '',
         st.starting ? '状态：' + (st.phase || '启动中') : '',
         st.start_error ? '错误：' + st.start_error : '',
         st.preflight_error ? '需配置：' + st.preflight_error : '',
@@ -123,7 +124,7 @@
           (st.syncable && st.token_state === 'stale' ? svcIBtn('sync', st.id, '配置令牌已过期：点此同步（先备份）', SVC_ICON.key) : '') +
           svcIBtn('log', st.id, '查看日志', SVC_ICON.list) +
           (running && st.web ? svcIBtn('open', st.id, '在浏览器打开', SVC_ICON.open) : '') +
-          svcIBtn('cfg', st.id, '配置程序路径' + (svcHasPort(st.id) ? '、端口' : '') + (st.id === 'ollama' || st.id === 'strata' ? '、模型目录' : '') + (st.id === 'strata' ? '、上下文' : ''), SVC_ICON.gear) +
+          svcIBtn('cfg', st.id, '配置程序路径' + (svcHasPort(st.id) ? '、端口' : '') + (st.id === 'ollama' || st.id === 'strata' ? '、模型目录、上下文' : ''), SVC_ICON.gear) +
           (st.installed ? '' : svcIBtn('help', st.id, '安装指引', SVC_ICON.help)) +
         '</div>' +
         (st.starting ? '<div class="svc-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + p + '"><i style="width:' + p + '%"></i></div>' : '') +
@@ -169,7 +170,7 @@
     if (btn) { btn.disabled = true; btn.setAttribute('data-tip', stopMode ? '停止中…' : '启动中…'); }
     try {
       const r = stopMode ? await window.polychat.svcStop(id) : await window.polychat.svcStart(id);
-      if (!r || !r.ok) toast(st.name + '：' + ((r && r.error) || '操作失败'), 'err');
+      if (!r || !r.ok || (stopMode && r.running)) toast(st.name + '：' + ((r && r.error) || (stopMode ? '没停住' : '操作失败')), 'err');
       else if (stopMode) toast(st.name + ' 已停止', 'ok');
       else toast(st.name + (r.running ? ' 已启动' : ' 已拉起，后台启动中'), r.running ? 'ok' : 'warn');
     } finally {
@@ -204,24 +205,33 @@
     const pw = $('#svcCfgPortWrap'), port = $('#svcCfgPort');
     if (pw) pw.hidden = !svcHasPort(id);
     if (port) { port.value = (st.config && st.config.port) || ''; port.placeholder = '留空使用默认 ' + st.port; }
-    const cw = $('#svcCfgCtxWrap'), cs = $('#svcCfgCtx');
-    if (cw) cw.hidden = id !== 'strata';
-    if (cs) cs.value = String((st.config && st.config.context) || 8192);
+    const cw = $('#svcCfgCtxWrap'), cs = $('#svcCfgCtx'), cl = $('#svcCfgCtxLabel');
+    const ctxOn = id === 'ollama' || id === 'strata';
+    if (cw) cw.hidden = !ctxOn;
+    if (cs) {
+      const auto = cs.querySelector('option[value=""]');
+      if (auto) auto.hidden = id === 'strata';
+      cs.value = String((st.config && st.config.context) || (id === 'strata' ? 8192 : ''));
+    }
+    if (cl) cl.textContent = id === 'ollama' ? 'Ollama 上下文（改后需重启 Ollama）' : '上下文窗口（越大越占内存）';
     const mdOn = id === 'ollama' || id === 'strata';
     const mw = $('#svcCfgMdWrap'), md = $('#svcCfgMd'), ml = $('#svcCfgMdLabel');
     if (mw) mw.hidden = !mdOn;
     if (md) {
       md.value = mdOn ? ((st.config && st.config.modelsDir) || '') : '';
-      md.placeholder = id === 'strata' ? '必填：选择 Qwen4 模型目录' : '留空使用默认';
+      const srcName = { env: '环境变量', ollama: '已自动检测到 Ollama 目录', dev: '已自动检测到开发目录', default: 'Ollama 默认目录', config: '已自定义' }[st.models_source] || '';
+      md.placeholder = id === 'strata' ? '必填：选择 Qwen4 模型目录' : (st.models_dir ? srcName + '：' + st.models_dir : '留空则跟随 Ollama 默认目录');
     }
     if (ml) ml.textContent = id === 'strata' ? 'Strata 模型目录（Qwen4，留空则不可启动）' : 'Ollama 模型目录（留空使用默认）';
     if ($('#svcCfgHint')) $('#svcCfgHint').textContent = st.preflight_error
       ? st.preflight_error
       : id === 'strata'
         ? '256K 为模型原生上限；128K 通常已够用，越大越吃内存，改完需重启 Strata。'
-        : st.installed
-          ? '不知道填什么就留空；需要换位置时点「浏览」选择程序。'
-          : '当前未检测到程序：点「浏览」选择已安装的程序，或安装后再刷新。';
+        : id === 'ollama'
+          ? 'Ollama 默认按显存自动；改后需停止再启动 Ollama。模型自身 num_ctx 优先于这里。'
+          : st.installed
+            ? '不知道填什么就留空；需要换位置时点「浏览」选择程序。'
+            : '当前未检测到程序：点「浏览」选择已安装的程序，或安装后再刷新。';
     const scrim = $('#svcCfgScrim');
     if (scrim) scrim.hidden = false;
     setTimeout(() => { try { exe && exe.focus(); } catch (_) {} }, 30);
@@ -252,7 +262,9 @@
       patch.port = v ? Number(v) : null;
     }
     if (st.id === 'ollama' || st.id === 'strata') patch.modelsDir = (($('#svcCfgMd') || {}).value || '').trim() || null;
-    if (st.id === 'strata') patch.context = Number((($('#svcCfgCtx') || {}).value) || 8192);
+    const ctxVal = (($('#svcCfgCtx') || {}).value || '').trim();
+    if (st.id === 'ollama') patch.context = ctxVal ? Number(ctxVal) : null;
+    if (st.id === 'strata') patch.context = Number(ctxVal || 8192);
     const r = await window.polychat.svcSetConfig(patch);
     if (!r || !r.ok) { if ($('#svcCfgHint')) $('#svcCfgHint').textContent = (r && r.error) || '保存失败'; return; }
     closeSvcCfg();
@@ -284,7 +296,7 @@
     for (const s of list) {
       try {
         const r = on ? await window.polychat.svcStart(s.id) : await window.polychat.svcStop(s.id);
-        if (r && r.ok) { ok++; if (r.starting) booting++; } else bad++;
+        if (r && r.ok && (on || !r.running)) { ok++; if (r.starting) booting++; } else bad++;
       } catch (_) { bad++; }
     }
     toast((on ? '已拉起 ' : '已停止 ') + ok + ' 个服务' +

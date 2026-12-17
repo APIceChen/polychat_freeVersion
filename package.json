@@ -11,6 +11,8 @@
     "start": "electron . --user-data-dir=.pc-run/dev",
     "start:raw": "set POLYCHAT_USE_DEFAULT_USERDATA=1&& electron .",
     "test:vector": "node test/vector-suite.mjs",
+    "test:harness": "node test/run-cdp.mjs",
+    "test:file": "node test/file-store-test.mjs",
     "pack:dir": "electron-builder --win --x64 --dir",
     "dist:win": "electron-builder --win nsis --x64",
     "test:embed": "node test/embed-bench.mjs",

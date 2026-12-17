@@ -1,8 +1,10 @@
 # 06 · LanceDB 本地向量存储与多租户预留（设计与实现）
 
+> **设计快照**。历史打包和升级验证见 [10](10-packaging.md)、[11](11-github-releases.md)。策略与目录用例见套件 53，跨账号共享界面未开放。
+
 > 状态：设计与实现已落地；Electron 45 / Node 24 / LanceDB 0.42.1 已接入；单机游客账户数据固定 `accounts/local/`，OAuth 只绑定身份；S9 打包/升级与 S7 共享策略待完成。
 > 日期：2026-12-07。
-> 关联：[04-rag-stack-review.md](04-rag-stack-review.md) · [05-multi-account-isolation.md](05-multi-account-isolation.md) · [07-vector-testing.md](07-vector-testing.md) · [08-vector-round-timing.md](08-vector-round-timing.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
+> 关联：[04-rag-stack-review.md](04-rag-stack-review.md) · [05-multi-account-isolation.md](05-multi-account-isolation.md) · [07-vector-testing.md](07-vector-testing.md) · [08-vector-round-timing.md](08-vector-round-timing.md) · 本地任务 `docs/todo/011-lancedb-multitenant-vector.md`
 
 ## 0 · 结论先行
 

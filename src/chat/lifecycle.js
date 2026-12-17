@@ -358,11 +358,21 @@
 
   async function sendPrompt(rawPrompt, atts, targets) {
     if (sending) { toast('上一轮仍在生成中，请稍候', 'warn'); return; }
-    const prompt = (rawPrompt || '').trim();
+    let prompt = (rawPrompt || '').trim();
     if (!prompt && !atts.length) { toast('先输入问题或添加附件', 'warn'); return; }
     let siteTargets = targets || [...joined].filter((id) => PROVIDERS.some((p) => p.id === id));
     const prevRound = history.length ? history[history.length - 1] : null;
     const hxOn = $('#hxToggle').checked;
+    // 二进制附件登记 FileStore（038 P0-T4）：上下文只带 pcfile:// 引用 + 相对路径，二进制不内联
+    if (hxOn && atts.length) {
+      const bin = atts.filter((a) => a.kind !== 'text' && a.dataUrl);
+      const regs = [];
+      for (const a of bin) {
+        const r = await window.polychat.file.put({ name: a.name, dataUrl: a.dataUrl, mime: a.type, origin: 'upload', session: activeSid });
+        if (r.ok) regs.push(r.file);
+      }
+      if (regs.length) prompt += '\n【附件资源】' + regs.map((f) => 'pcfile://' + f.id + ' (' + f.relPath + ', ' + f.mime + ', ' + f.size + 'B)').join('；');
+    }
     // FR-3/FR-4：AI 大脑后端预检——不可达本轮自动回退网页协议（round.brain 如实记录实际后端）
     // 本地大脑是一等参与者：未勾选任何站点时由它直接接管（Harness 开=工具循环，关=普通对话）。
     const bWants = brainWantsAI();
@@ -400,7 +410,7 @@
       payload.ctxSrc = '';
     }
     const round = {
-      id: 'r' + (roundSeq++), ts: now(), prompt: prompt || '(仅附件)',
+      id: 'r' + (roundSeq++), ts: now(), at: Date.now(), prompt: prompt || '(仅附件)',
       ctx: hxOn ? false : $('#ctxToggle').checked && !!prevRound,
       ctxSrc: payload.ctxSrc || '',
       hx: hxOn ? {} : undefined,

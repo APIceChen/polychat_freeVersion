@@ -611,6 +611,30 @@
   </div>
 </div>
 
+<!-- 登录：只选择平台，浏览器打开对方的授权页 -->
+<div class="modal-scrim" id="loginScrim" hidden>
+  <div class="tuner login-dialog" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+    <h3 id="loginTitle">登录<button class="acct-x" id="loginClose" title="关闭（Esc）" aria-label="关闭">✕</button></h3>
+    <p class="tuner-sub">用网站账号继续。浏览器打开后，在页面上确认即可。</p>
+    <button class="login-provider login-primary" id="loginGithub" type="button">
+      <span class="login-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg></span>
+      使用 GitHub 继续
+    </button>
+    <p class="login-wait" id="loginWait" hidden></p>
+    <details class="login-more">
+      <summary>其他方式</summary>
+      <button class="login-provider" id="loginGitlab" type="button">
+        <span class="login-mark gl" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="#e24329" d="M12 21.4 4.4 14.3 6.5 7.6 12 21.4z"/><path fill="#fc6d26" d="M12 21.4 19.6 14.3 17.5 7.6 12 21.4z"/><path fill="#fca326" d="M6.5 7.6 8.3 2.2h2.1L12 7.6H6.5z"/><path fill="#e24329" d="M17.5 7.6 15.7 2.2h-2.1L12 7.6h5.5z"/></svg></span>
+        使用 GitLab 继续
+      </button>
+      <button class="login-provider" id="loginGitea" type="button">
+        <span class="login-mark gt" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M6 5.5h8.2v6.2a4.1 4.1 0 0 1-8.2 0V5.5zm1.7 1.6v4.5a2.4 2.4 0 0 0 4.8 0V7.1H7.7zM14.2 7h2a2.2 2.2 0 0 1 0 4.4h-2V9.8h1.5a.6.6 0 0 0 0-1.2h-1.5V7zM4.5 18.2h15v1.6h-15z"/></svg></span>
+        使用 Gitea 继续
+      </button>
+    </details>
+  </div>
+</div>
+
 <!-- 账号与同步中心 -->
 <div class="modal-scrim" id="acctScrim" hidden>
   <div class="tuner acct" role="dialog" aria-modal="true">
@@ -629,7 +653,7 @@
         <span class="pill idle" id="acctIdPill">游客</span>
       </div>
       <div class="acct-id-acts">
-        <button class="btn primary small" id="acctLogin">登录 Gitea</button>
+        <button class="btn primary small" id="acctLogin">登录</button>
         <button class="btn ghost small danger" id="acctLogout" hidden>退出登录</button>
       </div>
     </section>
@@ -805,14 +829,16 @@
             <span class="pill info" id="brainPill">网页协议</span>
             <span class="acct-card-brief" id="acctBrainBrief">Harness 大脑</span>
           </div>
-          <p class="tuner-sub">Harness 使用哪个模型。本地模型需先在上方启动对应引擎（Ollama / Strata）；不可达时本轮自动回退网页协议（Harness 开关不变）。</p>
+          <p class="tuner-sub" id="brainLead">当前用已加入的免费网页站点当大脑。站点按文字约定回一段 JSON，不读取本地模型。</p>
           <div class="brain-row">
-            <span class="brain-lbl">模式</span>
+            <span class="brain-lbl">大脑</span>
             <select id="brainModeSel" class="mono">
-              <option value="web">网页协议（免费站点大脑，默认）</option>
-              <option value="openai">OpenAI 兼容（本地 / 网关 / 自备 Key）</option>
+              <option value="web">免费网页站点（默认）</option>
+              <option value="openai">本地模型或兼容接口</option>
             </select>
           </div>
+          <div id="brainLocal">
+          <p class="brain-local-cap" id="brainLocalCap">点一张卡选用本地模型。引擎未启动时，这一轮会改回免费网页站点。</p>
           <div class="brain-presets">
             <button class="brain-preset brain-preset-card" data-bmodel="qwen3:8b" data-bbase="http://127.0.0.1:11434/v1" data-bsvc="ollama" title="日常问答、写作、翻译、资料整理（Ollama · RTX 5060 实测全显存）">
               <b>Qwen3 8B</b><span>主力对话 · 本地 Ollama</span><em class="brain-preset-svc">引擎未检测</em>
@@ -828,7 +854,7 @@
             <i class="brain-dot" id="brainDotOllama"></i>
             <span id="brainNowText">—</span>
             <span class="flex-sp"></span>
-            <button class="btn ghost small" id="brainTest">测试连接</button>
+            <button class="btn ghost small" id="brainTest">测试本地连接</button>
           </div>
           <p class="brain-test-res" id="brainTestRes"></p>
           <details class="brain-adv">
@@ -856,6 +882,7 @@
             </div>
           </details>
           <p class="acct-path">本地模型无需 Key；网关或自备 Key 只进本机加密保险箱，不进 localStorage。</p>
+          </div>
         </section>
       </div>
     </details>
@@ -868,7 +895,7 @@
         <span class="acct-caret" aria-hidden="true"></span>
       </summary>
       <div class="acct-card-body">
-        <p class="acct-guest-note" id="acctGuestNote">游客模式可用外观、本机服务、模型后端与档案导出/导入；Gitea 云备份/恢复需登录后使用。</p>
+        <p class="acct-guest-note" id="acctGuestNote">游客工作区可用外观、本机服务、模型后端与档案导出/导入。登录后换成该账号自己的配置、历史和记忆；GitHub 与 Gitea 可备份到私有仓库。</p>
         <div class="acct-sub">
           <div class="acct-sec-head"><b>本机档案</b><span class="save-badge" id="saveBadge">尚未保存</span></div>
           <p class="acct-path mono" id="acctPath">—</p>
@@ -887,19 +914,19 @@
           <div class="rec-sync">
             <div class="rec-sync-state" id="recSyncState">—</div>
             <div class="acct-btns">
-              <button class="btn ghost small" id="giteaBackup" title="把整份个人配置记录写入你 Gitea 的私有仓库 polychat-profile">备份到 Gitea</button>
-              <button class="btn ghost small" id="giteaRestore" title="从你 Gitea 仓库的云记录恢复配置与历史">从 Gitea 恢复</button>
+              <button class="btn ghost small" id="giteaBackup" title="把当前账号的配置记录写入你的私有仓库 polychat-profile">备份到云端</button>
+              <button class="btn ghost small" id="giteaRestore" title="从当前账号的私有仓库恢复配置与历史">从云端恢复</button>
               <button class="btn ghost small" id="recSyncOpen" hidden>查看仓库</button>
             </div>
-            <p class="tuner-sub rec-scope-warn" id="recScopeWarn" hidden>当前令牌仅含身份权限（openid/profile/email），不足以读写仓库。
+            <p class="tuner-sub rec-scope-warn" id="recScopeWarn" hidden>当前令牌权限不够读写仓库。
               <button class="btn primary small" id="oauthScopeUpgrade">扩展授权（repository 读写）</button>
-              重新授权后即可把配置记录备份到你自己的私有仓库。</p>
+              重新授权后即可把这个工作区备份到你自己的私有仓库。GitHub 需要在 OAuth App 里勾选 Enable Device Flow。</p>
           </div>
           <div class="rec-archives" id="recArchives"></div>
         </div>
 
-        <details class="acct-nested">
-          <summary><span>Gitea 关联设置</span><span class="pill info">可选 · OAuth 2.0</span></summary>
+        <details class="acct-nested dev-only">
+          <summary><span>自建 OAuth 应用</span><span class="pill info">开发版</span></summary>
           <div class="acct-nested-body">
             <div class="oauth-state" id="oauthState"></div>
             <div class="oauth-redirect">
@@ -910,18 +937,20 @@
             <div class="oauth-form">
               <label>预设
                 <select id="oauthPreset">
-                  <option value="gitea">Gitea · xxltech.pw:3000</option>
-                  <option value="custom">自定义 Issuer</option>
+                  <option value="gitea">Gitea / Forgejo</option>
+                  <option value="github">GitHub</option>
+                  <option value="gitlab">GitLab</option>
+                  <option value="custom">自定义 OIDC</option>
                 </select>
               </label>
               <label class="wide">Issuer<input id="oauthIssuer" placeholder="http://你的-gitea:3000" value="http://xxltech.pw:3000"></label>
               <label>Client ID<input id="oauthClient" placeholder="Gitea 应用颁发的 Client ID"></label>
-              <label>Client Secret（可选）<input id="oauthSecret" type="password" placeholder="公开客户端 + PKCE 可留空" autocomplete="off"></label>
+              <label>Client Secret<input id="oauthSecret" type="password" placeholder="公开客户端 + PKCE 可留空" autocomplete="off"></label>
               <label>Scope<input id="oauthScope" value="openid profile email"></label>
               <label class="adv" id="oauthAuthPathWrap" hidden>授权路径<input id="oauthAuthPath" placeholder="/login/oauth/authorize"></label>
               <label class="adv" id="oauthTokenPathWrap" hidden>令牌路径<input id="oauthTokenPath" placeholder="/login/oauth/access_token"></label>
             </div>
-            <p class="tuner-sub" style="margin:8px 0 0">在 Gitea「设置 → 应用 → 管理 OAuth2 应用程序」创建应用：重定向 URI 逐字填写上方回调地址；客户端类型「公开」或「保密」均可（公开客户端走 PKCE，保密客户端再填 Secret）。已验证该实例支持 OIDC（openid/profile/email）与 S256。未关联时本机加密档案已保证数据不丢失。</p>
+            <p class="tuner-sub" id="oauthHint" style="margin:8px 0 0">在 Gitea 或 Forgejo「设置 → 应用」创建 OAuth2 应用，重定向 URI 填上方回调。公开客户端可留空 Secret。云备份只走 Gitea。</p>
             <div class="acct-btns">
               <button class="btn primary small" id="oauthLink">关联账号</button>
               <button class="btn ghost small" id="oauthRefresh" hidden>刷新令牌</button>
@@ -956,14 +985,16 @@
     <label class="svc-cfg-field" id="svcCfgPortWrap">端口（留空使用默认）
       <input id="svcCfgPort" type="number" min="1" max="65535" placeholder="留空使用默认">
     </label>
-    <label class="svc-cfg-field" id="svcCfgCtxWrap">上下文窗口（越大越占内存）
+    <label class="svc-cfg-field" id="svcCfgCtxWrap"><span id="svcCfgCtxLabel">上下文窗口（越大越占内存）</span>
       <select id="svcCfgCtx">
-        <option value="8192">8K · 最省内存（默认）</option>
+        <option value="">跟随 Ollama 默认（按显存自动）</option>
+        <option value="8192">8K（最省内存）</option>
+        <option value="16384">16K</option>
         <option value="32768">32K</option>
         <option value="65536">64K</option>
         <option value="131072">128K</option>
-        <option value="262144">256K · 模型原生上限</option>
-        <option value="524288">512K · 实验性外推</option>
+        <option value="262144">256K</option>
+        <option value="524288">512K（实验性外推）</option>
       </select>
     </label>
     <label class="svc-cfg-field" id="svcCfgMdWrap"><span id="svcCfgMdLabel">模型目录（留空使用默认）</span>
@@ -1139,7 +1170,6 @@
       <svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M3 15.5V10M7.5 15.5v-10M12 15.5V7M16.5 15.5v-4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
       <div class="relay-title">
         <h3>治理看板</h3>
-        <p>24h 只读汇总。三桶只记账不设硬上限；缓存、路由与封禁证据一屏掌握。悬停任一指标可看口径。</p>
       </div>
       <button class="relay-close" id="govClose" title="关闭" aria-label="关闭">
         <svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -1147,19 +1177,34 @@
     </div>
     <div class="relay-body gov-body">
       <div class="gov-cards">
-        <div class="gov-card ui" title="你手动点击发送的聚合轮次；只计数，不限制"><span class="gov-card-ico"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M2.5 8h2l1.5-4 3 8 1.5-4h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b id="govUi">0</b><span>交互桶 · 24h 人工发送</span></div>
-        <div class="gov-card ext" title="供给端点、MCP 与外部客户端发起的外部轮次；只计数，不限制"><span class="gov-card-ico"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M5 3.5 2.5 8 5 12.5M11 3.5 13.5 8 11 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b id="govExt">0</b><span>外部桶 · 供给 / MCP</span></div>
-        <div class="gov-card plan" title="Harness / Agent 的计划轮次；只计数，不限制"><span class="gov-card-ico"><svg viewBox="0 0 16 16" width="13" height="13"><rect x="2.5" y="3" width="11" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 6h6M5 9h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><b id="govPlan">0</b><span>计划桶 · Harness / Agent</span></div>
-        <div class="gov-card" title="24h 内三桶账本的总记录数"><span class="gov-card-ico"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M2.5 12.5v-3M6.5 12.5v-6M10.5 12.5v-8M14 12.5v-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><b id="govTotal">0</b><span>合计 · 24h 账本记录</span></div>
+        <div class="gov-card ui" title="近24小时 · 人工"><span class="gov-card-ico"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M2.5 8h2l1.5-4 3 8 1.5-4h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b id="govUi">0</b><span>人工</span></div>
+        <div class="gov-card ext" title="近24小时 · 外部"><span class="gov-card-ico"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M5 3.5 2.5 8 5 12.5M11 3.5 13.5 8 11 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b id="govExt">0</b><span>外部</span></div>
+        <div class="gov-card plan" title="近24小时 · 计划"><span class="gov-card-ico"><svg viewBox="0 0 16 16" width="13" height="13"><rect x="2.5" y="3" width="11" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 6h6M5 9h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><b id="govPlan">0</b><span>计划</span></div>
+        <div class="gov-card" title="近24小时 · 合计"><span class="gov-card-ico"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M2.5 12.5v-3M6.5 12.5v-6M10.5 12.5v-8M14 12.5v-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><b id="govTotal">0</b><span>合计</span></div>
       </div>
       <div class="gov-pace" id="govPaceNote">节奏闸：—</div>
 
       <section class="gov-sec">
         <div class="gov-sec-head">
-          <span class="gov-sec-ico"><svg viewBox="0 0 16 16" width="14" height="14"><ellipse cx="8" cy="4" rx="5.2" ry="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.8 4v4c0 1.2 2.3 2.2 5.2 2.2s5.2-1 5.2-2.2V4M2.8 8v4c0 1.2 2.3 2.2 5.2 2.2s5.2-1 5.2-2.2V8" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>
-          <div class="gov-sec-title"><b>供给缓存</b><span>/v1 · 主进程内存，重启清零</span></div>
+          <span class="gov-sec-ico"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 11.5h10M4.5 11.5V8M8 11.5V4.5M11.5 11.5V6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+          <div class="gov-sec-title"><b>计费</b></div>
           <span class="flex-sp"></span>
-          <button class="btn ghost small" id="govRefresh" title="重新读取主进程与本机账本">刷新</button>
+          <div class="gov-range" id="govRange">
+            <button type="button" data-govrange="day">今日</button>
+            <button type="button" data-govrange="7d">7天</button>
+            <button type="button" data-govrange="30d">30天</button>
+            <button type="button" data-govrange="all" class="on">全部</button>
+          </div>
+        </div>
+        <div id="govBill">—</div>
+      </section>
+
+      <section class="gov-sec">
+        <div class="gov-sec-head">
+          <span class="gov-sec-ico"><svg viewBox="0 0 16 16" width="14" height="14"><ellipse cx="8" cy="4" rx="5.2" ry="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.8 4v4c0 1.2 2.3 2.2 5.2 2.2s5.2-1 5.2-2.2V4M2.8 8v4c0 1.2 2.3 2.2 5.2 2.2s5.2-1 5.2-2.2V8" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>
+          <div class="gov-sec-title"><b>供给</b></div>
+          <span class="flex-sp"></span>
+          <button class="ibtn" id="govRefresh" type="button" data-tip="刷新：重新读取主进程与本机账本" aria-label="刷新"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.6 9a4.6 4.6 0 1 1-1.4-3.3"/><path d="M13.8 3.4v2.6h-2.6"/></svg></button>
         </div>
         <div class="gov-metrics" id="govSupply">—</div>
       </section>
@@ -1167,10 +1212,10 @@
       <section class="gov-sec">
         <div class="gov-sec-head">
           <span class="gov-sec-ico"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="5.4" r="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.2 13.2c.4-2.5 2.2-3.8 4.8-3.8s4.4 1.3 4.8 3.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-          <div class="gov-sec-title"><b>本地聚合</b><span>左侧会话 + 关联 cid · 只读</span></div>
+          <div class="gov-sec-title"><b>会话</b></div>
           <span class="flex-sp"></span>
-          <button class="btn ghost small" id="govBind" title="打开当前本地会话的关联面板（同屏显示，不再弹模糊层）">关联…</button>
-          <button class="btn ghost small" id="govOpenBinds" title="关闭看板并打开当前会话已关联的站点窗口">打开关联</button>
+          <button class="ibtn" id="govBind" type="button" data-tip="关联：打开当前会话的关联面板" aria-label="关联"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.2 10.8 10.8 7.2"/><path d="M8.6 5.4 10.2 3.8a2.6 2.6 0 0 1 3.7 3.7L12.3 9.1"/><path d="M9.4 12.6 7.8 14.2a2.6 2.6 0 0 1-3.7-3.7L5.7 8.9"/></svg></button>
+          <button class="ibtn" id="govOpenBinds" type="button" data-tip="打开关联：关闭看板并打开已关联的站点窗口" aria-label="打开关联"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 4H4.6A1.6 1.6 0 0 0 3 5.6v7.8A1.6 1.6 0 0 0 4.6 15h7.8a1.6 1.6 0 0 0 1.6-1.6v-2.9"/><path d="M11 3h4v4"/><path d="M15 3 8.6 9.4"/></svg></button>
         </div>
         <div class="gov-local" id="govCtxLocal">—</div>
         <div class="gov-trace mono" id="govLocalRecent"></div>
@@ -1179,7 +1224,7 @@
       <section class="gov-sec">
         <div class="gov-sec-head">
           <span class="gov-sec-ico"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 8h2.5l1.5-4 3 8 1.5-4H14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          <div class="gov-sec-title"><b>供给上下文</b><span>/v1 · 031 会话身份与截断监测</span></div>
+          <div class="gov-sec-title"><b>供给上下文</b></div>
         </div>
         <div class="gov-metrics" id="govCtx">—</div>
         <div class="gov-trace mono" id="govCtxRecent"></div>
@@ -1188,7 +1233,7 @@
       <section class="gov-sec">
         <div class="gov-sec-head">
           <span class="gov-sec-ico"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 8h3l1.5 3 2.5-6 1.5 3h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          <div class="gov-sec-title"><b>站点健康</b><span>连续失败 ≥3 自动降权 10 分钟；仅该站，成功即清零</span></div>
+          <div class="gov-sec-title"><b>站点</b></div>
         </div>
         <div class="gov-table" id="govHealth"></div>
       </section>
@@ -1252,10 +1297,12 @@
 <script src="harness/agent.js"></script>
 
 <!-- 账号 / 关于 / MCP 桥 / 治理 → 启动入口 -->
+<script src="services/oauth-id.js"></script>
 <script src="services/account.js"></script>
 <script src="services/about.js"></script>
 <script src="services/mcp-bridge.js"></script>
 <script src="services/local-services.js"></script>
+<script src="services/gov-bill.js"></script>
 <script src="services/gov.js"></script>
 <script src="core/app.js"></script>
 </body>

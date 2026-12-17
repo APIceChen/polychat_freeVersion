@@ -60,6 +60,14 @@ try {
   const ctxReset = JSON.parse(await ev(`window.polychat.svcResetConfig('strata').then((r)=>JSON.stringify(r))`));
   await ev(`svcRefresh().then(()=>true)`);
   check('重置 Strata 上下文恢复 8K', ctxReset.ok === true && await waitFor(`(()=>{const r=document.querySelector('#svcRows .svc-row[data-id="strata"]');return !!r&&/8K/.test(r.querySelector('.svc-meta').textContent)&&!/已自定义/.test(r.querySelector('.svc-meta').textContent)})()`, 10000));
+
+  await ev(`document.querySelector('#svcRows .svc-row[data-id="ollama"] [data-svc-act="cfg"]').click();true`);
+  check('Ollama 配置弹层显示上下文与自动默认', await waitFor(`(()=>{const s=document.querySelector('#svcCfgScrim');const c=document.querySelector('#svcCfgCtx');const a=c&&c.querySelector('option[value=""]');const l=document.querySelector('#svcCfgCtxLabel');return !!s&&!s.hidden&&!!c&&!document.querySelector('#svcCfgCtxWrap').hidden&&c.value===''&&!!a&&!a.hidden&&/Ollama/.test(l.textContent)})()`, 6000));
+  await ev(`document.querySelector('#svcCfgCtx').value='16384';document.querySelector('#svcCfgSave').click();true`);
+  check('保存 Ollama 16K 后行内显示', await waitFor(`(()=>{const r=document.querySelector('#svcRows .svc-row[data-id="ollama"]');return !!r&&/16K/.test(r.querySelector('.svc-meta').textContent)&&/已自定义/.test(r.querySelector('.svc-meta').textContent)})()`, 10000));
+  const oCtxReset = JSON.parse(await ev(`window.polychat.svcResetConfig('ollama').then((r)=>JSON.stringify(r))`));
+  await ev(`svcRefresh().then(()=>true)`);
+  check('重置 Ollama 上下文恢复自动默认', oCtxReset.ok === true && await waitFor(`(()=>{const r=document.querySelector('#svcRows .svc-row[data-id="ollama"]');return !!r&&!/16K/.test(r.querySelector('.svc-meta').textContent)&&!/已自定义/.test(r.querySelector('.svc-meta').textContent)})()`, 10000));
   check('UI 显示图标按钮与状态 pill', await ev(`(()=>{const r=document.querySelector('#svcRows .svc-row[data-id="ollama"]');const t=r&&r.querySelector('[data-svc-act="toggle"]');return !!r&&!!t&&!!t.getAttribute('data-tip')&&!!t.querySelector('svg')&&!!r.querySelector('.svc-logo')&&!!r.querySelector('.pill')})()`));
   check('模型后端预设显示引擎状态', await ev(`(()=>{const a=document.querySelector('.brain-preset[data-bsvc="ollama"] .brain-preset-svc');const b=document.querySelector('.brain-preset[data-bsvc="strata"] .brain-preset-svc');return !!a&&!!b&&!/未检测/.test(a.textContent)&&!/未检测/.test(b.textContent)})()`), await ev(`(()=>{const a=document.querySelector('.brain-preset[data-bsvc="ollama"] .brain-preset-svc');const b=document.querySelector('.brain-preset[data-bsvc="strata"] .brain-preset-svc');return (a&&a.textContent)+' / '+(b&&b.textContent)})()`));
   check('打开模型后端入口落到本地生态', await ev(`(()=>{document.querySelector('#acctCardLocal').open=false;PolyChatDebug.openAcctCard('brain');return document.querySelector('#acctCardLocal').open&&!!document.querySelector('#acctCardBrain #brainModeSel')})()`));

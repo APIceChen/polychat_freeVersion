@@ -1,7 +1,9 @@
 # 11 · GitHub Releases 发布与在线更新管理
 
+> **历史发布记录与维护流程**。仓库可见性、资产和状态按当时记录，不代表在线现状。版本范围以[全版本汇总](../../CHANGELOG.md)为准。以下发布操作只能在授权的发布环境执行，不是回归测试。
+
 > 状态：已发布 v1.0.1 并完成 1.0.0 → 1.0.1 在线更新实测（2026-12-09/10）。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
-> 关联：[10-packaging.md](10-packaging.md) · [017 release todo](../todo/017-release-identity-update.md)
+> 关联：[10-packaging.md](10-packaging.md) · 本地任务 `docs/todo/017-release-identity-update.md`
 
 ## 0 · 当前发布基线（v1.0.1）
 
@@ -76,7 +78,7 @@ Token 不提交、不写进文档、不放进安装包。
 npm version patch --no-git-tag-version
 git add package.json package-lock.json
 git commit -m "chore(release): 1.0.1"
-git push origin main
+# 按项目的分支与审核流程合入；以上命令未创建源码标签
 ```
 
 ### 3.2 构建并发布
@@ -135,7 +137,7 @@ npx electron-builder --win --x64 --config.directories.output=build-out-release2
 
 ## 4 · 版本与回滚
 
-- 版本严格递增：`1.0.0 → 1.0.1 → 1.1.0`；同版本不要覆盖资产。
+- 版本严格递增：`1.0.0 → 1.0.1` 为历史示例，未核实的后续版本不预填；同版本不要覆盖资产。
 - 保留至少当前稳定版和上一版 Release；不要删除客户端可能正在下载的资产。
 - 出问题时可：
   - 把 `latest.yml` 恢复到上一版本（客户端只会看到不高于当前版本，不会自动降级）；
@@ -153,7 +155,8 @@ npx electron-builder --win --x64 --config.directories.output=build-out-release2
 
 ## 6 · 维护清单
 
-- [ ] 每次发版前改 `package.json` version。
+- [ ] 同步 `package.json`、锁文件根版本和 `main.js` 的 `MCP_SERVER_INFO.version`，复核打包清单与入口依赖。
+- [ ] 按[维护规范](../maintenance.md)更新分版说明与全版本汇总，在有证据后填写发布日期与状态。
 - [ ] 代码仓库提交并推送。
 - [ ] Release 仓库有对应 tag/release。
 - [ ] Release 资产：exe + blockmap + latest.yml。

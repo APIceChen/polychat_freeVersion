@@ -10,6 +10,9 @@ let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.warn('[update] electron-updater unavailable:', e.message); }
 const PKG = require('./package.json');
 const { createLocalServices } = require('./local-services.js');
+const { createFileStore } = require('./file-store.js');
+const { OAUTH_PROVIDERS, oauthReadToken, oauthMapUser, githubApi, oauthAccountId, oauthCloudProvider, oauthCloudPlan } = require('./src/services/oauth-id.js');
+const { backupGenerateKey, backupPack, backupUnpack, backupToApi, backupFromApi } = require('./src/services/backup-crypt.js');
 const APP_ICON = path.join(__dirname, 'src', 'assets', 'brand-icon.ico');
 
 const CLEAN_UA =
@@ -98,6 +101,7 @@ const GITEA_AUTH_PATH = '/login/oauth/authorize';
 const GITEA_TOKEN_PATH = '/login/oauth/access_token';
 
 ipcMain.handle('oauth-redirect', () => ({ uri: OAUTH_REDIRECT_URI, port: OAUTH_REDIRECT_PORT }));
+ipcMain.handle('oauth-providers', () => OAUTH_PROVIDERS);
 
 ipcMain.handle('oauth-start', async (event, cfg) => {
   stopOAuthServer();
@@ -105,6 +109,7 @@ ipcMain.handle('oauth-start', async (event, cfg) => {
   const issuer = String(cfg.issuer).replace(/\/+$/, '');
   const authPath = cfg.authPath || GITEA_AUTH_PATH;
   const tokenPath = cfg.tokenPath || GITEA_TOKEN_PATH;
+  const userKind = cfg.userKind || 'gitea';
   const verifier = b64url(crypto.randomBytes(32));
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
   const state = b64url(crypto.randomBytes(16));
@@ -144,40 +149,54 @@ ipcMain.handle('oauth-start', async (event, cfg) => {
     };
     if (cfg.clientSecret) form.client_secret = cfg.clientSecret;
     const tr = await fetch(issuer + tokenPath, {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': 'PolyChat' },
       body: new URLSearchParams(form).toString()
     });
-    const tok = await tr.json();
+    const tok = oauthReadToken(await tr.text(), tr.headers.get('content-type'));
     if (!tr.ok || tok.error) return { ok: false, error: tok.error_description || tok.error || ('HTTP ' + tr.status) };
     const record = {
-      issuer, clientId: cfg.clientId, clientSecret: cfg.clientSecret || '', authPath, tokenPath,
+      issuer, clientId: cfg.clientId, clientSecret: cfg.clientSecret || '', authPath, tokenPath, userKind,
       scope: tok.scope || cfg.scope || '', obtainedAt: Date.now(), ...tok
     };
-    record.user = await fetchGiteaUser(issuer, tok.access_token);
+    record.user = await fetchOAuthUser({ issuer, userKind }, tok.access_token);
     const beforeIdentity = identityAccountId();
     vaultWrite(tokenFile(), record);
+    const nextIdentity = identityAccountId();
+    if (nextIdentity !== beforeIdentity) await claimGuestWorkspace(nextIdentity);
     syncProfileAccountStamp();
-    // 单机游客模型：数据不搬目录、不切 MCP 令牌；登录只把身份绑定到本地账户。
-    return { ok: true, account: describeToken(record), accountChanged: identityAccountId() !== beforeIdentity };
+    reloadAccountScope();
+    return { ok: true, account: describeToken(record), accountChanged: nextIdentity !== beforeIdentity };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
-async function fetchGiteaUser(issuer, accessToken) {
-  const hdr = { Authorization: 'Bearer ' + accessToken };
-  let u = null;
+async function pullUser(url, kind, hdr) {
   try {
-    const r = await fetch(issuer + '/login/oauth/userinfo', { headers: hdr });
-    if (r.ok) {
-      const j = await r.json();
-      u = { id: j.id != null ? j.id : (/^\d+$/.test(String(j.sub || '')) ? j.sub : ''), login: j.preferred_username || j.sub || '', name: j.name || j.preferred_username || j.sub || '', email: j.email || '', avatar: j.picture || '' };
+    const r = await fetch(url, { headers: hdr });
+    if (!r.ok) return null;
+    return oauthMapUser(kind, await r.json());
+  } catch (_) { return null; }
+}
+async function fetchOAuthUser(cfg, accessToken) {
+  const kind = cfg.userKind || 'gitea';
+  const issuer = String(cfg.issuer || '').replace(/\/+$/, '');
+  const hdr = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json', 'User-Agent': 'PolyChat' };
+  let u = null;
+  if (kind === 'github') {
+    u = await pullUser(githubApi(issuer, '/user'), 'github', hdr);
+    if (u && !u.email) {
+      try {
+        const r = await fetch(githubApi(issuer, '/user/emails'), { headers: hdr });
+        if (r.ok) {
+          const list = await r.json();
+          const hit = (Array.isArray(list) ? list : []).find((x) => x && x.primary && x.verified) || (Array.isArray(list) ? list[0] : null);
+          if (hit && hit.email) u.email = hit.email;
+        }
+      } catch (_) {}
     }
-  } catch (_) {}
-  if (!u) {
-    try {
-      const r = await fetch(issuer + '/api/v1/user', { headers: hdr });
-      if (r.ok) { const j = await r.json(); u = { id: j.id != null ? j.id : '', login: j.login, name: j.name || j.login, email: j.email || '', avatar: j.avatar_url || '' }; }
-    } catch (_) {}
-  }
+  } else if (kind === 'gitlab') u = await pullUser(issuer + '/api/v4/user', 'gitlab', hdr);
+  else if (kind === 'oidc') u = await pullUser(issuer + '/userinfo', 'oidc', hdr) || await pullUser(issuer + '/login/oauth/userinfo', 'oidc', hdr);
+  else u = await pullUser(issuer + '/login/oauth/userinfo', 'gitea', hdr) || await pullUser(issuer + '/api/v1/user', 'gitea', hdr);
   if (u && u.avatar && /^https?:\/\//i.test(u.avatar)) u.avatar = await avatarDataUrl(u.avatar);
   return u;
 }
@@ -192,60 +211,24 @@ async function avatarDataUrl(url) {
   } catch (_) { return ''; }
 }
 
-function accountIdOf(rec) {
-  if (!rec) return 'local';
-  const issuer = String(rec.issuer || '').replace(/\/+$/, '');
-  const uid = rec.user && rec.user.id != null ? String(rec.user.id) : '';
-  const sub = uid || String((rec.user && (rec.user.login || rec.user.sub)) || '');
-  if (!issuer || !sub) return 'local';
-  return 'a_' + crypto.createHash('sha256').update(issuer + ':' + sub).digest('hex').slice(0, 24);
-}
-/* 单机程序：每个安装只有一个本地游客账户，数据永远落 accounts/local/；
-   OAuth 只负责身份绑定与展示，不再切换数据目录。多租户字段继续保留，供未来服务端化。 */
+function accountIdOf(rec) { return oauthAccountId(rec); }
+/* 未登录是 local。登录后的分区键与以后后端租户相同：accounts/<accountId>/。 */
 function identityAccountId() { return accountIdOf(vaultRead(tokenFile())); }
-function currentAccountId() { return 'local'; }
-/* 旧版本留下三种布局：userData 根 profile.vault、账号 hash 目录、旧 profile-<sub>.vault。
-   升级时把当前绑定身份（或 root）的档案归并到 local；只复制，不删除旧文件。 */
+function currentAccountId() { return identityAccountId(); }
+/* 更早的版本把档案放在 userData 根目录。只这一次归并到游客目录，不把已分开的账号目录再倒回去。 */
 function migrateLegacyProfile() {
   try {
-    let moved = false;
     const dst = profileFileFor('local');
-    if (!vaultRead(dst)) {
-      const root = legacyProfileFile();
-      let p = fs.existsSync(root) ? vaultRead(root) : null;
-      if (!p) {
-        const id = identityAccountId();
-        if (id !== 'local') p = vaultRead(profileFileFor(id));
-      }
-      if (p && p.data) { vaultWrite(dst, p); moved = true; }
-    }
     const root = legacyProfileFile();
-    if (fs.existsSync(root)) {
-      try { fs.renameSync(root, root + '.migrated'); } catch (_) {}
-      moved = true;
+    if (!vaultRead(dst) && fs.existsSync(root)) {
+      const p = vaultRead(root);
+      if (p && p.data) vaultWrite(dst, p);
     }
-    return moved;
+    if (fs.existsSync(root)) { try { fs.renameSync(root, root + '.migrated'); } catch (_) {} }
+    return true;
   } catch (_) { return false; }
 }
-/* 旧账号目录里的 MCP 令牌 / JSON 向量也归并到 local；令牌值保持不变，外部客户端无需换 Key。 */
-function migrateAccountArtifactsToLocal() {
-  try {
-    const id = identityAccountId();
-    if (id === 'local') return false;
-    let moved = false;
-    const localMcp = mcpFileFor('local');
-    if (!vaultRead(localMcp)) {
-      const prev = vaultRead(mcpFileFor(id));
-      if (prev) { vaultWrite(localMcp, prev); moved = true; }
-    }
-    const srcJson = path.join(accountRootOf(id), 'memory-vectors.json');
-    const dstJson = path.join(accountRootOf('local'), 'memory-vectors.json');
-    if (!fs.existsSync(dstJson) && fs.existsSync(srcJson)) { fs.mkdirSync(path.dirname(dstJson), { recursive: true }); fs.copyFileSync(srcJson, dstJson); moved = true; }
-    return moved;
-  } catch (_) { return false; }
-}
-/* 011 S1-3/S6：主进程统一访问上下文。单机游客固定 accountId=local；
-   OAuth 身份只用于展示/署名；渲染进程不能指定 accountId。 */
+/* 011 S1-3/S6：主进程统一访问上下文。渲染进程不能指定 accountId。 */
 function accessContext(source, extra) {
   const e = extra || {};
   return {
@@ -265,6 +248,7 @@ function describeToken(rec) {
   return {
     issuer: rec.issuer, sub, id: (rec.user && rec.user.id) || '',
     accountId: accountIdOf(rec),
+    userKind: rec.userKind || 'gitea',
     name: (rec.user && rec.user.name) || sub,
     email: (rec.user && rec.user.email) || '',
     avatar: (rec.user && rec.user.avatar) || '',
@@ -283,21 +267,83 @@ ipcMain.handle('oauth-signout', async () => {
   try { fs.unlinkSync(tokenFile()); } catch (_) {}
   stopOAuthServer();
   syncProfileAccountStamp();
+  reloadAccountScope();
   return { ok: true, accountId: 'local', accountChanged: before !== 'local' };
 });
 ipcMain.handle('oauth-cancel', () => { stopOAuthServer(); return { ok: true }; });
+
+let oauthDeviceStop = null;
+ipcMain.handle('oauth-device-cancel', () => { if (oauthDeviceStop) oauthDeviceStop(); return { ok: true }; });
+ipcMain.handle('oauth-device-start', async (event, providerId) => {
+  const spec = OAUTH_PROVIDERS.find((p) => p.id === providerId);
+  if (!spec || spec.id !== 'github' || !spec.clientId) return { ok: false, error: '此平台还没有登记官方应用' };
+  if (oauthDeviceStop) oauthDeviceStop();
+  let stopped = false;
+  oauthDeviceStop = () => { stopped = true; };
+  const headers = { Accept: 'application/json', 'User-Agent': 'PolyChat', 'Content-Type': 'application/x-www-form-urlencoded' };
+  let code;
+  try {
+    const r = await fetch('https://github.com/login/device/code', {
+      method: 'POST', headers, body: new URLSearchParams({ client_id: spec.clientId, scope: spec.scope }).toString()
+    });
+    code = oauthReadToken(await r.text(), r.headers.get('content-type'));
+    if (code.error === 'device_flow_disabled') return { ok: false, error: '请先在这个 GitHub OAuth App 里勾选 Enable Device Flow' };
+    if (!r.ok || code.error) return { ok: false, error: code.error_description || code.error || ('HTTP ' + r.status) };
+  } catch (e) { return { ok: false, error: e.message }; }
+  const page = (code.verification_uri || 'https://github.com/login/device') + '?user_code=' + encodeURIComponent(code.user_code || '');
+  shell.openExternal(page);
+  if (event.sender && !event.sender.isDestroyed()) event.sender.send('oauth-device-code', { userCode: code.user_code || '', url: page });
+  const deadline = Date.now() + (Number(code.expires_in) || 900) * 1000;
+  let wait = Math.max(5, Number(code.interval) || 5) * 1000;
+  while (!stopped && Date.now() < deadline) {
+    await new Promise((res) => setTimeout(res, wait));
+    if (stopped) return { ok: false, error: '已取消' };
+    let tok;
+    try {
+      const tr = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST', headers,
+        body: new URLSearchParams({
+          client_id: spec.clientId, device_code: code.device_code,
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code'
+        }).toString()
+      });
+      tok = oauthReadToken(await tr.text(), tr.headers.get('content-type'));
+    } catch (e) { return { ok: false, error: e.message }; }
+    if (tok.error === 'authorization_pending') continue;
+    if (tok.error === 'slow_down') { wait += 5000; continue; }
+    if (tok.error === 'device_flow_disabled') return { ok: false, error: '请先在这个 GitHub OAuth App 里勾选 Enable Device Flow' };
+    if (tok.error) return { ok: false, error: tok.error_description || tok.error };
+    if (!tok.access_token) continue;
+    const record = {
+      issuer: spec.issuer, clientId: spec.clientId, clientSecret: '', authPath: spec.authPath, tokenPath: spec.tokenPath,
+      userKind: 'github', scope: tok.scope || spec.scope, obtainedAt: Date.now(), ...tok
+    };
+    record.user = await fetchOAuthUser({ issuer: spec.issuer, userKind: 'github' }, tok.access_token);
+    const beforeIdentity = identityAccountId();
+    vaultWrite(tokenFile(), record);
+    const nextIdentity = identityAccountId();
+    if (nextIdentity !== beforeIdentity) await claimGuestWorkspace(nextIdentity);
+    syncProfileAccountStamp();
+    reloadAccountScope();
+    oauthDeviceStop = null;
+    return { ok: true, account: describeToken(record), accountChanged: nextIdentity !== beforeIdentity };
+  }
+  oauthDeviceStop = null;
+  return { ok: false, error: stopped ? '已取消' : '授权超时' };
+});
 
 async function refreshRecord(rec) {
   const form = { grant_type: 'refresh_token', refresh_token: rec.refresh_token, client_id: rec.clientId };
   if (rec.clientSecret) form.client_secret = rec.clientSecret;
   const tr = await fetch(rec.issuer + (rec.tokenPath || GITEA_TOKEN_PATH), {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': 'PolyChat' },
     body: new URLSearchParams(form).toString()
   });
-  const tok = await tr.json();
+  const tok = oauthReadToken(await tr.text(), tr.headers.get('content-type'));
   if (!tr.ok || tok.error) return { ok: false, error: tok.error_description || tok.error || ('HTTP ' + tr.status) };
   const next = { ...rec, ...tok, obtainedAt: Date.now() };
-  next.user = (await fetchGiteaUser(rec.issuer, tok.access_token)) || rec.user;
+  next.user = (await fetchOAuthUser(rec, tok.access_token)) || rec.user;
   vaultWrite(tokenFile(), next);
   return { ok: true, next };
 }
@@ -314,7 +360,11 @@ ipcMain.handle('oauth-refresh', async () => {
    档案永远先落本机加密保险箱；关联后自动署名到账号，切换/解绑时按账号归档，
    并可选地把整份个人配置记录备份到用户自己 Gitea 的私有仓库（跨设备恢复）。 */
 const archiveFile = (sub) => path.join(app.getPath('userData'), 'profile-' + String(sub).replace(/[^a-zA-Z0-9_-]/g, '_') + '.vault');
-const syncFile = () => path.join(app.getPath('userData'), 'sync.vault');
+const syncFile = () => path.join(accountRootOf(currentAccountId()), 'sync.vault');
+const legacySyncFile = () => path.join(app.getPath('userData'), 'sync.vault');
+function readSyncMeta() {
+  return vaultRead(syncFile()) || (currentAccountId() === 'local' ? vaultRead(legacySyncFile()) : null) || {};
+}
 
 function currentStamp() {
   const rec = vaultRead(tokenFile());
@@ -323,7 +373,6 @@ function currentStamp() {
   if (!d.sub) return null;
   return { issuer: d.issuer, sub: d.sub, accountId: d.accountId, name: d.name, email: d.email, stampedAt: Date.now() };
 }
-/* 单机游客档案的署名随 OAuth 绑定/解绑更新，但数据目录仍是 accounts/local。 */
 function syncProfileAccountStamp() {
   try {
     const p = vaultRead(profileFile());
@@ -378,82 +427,120 @@ ipcMain.handle('profile-archive-delete', (event, sub) => {
   catch (e) { return { ok: false, error: e.message }; }
 });
 
-// 带自动续期的 Gitea API 代理（仅主进程持有令牌）
-async function giteaCall(method, apiPath, body, retried) {
+// 带自动续期的仓库 API（GitHub 与 Gitea 共用；仅主进程持有令牌）
+async function cloudCall(url, method, body, retried) {
   let rec = vaultRead(tokenFile());
-  if (!rec) return { ok: false, status: 0, error: '未关联 Gitea 账号' };
+  if (!rec) return { ok: false, status: 0, error: '未登录' };
   try {
     if (!retried && rec.refresh_token && rec.expires_in && rec.obtainedAt + rec.expires_in * 1000 < Date.now() + 30000) {
       const rr = await refreshRecord(rec);
       if (rr.ok) rec = rr.next;
     }
-    const r = await fetch(rec.issuer + apiPath, {
-      method,
-      headers: { Authorization: 'Bearer ' + rec.access_token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined
-    });
+    const headers = {
+      Authorization: 'Bearer ' + rec.access_token,
+      Accept: oauthCloudProvider(rec) === 'github' ? 'application/vnd.github+json' : 'application/json',
+      'User-Agent': 'PolyChat'
+    };
+    if (body) headers['Content-Type'] = 'application/json';
+    const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
     let data = null;
     try { data = await r.json(); } catch (_) {}
     if (r.status === 401 && !retried && rec.refresh_token) {
       const rr = await refreshRecord(rec);
-      if (rr.ok) return giteaCall(method, apiPath, body, true);
+      if (rr.ok) return cloudCall(url, method, body, true);
     }
     return { ok: r.ok, status: r.status, data };
   } catch (e) { return { ok: false, status: 0, error: e.message }; }
 }
-const giteaErr = (g) => (g.data && (g.data.message || g.data.error)) || g.error || ('HTTP ' + g.status);
+const cloudErr = (g) => (g.data && (g.data.message || g.data.error)) || g.error || ('HTTP ' + g.status);
+const backupKeyFile = () => path.join(accountRootOf(currentAccountId()), 'backup-key.vault');
+function loadBackupKey() {
+  const cur = vaultRead(backupKeyFile());
+  if (cur && cur.publicKey && cur.privateKey) return cur;
+  const made = backupGenerateKey();
+  vaultWrite(backupKeyFile(), made);
+  return made;
+}
+function readCloudProfile(raw) {
+  if (!raw || typeof raw !== 'object') return { ok: false, error: '云记录格式不正确' };
+  if (raw.alg) {
+    const key = vaultRead(backupKeyFile());
+    if (!key || !key.privateKey) return { ok: false, error: '这台机器没有解密密钥，无法恢复这份云记录' };
+    try { return { ok: true, data: backupUnpack(JSON.stringify(raw), key.privateKey) }; }
+    catch (e) { return { ok: false, error: e.message }; }
+  }
+  if (raw.data) return { ok: true, data: raw, legacyPlain: true };
+  return { ok: false, error: '云记录格式不正确' };
+}
 
 ipcMain.handle('gitea-backup', async (event, payload) => {
   const rec = vaultRead(tokenFile());
-  if (!rec) return { ok: false, error: '未关联账号' };
+  if (!rec) return { ok: false, error: '未登录' };
   const owner = (rec.user && rec.user.login) || describeToken(rec).sub;
-  if (!owner) return { ok: false, error: '无法确定 Gitea 用户名' };
-  const repo = 'polychat-profile';
-  let g = await giteaCall('GET', '/api/v1/repos/' + owner + '/' + repo);
+  const plan = oauthCloudPlan(rec, owner);
+  if (!plan) return { ok: false, error: '云备份需要 GitHub 或 Gitea 登录' };
+  let g = await cloudCall(plan.getRepo, 'GET');
   if (g.status === 404) {
-    const c = await giteaCall('POST', '/api/v1/user/repos', {
-      name: repo, private: true, auto_init: true,
+    const c = await cloudCall(plan.createRepo, 'POST', {
+      name: plan.repo, private: true, auto_init: true,
       description: '聚言 PolyChat 个人配置记录（加密档案的云端副本）'
     });
-    if (!c.ok) return { ok: false, status: c.status, error: giteaErr(c) };
-  } else if (!g.ok) return { ok: false, status: g.status, error: giteaErr(g) };
-  // 以渲染进程当前状态为准（避免防抖落盘延迟导致云记录落后），同步署名并落本机
+    if (!c.ok) return { ok: false, status: c.status, error: cloudErr(c) };
+  } else if (!g.ok) return { ok: false, status: g.status, error: cloudErr(g) };
   const base = payload && payload.data ? payload : (vaultRead(profileFile()) || { v: 1, savedAt: Date.now(), data: {} });
   const stamped = { ...base, account: currentStamp() };
+  if (payload && payload.accountId && payload.accountId !== currentAccountId()) return { ok: false, error: '账号已切换，已丢弃过期保存' };
   vaultWrite(profileFile(), stamped);
-  const content = Buffer.from(JSON.stringify(stamped, null, 2), 'utf8').toString('base64');
-  const cur = await giteaCall('GET', '/api/v1/repos/' + owner + '/' + repo + '/contents/profile.json');
+  const key = loadBackupKey();
+  let fileText;
+  try { fileText = backupPack(stamped, key.publicKey); }
+  catch (e) { return { ok: false, error: '加密失败：' + e.message }; }
+  let proved;
+  try { proved = backupUnpack(backupFromApi(backupToApi(fileText)), key.privateKey); }
+  catch (e) { return { ok: false, error: '加密自检失败，已取消上传：' + e.message }; }
+  if (!proved || !proved.data || proved.savedAt !== stamped.savedAt) return { ok: false, error: '加密自检未还原原档案，已取消上传' };
+  const content = backupToApi(fileText);
+  const cur = await cloudCall(plan.fileUrl, 'GET');
   const sha = cur.ok && cur.data && cur.data.sha ? cur.data.sha : undefined;
-  const put = await giteaCall('PUT', '/api/v1/repos/' + owner + '/' + repo + '/contents/profile.json', {
+  const put = await cloudCall(plan.fileUrl, 'PUT', {
     content, message: '聚言个人配置记录 ' + new Date().toISOString(), ...(sha ? { sha } : {})
   });
-  if (!put.ok) return { ok: false, status: put.status, error: giteaErr(put) };
+  if (!put.ok) return { ok: false, status: put.status, error: cloudErr(put) };
+  const fileMeta = (put.data && put.data.content) || {};
   const meta = {
-    lastBackupAt: Date.now(), owner, repo, file: 'profile.json', issuer: rec.issuer,
-    sha: put.data && put.data.content && put.data.content.sha,
-    url: (put.data && put.data.content && put.data.content.html_url) || (rec.issuer + '/' + owner + '/' + repo)
+    lastBackupAt: Date.now(), owner, repo: plan.repo, file: plan.file, issuer: rec.issuer,
+    provider: plan.kind, encrypted: true, alg: 'RSA-OAEP-256+A256GCM', kid: key.kid, sha: fileMeta.sha,
+    url: fileMeta.html_url || (plan.kind === 'github' ? 'https://github.com/' + owner + '/' + plan.repo : (rec.issuer + '/' + owner + '/' + plan.repo))
   };
   vaultWrite(syncFile(), meta);
   return { ok: true, savedAt: stamped.savedAt, ...meta };
 });
 ipcMain.handle('gitea-restore', async () => {
   const rec = vaultRead(tokenFile());
-  if (!rec) return { ok: false, error: '未关联账号' };
+  if (!rec) return { ok: false, error: '未登录' };
   const owner = (rec.user && rec.user.login) || describeToken(rec).sub;
-  const g = await giteaCall('GET', '/api/v1/repos/' + owner + '/polychat-profile/contents/profile.json');
-  if (!g.ok) return { ok: false, status: g.status, error: giteaErr(g) };
+  const plan = oauthCloudPlan(rec, owner);
+  if (!plan) return { ok: false, error: '云备份需要 GitHub 或 Gitea 登录' };
+  const g = await cloudCall(plan.fileUrl, 'GET');
+  if (!g.ok) return { ok: false, status: g.status, error: cloudErr(g) };
   try {
-    const payload = JSON.parse(Buffer.from(g.data.content, 'base64').toString('utf8'));
-    if (!payload || typeof payload !== 'object' || !payload.data) return { ok: false, error: '云记录格式不正确' };
+    const raw = JSON.parse(backupFromApi(g.data.content));
+    const opened = readCloudProfile(raw);
+    if (!opened.ok) return opened;
+    const payload = opened.data;
     archiveCurrentProfile();
     vaultWrite(profileFile(), payload);
-    const meta = vaultRead(syncFile()) || {};
+    const meta = readSyncMeta();
     meta.lastRestoreAt = Date.now();
     vaultWrite(syncFile(), meta);
-    return { ok: true, data: payload };
+    return { ok: true, data: payload, legacyPlain: !!opened.legacyPlain, encrypted: !opened.legacyPlain };
   } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('gitea-sync-status', () => ({ linked: !!vaultRead(tokenFile()), ...(vaultRead(syncFile()) || {}) }));
+ipcMain.handle('gitea-sync-status', () => {
+  const rec = vaultRead(tokenFile());
+  const provider = oauthCloudProvider(rec) || ((rec && rec.userKind) || (rec ? 'gitea' : ''));
+  return { linked: !!oauthCloudProvider(rec), identity: !!rec, provider, ...(readSyncMeta()) };
+});
 
 /* ================= Harness：本机感知 + 工具执行（手脚） =================
    免费 Web 端 LLM 只做推理；这里提供受沙箱与白名单约束的本地工具，
@@ -463,17 +550,76 @@ const { TextDecoder } = require('util');
 let harnessRoot = path.resolve(__dirname, '..');
 const undoBin = new Map();
 
-/* 工作区根目录持久化：用户可把沙箱工作区切到任意盘/目录（如 D:\），重启后保持。 */
-const harnessRootFile = () => path.join(app.getPath('userData'), 'harness-root.json');
+/* 工作区根目录按账号记住。游客沿用旧的全局设置；新账号没有记录时用自己的 workspace 目录。 */
+const harnessRootFile = () => path.join(accountRootOf(currentAccountId()), 'harness-root.json');
+const legacyHarnessRootFile = () => path.join(app.getPath('userData'), 'harness-root.json');
 function saveHarnessRoot() {
-  try { fs.writeFileSync(harnessRootFile(), JSON.stringify({ root: harnessRoot }), 'utf8'); } catch (_) {}
-}
-(function loadHarnessRoot() {
   try {
-    const r = JSON.parse(fs.readFileSync(harnessRootFile(), 'utf8')).root;
-    if (typeof r === 'string' && fs.existsSync(r) && fs.statSync(r).isDirectory()) harnessRoot = path.resolve(r);
+    fs.mkdirSync(path.dirname(harnessRootFile()), { recursive: true });
+    fs.writeFileSync(harnessRootFile(), JSON.stringify({ root: harnessRoot }), 'utf8');
   } catch (_) {}
-})();
+}
+function readRootFile(file) {
+  try {
+    const r = JSON.parse(fs.readFileSync(file, 'utf8')).root;
+    if (typeof r === 'string' && fs.existsSync(r) && fs.statSync(r).isDirectory()) return path.resolve(r);
+  } catch (_) {}
+  return '';
+}
+function loadHarnessRoot() {
+  const own = readRootFile(harnessRootFile());
+  if (own) { harnessRoot = own; return; }
+  if (currentAccountId() === 'local') {
+    const old = readRootFile(legacyHarnessRootFile());
+    if (old) { harnessRoot = old; return; }
+    harnessRoot = path.resolve(__dirname, '..');
+    return;
+  }
+  const fresh = path.join(accountRootOf(currentAccountId()), 'workspace');
+  try { fs.mkdirSync(fresh, { recursive: true }); } catch (_) {}
+  harnessRoot = fresh;
+}
+function movePath(src, dst) {
+  if (!fs.existsSync(src) || fs.existsSync(dst)) return;
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  try { fs.renameSync(src, dst); }
+  catch (_) {
+    try { fs.cpSync(src, dst, { recursive: true }); fs.rmSync(src, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+/* 第一次进入某账号且对方还没有档案时，把当前游客工作区领走。
+   游客目录改成空工作区，退出登录后不再看到这个账号的记忆。 */
+async function claimGuestWorkspace(accountId) {
+  if (!accountId || accountId === 'local') return false;
+  if (vaultRead(profileFileFor(accountId))) return false;
+  const localRoot = accountRootOf('local');
+  const localProfile = vaultRead(profileFileFor('local'));
+  if (!localProfile || !localProfile.data) return false;
+  const stamp = localProfile.account;
+  if (stamp && stamp.accountId && stamp.accountId !== 'local' && stamp.accountId !== accountId) return false;
+  try { await lanceStore.close(); } catch (_) {}
+  const dst = accountRootOf(accountId);
+  fs.mkdirSync(dst, { recursive: true });
+  vaultWrite(profileFileFor(accountId), localProfile);
+  try { fs.unlinkSync(profileFileFor('local')); } catch (_) {}
+  movePath(path.join(localRoot, 'memory-vectors.json'), path.join(dst, 'memory-vectors.json'));
+  movePath(path.join(localRoot, 'private.lance'), path.join(dst, 'private.lance'));
+  movePath(path.join(localRoot, 'sync.vault'), path.join(dst, 'sync.vault'));
+  movePath(legacySyncFile(), path.join(dst, 'sync.vault'));
+  movePath(path.join(localRoot, 'harness-root.json'), path.join(dst, 'harness-root.json'));
+  movePath(legacyHarnessRootFile(), path.join(dst, 'harness-root.json'));
+  if (!fs.existsSync(path.join(dst, 'harness-root.json'))) {
+    try { fs.writeFileSync(path.join(dst, 'harness-root.json'), JSON.stringify({ root: harnessRoot }), 'utf8'); } catch (_) {}
+  }
+  const guestWs = path.join(localRoot, 'workspace');
+  try { fs.mkdirSync(guestWs, { recursive: true }); } catch (_) {}
+  try { fs.writeFileSync(path.join(localRoot, 'harness-root.json'), JSON.stringify({ root: guestWs }), 'utf8'); } catch (_) {}
+  return true;
+}
+function reloadAccountScope() {
+  loadHarnessRoot();
+  try { lanceStore.close(); } catch (_) {}
+}
 
 /* Windows 控制台（dir/卷标/中文目录名）默认 GBK(CP936) 输出，按 UTF-8 解码会出现  乱码。
    先以 fatal UTF-8 试解（纯 ASCII / 真 UTF-8 输出直接命中），失败再回退 GBK，保证观察文本可读。 */
@@ -491,6 +637,12 @@ function safePath(p) {
   if (abs !== harnessRoot && !abs.startsWith(harnessRoot + path.sep)) throw new Error('沙箱拒绝：路径越出工作区 ' + harnessRoot);
   return abs;
 }
+// FileStore（003 L1）：附件/站点产物/工具输出统一登记；getRoot 闭包跟随工作区切换
+const fileStore = createFileStore({ getRoot: () => harnessRoot });
+ipcMain.handle('file-put', (e, a) => fileStore.put(a));
+ipcMain.handle('file-list', (e, q) => fileStore.list(q));
+ipcMain.handle('file-link', (e, id) => fileStore.link(id));
+ipcMain.handle('file-read', (e, p) => fileStore.read(p && p.id, p && p.maxBytes));
 const trunc = (s, n) => (s.length > n ? s.slice(0, n) + '\n…[截断 ' + (s.length - n) + ' 字]' : s);
 
 ipcMain.handle('harness-root', () => ({ root: harnessRoot }));
@@ -553,7 +705,20 @@ ipcMain.handle('harness-write', (e, args) => {
     }
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, content, 'utf8');
-    return { ok: true, path: f, bytes: Buffer.byteLength(content), undoId, created: undoBin.get(undoId).prev === null };
+    // 工具输出登记为资源（038 P0-T3）：观察/终答带 pcfile:// 引用而非裸路径
+    const reg = fileStore.put({ srcPath: path.relative(harnessRoot, f), name: path.basename(f), origin: 'tool-output' });
+    return { ok: true, path: f, bytes: Buffer.byteLength(content), undoId, created: undoBin.get(undoId).prev === null, fileId: reg.ok ? reg.file.id : undefined, uri: reg.ok ? reg.uri : undefined, relPath: reg.ok ? reg.file.relPath : undefined };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+// 附件落 FileStore（038 P0-T1 收编）：二进制附件登记为资源，模型拿 pcfile:// 引用 + 工作区相对路径
+ipcMain.handle('harness-save-atts', (e, list) => {
+  try {
+    const out = [];
+    for (const a of (Array.isArray(list) ? list : [])) {
+      const r = fileStore.put({ name: a && a.name, dataUrl: a && a.dataUrl, mime: a && a.mime, origin: 'upload', session: a && a.session });
+      if (r.ok) out.push({ name: r.file.name, path: r.file.relPath, uri: r.uri, bytes: r.file.size });
+    }
+    return { ok: true, files: out };
   } catch (err) { return { ok: false, error: err.message }; }
 });
 ipcMain.handle('harness-undo', (e, id) => {
@@ -829,13 +994,19 @@ function mcpMigrateLegacy(accountId) {
     return true;
   } catch (_) { return false; }
 }
+function mcpSave(cfg) {
+  const file = mcpFileFor((cfg && cfg.accountId) || currentAccountId());
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); vaultWrite(file, cfg); } catch (_) {}
+}
 function mcpEnsureCfg() {
-  if (mcpCfg) return mcpCfg;
-  mcpMigrateLegacy('local');
-  migrateAccountArtifactsToLocal();
-  const cfg = vaultRead(mcpFileFor('local')) || {};
+  const aid = currentAccountId();
+  if (mcpCfg && mcpCfg.accountId === aid && mcpCfg.token) return mcpCfg;
+  const prev = mcpCfg && mcpCfg.accountId !== aid ? mcpCfg : null;
+  if (aid === 'local') mcpMigrateLegacy('local');
+  const file = mcpFileFor(aid);
+  const cfg = vaultRead(file) || {};
   let dirty = false;
-  if (cfg.accountId !== 'local') { cfg.accountId = 'local'; dirty = true; }
+  if (cfg.accountId !== aid) { cfg.accountId = aid; dirty = true; }
   if (cfg.tenantId !== 'local') { cfg.tenantId = 'local'; dirty = true; }
   if (!Array.isArray(cfg.scopes) || !cfg.scopes.length) {
     cfg.scopes = ['memory:read', 'memory:write', 'supply']; dirty = true;
@@ -843,7 +1014,15 @@ function mcpEnsureCfg() {
   if (!cfg.token) { cfg.token = crypto.randomBytes(24).toString('hex'); dirty = true; }
   const tid = mcpTokenId(cfg.token);
   if (cfg.tokenId !== tid) { cfg.tokenId = tid; dirty = true; }
-  if (dirty) { try { fs.mkdirSync(path.dirname(mcpFileFor('local')), { recursive: true }); vaultWrite(mcpFileFor('local'), cfg); } catch (_) {} }
+  // 新工作区还没自己的开关时，沿用正在跑的服务，避免一登录就把本机 MCP 关掉。
+  if (cfg.enabled == null && cfg.supply == null && prev && mcpServer && (prev.enabled || prev.supply)) {
+    cfg.enabled = !!prev.enabled;
+    cfg.supply = !!prev.supply;
+    const live = mcpServerPort();
+    if (live) cfg.port = live;
+    dirty = true;
+  }
+  if (dirty) mcpSave(cfg);
   mcpCfg = cfg;
   return cfg;
 }
@@ -853,7 +1032,7 @@ function mcpAuthorize(req) {
   if (!m) return { ok: false, status: 401, reason: 'missing' };
   const tok = m[1].trim();
   if (tok === cfg.token) {
-    return { ok: true, cfg, ctx: accessContext('mcp', { tenantId: 'local', accountId: 'local', tokenId: cfg.tokenId, scopes: cfg.scopes }) };
+    return { ok: true, cfg, ctx: accessContext('mcp', { tenantId: cfg.tenantId || 'local', accountId: cfg.accountId, tokenId: cfg.tokenId, scopes: cfg.scopes }) };
   }
   return { ok: false, status: 401, reason: 'invalid_token' };
 }
@@ -1501,7 +1680,7 @@ function mcpStop() {
   for (const [, p] of [...mcpPending]) p.reject(new Error('MCP 服务已停止'));
   if (mcpCfg && mcpCfg.port) {
     mcpCfg.port = 0;
-    try { vaultWrite(mcpFileFor('local'), mcpCfg); } catch (_) {}
+    mcpSave(mcpCfg);
   }
 }
 function mcpServerPort() {
@@ -1516,7 +1695,7 @@ function mcpStart() {
     let i = 0;
     const attempt = () => {
       if (i >= MCP_PORTS.length) {
-        cfg.port = 0; try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
+        cfg.port = 0; mcpSave(cfg);
         resolve({ ok: false, error: '候选端口均被占用：' + MCP_PORTS.join(', ') });
         return;
       }
@@ -1527,7 +1706,7 @@ function mcpStart() {
         srv.removeAllListeners('error');
         srv.on('error', () => {});          // 运行期 socket 错误不引发进程崩溃
         mcpServer = srv; cfg.port = port;
-        try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
+        mcpSave(cfg);
         resolve({ ok: true, port });
       });
     };
@@ -1540,13 +1719,13 @@ ipcMain.handle('mcp-status', async () => {
   // 单机游客账户：服务端口随本机配置恢复；开关都关则释放。
   if (mcpServer) {
     const p = mcpServerPort();
-    if (p) { if (cfg.port !== p) { cfg.port = p; try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {} } }
+    if (p) { if (cfg.port !== p) { cfg.port = p; mcpSave(cfg); } }
     else mcpStop();
     if (!cfg.enabled && !cfg.supply) mcpStop();
   } else if (cfg.enabled || cfg.supply) {
     await mcpStart();
   } else if (cfg.port) {
-    cfg.port = 0; try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
+    cfg.port = 0; mcpSave(cfg);
   }
   return {
     enabled: !!cfg.enabled, supply: !!cfg.supply, running: !!mcpServer, port: cfg.port || 0, token: cfg.token,
@@ -1565,7 +1744,7 @@ ipcMain.handle('mcp-status', async () => {
 /* 两开关任一开启即持有监听；都关闭才释放端口 */
 function mcpApplySwitches() {
   const cfg = mcpEnsureCfg();
-  try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
+  mcpSave(cfg);
   if (cfg.enabled || cfg.supply) return mcpStart().then((r) => r.ok ? { ok: true, running: true, port: cfg.port, accountId: cfg.accountId, tokenId: cfg.tokenId } : { ok: false, running: false, error: r.error });
   mcpStop();
   return Promise.resolve({ ok: true, running: false, port: 0, accountId: cfg.accountId, tokenId: cfg.tokenId });
@@ -1584,7 +1763,7 @@ ipcMain.handle('mcp-rotate', () => {
   const cfg = mcpEnsureCfg();
   cfg.token = crypto.randomBytes(24).toString('hex');
   cfg.tokenId = mcpTokenId(cfg.token);
-  try { vaultWrite(mcpFileFor('local'), cfg); } catch (_) {}
+  mcpSave(cfg);
   return { ok: true, token: cfg.token, tokenId: cfg.tokenId, accountId: cfg.accountId };   // 鉴权按请求头逐次比对，无需重启服务
 });
 ipcMain.handle('mcp-reply', (event, msg) => {
@@ -1628,13 +1807,27 @@ async function brainHttp(baseURL, p, opts) {
   } finally { clearTimeout(timer); }
 }
 function brainBaseOf(p) { return String((p && p.baseURL) || '').trim().replace(/\/+$/, ''); }
+function brainModelIds(json) {
+  const data = json && json.data;
+  const fromData = Array.isArray(data) ? data.map((m) => m && (m.id || m.name)).filter(Boolean) : [];
+  if (fromData.length) return fromData;
+  const tags = json && Array.isArray(json.models) ? json.models : [];
+  return tags.map((m) => m && (m.name || m.model || m.id)).filter(Boolean);
+}
 ipcMain.handle('brain-probe', async (event, p) => {
   const base = brainBaseOf(p);
   if (!base) return { ok: false, error: '未配置地址', ms: 0 };
   const r = await brainHttp(base, '/models', { timeoutMs: Number(p && p.ms) || 2500 });
   if (r.error) return { ok: false, error: r.error, ms: r.ms };
   if (!r.ok) return { ok: false, status: r.status, error: ((r.json || {}).error || {}).message || ('HTTP ' + r.status), ms: r.ms };
-  return { ok: true, status: r.status, models: (((r.json || {}).data) || []).map((m) => m && m.id).filter(Boolean), ms: r.ms };
+  let models = brainModelIds(r.json);
+  // 有的 Ollama 在没有读到模型目录时把 data 设成 null；原生 /api/tags 才是安装列表。
+  if (!models.length) {
+    const origin = base.replace(/\/v1$/i, '');
+    const tags = await brainHttp(origin, '/api/tags', { timeoutMs: Number(p && p.ms) || 2500 });
+    if (tags.ok) models = brainModelIds(tags.json);
+  }
+  return { ok: true, status: r.status, models, ms: r.ms };
 });
 ipcMain.handle('brain-chat', async (event, p) => {
   const base = brainBaseOf(p);
@@ -1854,7 +2047,7 @@ ipcMain.handle('memory-vector-clear', async () => {
 ipcMain.on('account-id-sync', (event) => { event.returnValue = currentAccountId(); });
 
 // Permissions inside provider sessions (clipboard paste of images, media, notifications).
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // 移除默认菜单：避免用户版仍能用 Ctrl+R / Ctrl+Shift+I 等菜单快捷键。
   // 开发版的快捷键由 dev-reload.js 按开发视图状态自行注册。
   try { Menu.setApplicationMenu(null); } catch (_) {}
@@ -2057,6 +2250,7 @@ app.whenReady().then(() => {
     });
     if (r.canceled || !r.filePath) return { ok: false };
     fs.writeFileSync(r.filePath, Buffer.from(String(dataUrl || '').split(',')[1] || '', 'base64'));
+    try { fileStore.put({ name: defaultName || 'polychat-回复.png', dataUrl, origin: 'site-artifact' }); } catch (_) {}
     return { ok: true, path: r.filePath };
   });
   ipcMain.handle('clipboard-image-size', () => require('electron').clipboard.readImage().getSize());
@@ -2080,9 +2274,11 @@ app.whenReady().then(() => {
   });
 
   /* ---- 持久化档案 IPC ---- */
-  ipcMain.on('profile-load-sync', (event) => { event.returnValue = vaultRead(profileFile()); });
+  // 测试隔离：POLYCHAT_TEST_NO_VAULT=1 时不从加密档案回填，避免 CDP 还原被 vault 覆盖
+  ipcMain.on('profile-load-sync', (event) => { event.returnValue = process.env.POLYCHAT_TEST_NO_VAULT === '1' ? null : vaultRead(profileFile()); });
   ipcMain.handle('profile-save', (event, payload) => {
     try {
+      if (payload && payload.accountId && payload.accountId !== currentAccountId()) return { ok: false, error: '账号已切换，已丢弃过期保存' };
       const stamped = { ...payload, account: currentStamp() };
       vaultWrite(profileFile(), stamped);
       return { ok: true, path: profileFile(), savedAt: payload && payload.savedAt };
@@ -2126,6 +2322,8 @@ app.whenReady().then(() => {
 
   // 011 S2：先把旧根 profile.vault / profile-<sub>.vault 迁入账号目录，再创建窗口。
   migrateLegacyProfile();
+  if (identityAccountId() !== 'local') await claimGuestWorkspace(identityAccountId());
+  loadHarnessRoot();
   createWindow();
   if (devReload) devReload.start();
   // MCP/供给任一处于开启态，启动即恢复监听（端口候选重探）

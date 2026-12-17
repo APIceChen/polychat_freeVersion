@@ -1,6 +1,6 @@
 # 05 · Qwen4-35B 本地部署（Strata）+ 聚言 / Hermes / OpenCode 对接（含 Open WebUI）
 
-> 前置：Windows x64 · NVIDIA 显卡（本机 RTX 5060 8GB）· 已按 [02 · Ollama](02-ollama.md) 装好 Ollama。
+> 前置：Windows x64 · NVIDIA 显卡（本机 RTX 5060 8GB）· 独立运行 Strata 无需安装 Ollama。若需切换模型，可另看 [02 · Ollama](02-ollama.md)。
 > 本篇记录 **Qwen4-35B-A3B Compact** 的安装、启动、测速与三平台对接；实测引擎 **Strata 0.2.28** + **q4-lite 0.1.75.1**。
 > 本机实测：24GB 内存、8GB 显存、MTP 关闭时 decode 约 **19.4 tok/s**，prefill 约 35–38 tok/s（8K 基准；当前可用 128K，但提示越长预填越慢）。参考视频的 70–80 tok/s 是 32GB 内存 + 专用推理机的结果，本机不能按同速预期。
 
@@ -58,7 +58,7 @@ strata update --check
 本机把模型放在：
 
 ```text
-D:\北京象新力项目\个人文档\创意开发\polychat\models\qwen4
+D:\Projects\polychat\models\qwen4
 ```
 
 需要四个部分：
@@ -86,18 +86,18 @@ PLE open: DirectFile: cannot open ...\Qwen4-35B-A3B-PLE-Q4.gguf (error 3)
 
 ```powershell
 New-Item -ItemType Junction -Path D:\polychat-models `
-  -Target "D:\北京象新力项目\个人文档\创意开发\polychat\models"
+  -Target "D:\Projects\polychat\models"
 ```
 
 之后启动命令统一使用 `D:\polychat-models\qwen4`。如果项目目录移动，重建这个联接即可。
 
 ### 2.2 手动下载（可选）
 
-官方下载受网络影响时，可用 HF 镜像逐个拉取；支持断点续传：
+官方下载受网络影响时，可按下例使用可信镜像逐个拉取，支持断点续传。下载后对照官方校验值验证文件：
 
 ```bash
-BASE="http://hf-mirror.com/strata-engine/Qwen4-35B-A3B-Strata/resolve/main"
-cd "/d/北京象新力项目/个人文档/创意开发/polychat/models/qwen4"
+BASE="https://hf-mirror.com/strata-engine/Qwen4-35B-A3B-Strata/resolve/main"
+cd "/d/Projects/polychat/models/qwen4"
 curl -L -C - -o Qwen4-35B-A3B-Compact.strata  "$BASE/Qwen4-35B-A3B-Compact.strata"
 curl -L -C - -o Qwen4-35B-A3B-PLE-Q4.gguf    "$BASE/Qwen4-35B-A3B-PLE-Q4.gguf"
 curl -L -C - -o Qwen4-35B-A3B-MTP.strata     "$BASE/Qwen4-35B-A3B-MTP.strata"
@@ -198,7 +198,7 @@ nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
 
 ![聚言本地生态：Strata 服务 + Qwen4 35B 预设](img/polychat-acct-qwen4.png)
 
-> 该预设来自本次代码更新；聚言窗口按 `Ctrl+R` 重载或重启后出现。
+> 以下按当前源码的本地生态卡说明；安装版界面可能不同，见[版本差异](../releases/unreleased.md)。
 
 1. 打开 `账号与同步 → 本地生态`，先在 Strata 行点启动；预设卡下方应显示「引擎运行中」。
 2. 在同一张卡下方点 `Qwen4 35B`（MoE · Strata 本地 · 需 8080 服务）。

@@ -1,5 +1,7 @@
 # 02 · 网页端访问本地数据：B/S、C/S 与 PolyChat 的路线选择
 
+> **架构提案**。浏览器 Agent 网关、配对和能力授权是设计目标，不是可用接口。当前本机工具边界见[开发指南](../development/harness-brain-backend.md)。
+
 > 结论先行：**网页不是“没有权限”，而是权限由浏览器沙箱按源（origin）授予，网页永远拿不到原生进程那种任意文件/命令权限。**
 > B/S 与 C/S 的根本差异不在 HTTP 或界面技术，而在**能力由谁持有**：浏览器标签页持有的是受控的 Web 能力；安装型客户端持有的是当前操作系统用户的原生权限。
 > PolyChat 现在是 C/S（Electron）＋本机 HTTP 网关（MCP/OpenAI 供给）的混合形态；要让浏览器页面安全访问本地数据，正确路线是**新增受控的本机 Agent 网关**，不是放宽 MCP 或关闭浏览器安全策略。
@@ -141,10 +143,10 @@ for await (const [name, handle] of dir.entries()) { ... }
 
 关键代码事实：
 
-- 主窗口 `win.loadFile(src/index.html)`，页面运行在 `file://`；`contextIsolation:true`、`nodeIntegration:false`、`webviewTag:true`（`main.js:475-486`）。
+- 主窗口 `win.loadFile(src/index.html)`，页面运行在 `file://`；`contextIsolation:true`、`nodeIntegration:false`、`webviewTag:true`（`main.js`）。
 - `preload.js` 只暴露白名单 API：`profile*`、`harness.*`、`brain*`、`mcp*` 等；没有把 `fs` 或 `child_process` 暴露给页面。
-- Harness 的真实文件/命令能力在主进程：`safePath()`、`harness-read/write/exec`、命令白名单（`main.js:341-470`）。
-- MCP 服务只监听 `127.0.0.1`，用 Bearer 令牌鉴权（`main.js:785`），工具执行再转给渲染进程（只有渲染进程能触达 webview）。
+- Harness 的真实文件/命令能力在主进程：`safePath()`、`harness-read/write/exec`、命令白名单（`main.js`）。
+- MCP 服务只监听 `127.0.0.1`，用 Bearer 令牌鉴权（`main.js`），工具执行再转给渲染进程（只有渲染进程能触达 webview）。
 
 ### 4.2 两个已经踩过的坑
 
@@ -152,7 +154,7 @@ for await (const [name, handle] of dir.entries()) { ... }
    代码注释写得很清楚：
 
    ```js
-   // main.js:907
+   // main.js
    // FR-3：主进程代理模型后端请求——渲染进程（file://）直连 127.0.0.1
    // 会被 Chromium 私网访问策略拦截
    ```
@@ -160,7 +162,7 @@ for await (const [name, handle] of dir.entries()) { ... }
    所以本地大脑请求走 `window.polychat.brainChat` → 主进程代理，而不是渲染进程 `fetch`。
 
 2. **MCP 端点不是浏览器友好的。**
-   `mcpHttp()` 只处理 `/mcp`、`/v1/models`、`/v1/chat/completions` 的 POST/GET，没有 `OPTIONS` 分支，也没有 `Access-Control-Allow-*` 响应头（`main.js:775-825`）。
+   `mcpHttp()` 只处理 `/mcp`、`/v1/models`、`/v1/chat/completions` 的 POST/GET，没有 `OPTIONS` 分支，也没有 `Access-Control-Allow-*` 响应头（`main.js`）。
    浏览器从另一个 origin 调用时，带 `Authorization` 的请求会先发 `OPTIONS` 预检；预检失败，真正的请求不会发出。
 
    当前 MCP 的消费者是 Hermes/OpenCode 这类原生客户端，不需要 CORS；这不代表它可以被浏览器页面直接复用。
@@ -223,7 +225,7 @@ PolyChat 已有 `sys.info` / `fs.*` / `shell.exec` 与批准闸门，可以把�
 - **混合内容**：HTTPS 页面访问 `http://127.0.0.1` 在部分浏览器会被拦；优先本机 HTTPS，或使用扩展/Native Messaging。
 - **DNS rebinding / CSRF**：校验 `Host` 必须是 `127.0.0.1`/`localhost`；校验 `Origin`；不要用 URL 参数传令牌；Cookie 模式加 `SameSite` 与 CSRF token。
 - **令牌存储**：不要写进 `localStorage` 长期保存；短期令牌放内存，刷新需重新配对。
-- **路径安全**：网关必须用 `realpath` 解析后判断是否仍在工作区，防止符号链接/junction 逃逸；PolyChat 当前 `safePath()` 是词法前缀检查（`main.js:368-372`），对 junction 不够，浏览器暴露前必须补强。
+- **路径安全**：网关必须用 `realpath` 解析后判断是否仍在工作区，防止符号链接/junction 逃逸；PolyChat 当前 `safePath()` 是词法前缀检查（`main.js`），对 junction 不够，浏览器暴露前必须补强。
 - **命令安全**：白名单 + 禁止串联符只是第一层；`node script.js` 仍可在脚本里做任意事，因此执行必须默认批准，并限制工作目录、超时、输出大小。
 
 ### 5.4 不推荐的方案

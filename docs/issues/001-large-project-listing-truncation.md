@@ -1,5 +1,7 @@
 # 001 · 超大项目目录列举的截断与上下文挤压
 
+> 复盘对应当时的长列表场景。现行请求边界见[工具调用契约](../development/integrate-openai-endpoint.md)。
+
 - 日期：2026-12-12
 - 状态：**用户请求被挤掉的问题已修复**；**列表类工具结果的语义压缩待优化**
 - 场景：OpenCode 1.19.6 + `polychat/polychat-web` + 真实网页站（DeepSeek）；任务为「读取一下工具区内的文件」
@@ -163,5 +165,5 @@ tool_parse=failed  tool_repair=0
   - `supplyToolRepairPrompt`：修复提示词
   - `supplyParseToolReply`：协议解析
 - `test/cdp-test68-supply-tools.mjs`：工具调用回归；J 段覆盖超长工具结果，K 段覆盖 content-only 标记
-- `docs/integrate-openai-endpoint.md`：工具轮预算与截断语义
+- `docs/development/integrate-openai-endpoint.md`：工具轮预算与截断语义
 - `docs/todo/032-supply-tool-calling.md`：原始设计与补丁记录

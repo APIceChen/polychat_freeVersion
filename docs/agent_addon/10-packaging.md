@@ -1,5 +1,7 @@
 # 10 · Windows 打包、asarUnpack 与安装包
 
+> **历史构建记录**。旧包验证不等于当前工作区通过。当前 `build.files` 对 FileStore 的漏选风险及核验范围见[测试说明](../development/testing.md)。
+
 > 状态：目录包与 NSIS 安装包已构建并验证 LanceDB 原生模块；应用图标已接入（多尺寸 ICO + 顶栏/关于 UI）；v1.0.1 已发布并完成 1.0.0 → 1.0.1 在线更新实测；代码签名暂缓，卸载/重装保留数据与旧版回滚仍待完成。日期：2026-12-10。
 > 关联：`package.json` · `docs/todo/011-lancedb-multitenant-vector.md` · `docs/agent_addon/06-lancedb-vector-store.md`
 
@@ -7,7 +9,7 @@
 
 ```bash
 npm run pack:dir   # 目录包：dist/win-unpacked
-npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
+npm run dist:win   # NSIS 安装包：dist/polychat-setup-<version>.exe
 ```
 
 源码与安装版分离启动：
@@ -21,14 +23,9 @@ npm run dist:win   # NSIS 安装包：dist/聚言 PolyChat Setup <version>.exe
 
 开发热刷新（仅源码运行，`dev-reload.js` 不进安装包）：保存 `src/` 下代码自动重载窗口；`Ctrl+R`/`F5` 重载，`Ctrl+Shift+R` 重启，`Ctrl+Shift+I` 开发者工具。改 `main.js`/`preload.js` 只提示重启，不自动打断。
 
-开发版界面按「源码运行 + 已登录 + 当前开发视图」启用：切到用户版、退出登录（游客）或正式安装包都不显示开发视图/开发工具卡，不启用原始 HTML 右键、关于页开发信息、内部调试面与热刷新快捷键。源码里可用 `POLYCHAT_EDITION=user` 模拟用户版做回归。为避免用户版仍能用菜单快捷键，主进程启动时移除了 Electron 默认菜单（复制粘贴等仍由 Chromium 处理）。
+开发版界面按「源码运行 + 已登录 + 当前开发视图」启用：切到用户版、退出登录（游客）或正式安装包都不显示开发视图/开发工具卡，不启用原始 HTML 右键、关于页开发信息与热刷新快捷键。`PolyChatDebug` 仅按构建条件挂载。源码里可用 `POLYCHAT_EDITION=user` 模拟用户版做回归。为避免用户版仍能用菜单快捷键，主进程启动时移除了 Electron 默认菜单（复制粘贴等仍由 Chromium 处理）。
 
-清理临时构建产物（或双击 `清理临时打包文件.bat`）：
-
-```bash
-rm -rf build-gh-* build-out* build-installer* dist
-rm -rf test/.tmp-* test/.pre-*.json test/shots
-```
+清理前先检查 `clean-builds.ps1` 的目标和文件归属。构建目录可能含需保留的旧包，`test/.pre-*` 可能是用户数据快照，不能按通配符直接删除。
 
 若 Windows 提示 `app.asar` 被占用，通常是编辑器/索引器仍持有句柄；完全退出 Qoder 后重试即可。
 
@@ -50,7 +47,7 @@ rm -rf test/.tmp-* test/.pre-*.json test/shots
     ],
     "npmRebuild": false,
     "electronDist": "node_modules/electron/dist",
-    "files": ["main.js", "preload.js", "package.json", "src/**/*", "node_modules/**/*",
+    "files": ["main.js", "preload.js", "local-services.js", "client-token-sync.js", "package.json", "src/**/*", "node_modules/**/*",
       "!models/**", "!test/**", "!test-external/**", "!docs/**", "!dist/**"],
     "win": {
       "target": [{ "target": "dir", "arch": ["x64"] }],

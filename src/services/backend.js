@@ -134,26 +134,43 @@
     const host = (cfg.baseURL || '').replace(/^https?:\/\//i, '').replace(/\/v1\/?$/i, '');
     const pill = $('#brainPill');
     if (pill) {
-      pill.textContent = cfg.mode === 'openai' ? 'AI · ' + (cfg.model || '未指定模型') : '网页协议';
+      pill.textContent = cfg.mode === 'openai' ? '本地 · ' + (cfg.model || '未指定模型') : '网页站点';
       pill.className = 'pill ' + (cfg.mode === 'openai' ? 'ok' : 'info');
     }
-    const chipLab = $('#brainChipLabel'); if (chipLab) chipLab.textContent = cfg.mode === 'openai' ? (cfg.model || '未指定模型') : '网页协议';
+    const chipLab = $('#brainChipLabel'); if (chipLab) chipLab.textContent = cfg.mode === 'openai' ? (cfg.model || '未指定模型') : '网页站点';
     const chip = $('#brainChip'); if (chip) {
-      chip.title = '当前 Harness 推理后端：' + (cfg.mode === 'openai' ? 'OpenAI 兼容（' + (brainNormBase(cfg.baseURL) || '未配置地址') + '）' : '免费网页站点（协议模式）') + '。点击配置。';
+      chip.title = '当前 Harness 推理后端：' + (cfg.mode === 'openai' ? 'OpenAI 兼容（' + (brainNormBase(cfg.baseURL) || '未配置地址') + '）' : '免费网页站点（协议模式）') + '。执行分级：网页=站点容器执行+Harness 下载；本地=批准制受限沙箱（L0+闸门，目标 L1）。点击配置。';
     }
     const brief = $('#acctBrainBrief');
-    if (brief) brief.textContent = cfg.mode === 'openai' ? (/127\.0\.0\.1:11434/.test(host) ? '本地 Ollama' : (host || '未配置地址')) : '网页协议 · 免费站点池';
+    if (brief) brief.textContent = cfg.mode === 'openai' ? (/127\.0\.0\.1:11434/.test(host) ? '本地 Ollama' : (host || '未配置地址')) : '免费网页站点';
+    const lead = $('#brainLead');
+    if (lead) lead.textContent = cfg.mode === 'openai'
+      ? '当前走本地或兼容接口。这一轮连不上时，会改回已加入的免费网页站点。'
+      : '当前用已加入的免费网页站点当大脑。站点按文字约定回一段 JSON，不读取本地模型。';
     const now = $('#brainNowText');
-    if (now) now.textContent = cfg.mode === 'openai' ? ('当前：OpenAI 兼容 · ' + (cfg.model || '未指定模型') + (host ? ' @ ' + host : '')) : '当前：网页协议（免费站点池）';
+    if (now) now.textContent = cfg.mode === 'openai'
+      ? ('当前：本地模型' + (cfg.model ? ' · ' + cfg.model : ' · 未指定模型') + (host ? ' @ ' + host : ''))
+      : '当前：免费网页站点。上面的本地模型卡未启用。';
+    const local = $('#brainLocal');
+    if (local) local.hidden = cfg.mode !== 'openai';
+    const cap = $('#brainLocalCap');
+    if (cap) cap.textContent = '点一张卡选用本地模型。引擎未启动时，这一轮会改回免费网页站点。';
+    const testBtn = $('#brainTest');
+    if (testBtn) testBtn.hidden = cfg.mode !== 'openai';
     const prO = brainProbeCache && brainProbeCache.ollama;
     const dot = $('#brainDotOllama');
     if (dot) {
+      dot.hidden = cfg.mode !== 'openai';
       dot.className = 'brain-dot' + (prO ? (prO.ok ? ' ok' : ' bad') : '');
       dot.title = prO ? ('Ollama' + (prO.ok ? ' 可用（' + prO.ms + 'ms' + ((prO.models || []).length ? ' · ' + (prO.models || []).slice(0, 3).join(', ') : '') + '）' : ' 不可用：' + (prO.error || ('HTTP ' + prO.status)))) : 'Ollama 未探测';
     }
+    if (cfg.mode !== 'openai') {
+      const stale = $('#brainTestRes');
+      if (stale) { stale.textContent = ''; stale.className = 'brain-test-res'; }
+    }
     setAcctStat('acctStatOllama', prO ? (prO.ok ? 'on' : 'off') : '', prO ? (prO.ok ? '已连接' : '未连接') : '未检测', 'Ollama · ' + (prO ? prO.port : BRAIN_PROBE_PORT.ollama));
     const localBrain = cfg.mode === 'openai' && /127\.0\.0\.1:11434/.test(host);
-    setAcctStat('acctStatBrain', localBrain ? (prO && prO.ok ? 'on' : 'off') : '', cfg.mode === 'openai' ? (cfg.model || '未指定模型') : '网页协议', cfg.mode === 'openai' ? (host || '未配置地址') : '免费站点池');
+    setAcctStat('acctStatBrain', localBrain ? (prO && prO.ok ? 'on' : 'off') : '', cfg.mode === 'openai' ? (cfg.model || '未指定模型') : '网页站点', cfg.mode === 'openai' ? (host || '未配置地址') : '已加入的站点');
     // 本地大脑独立窗口 / 链接窗口大脑卡同步刷新（brainwin.js 可能尚未加载，运行时再补）
     if (typeof paintBrainWindow === 'function') paintBrainWindow();
     if (typeof renderBrainCardNow === 'function') renderBrainCardNow();
@@ -193,6 +210,10 @@
     $('#brainTest').addEventListener('click', async () => {
       const res = $('#brainTestRes');
       const cfg = brainCfg();
+      if (cfg.mode !== 'openai') {
+        if (res) { res.textContent = '免费网页站点不探测本地地址。点模型卡才会改用本地模型。'; res.className = 'brain-test-res'; }
+        return;
+      }
       if (!cfg.baseURL) {
         if (res) { res.textContent = '未配置基地址'; res.className = 'brain-test-res bad'; }
         toast('先在高级里填基地址，或点上方本机基座预设', 'warn');
@@ -203,7 +224,10 @@
       if (r.ok) {
         const ms = (r.models || []);
         if (res) {
-          res.textContent = '已连接 · ' + (ms.length ? ms.slice(0, 3).join(', ') : '模型列表为空') + ' · ' + r.ms + 'ms';
+          const empty = /127\.0\.0\.1:11434/.test(brainNormBase(cfg.baseURL))
+            ? '模型列表为空。托盘启动的 Ollama 可能没用自动检测到的目录，先在上方停止再启动'
+            : '模型列表为空';
+          res.textContent = '已连接 · ' + (ms.length ? ms.slice(0, 3).join(', ') : empty) + ' · ' + r.ms + 'ms';
           res.className = 'brain-test-res ok';
         }
         if (cfg.mode === 'openai') setAcctStat('acctStatBrain', 'on', cfg.model || '已连接', 'OpenAI 兼容 · ' + r.ms + 'ms');

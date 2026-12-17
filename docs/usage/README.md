@@ -1,8 +1,10 @@
 # 聚言 PolyChat 使用文档
 
-> 免费 Web 端 AI 聚合对话台 · 无需 API Key · 本机运行
-> 本目录文档面向**人类读者与 AI 审阅者**：每篇按「前置 → 步骤 → 验证 → 常见坑」组织，截图与文字一一对应。
-> 文档版本：2026-12-08 · 实测环境：Windows 11 (x64) · Electron 45.6.1（Node 24.23.0）· Hermes 0.19.0 · OpenCode 1.19.6 · Ollama 0.33.3 · Open WebUI 0.13.5 · Strata 0.2.28（q4-lite 0.1.75.1）
+[文档导航](../README.md) · [开发指南](../development/README.md) · [版本差异](../../CHANGELOG.md)
+
+本文面向使用者。网页聚合不要求自备模型 API Key；接入外部客户端要用本机令牌，自选远程后端可能收费。以下操作按当前源码说明，**本地生态、供给工具调用等尚未计入 1.0.1**，详见 [Unreleased](../releases/unreleased.md)。
+
+> 历史示例环境（不是最低要求，也不代表本次逐项复测）：Windows 11 (x64) · Electron 45.6.1（Node 24.23.0）· Hermes 0.19.0 · OpenCode 1.19.6 · Ollama 0.33.3 · Open WebUI 0.13.5 · Strata 0.2.28（q4-lite 0.1.75.1）
 
 ## 聚言是什么
 
@@ -15,7 +17,7 @@
 | MCP Server | `http://127.0.0.1:17322/mcp` | Streamable HTTP（2026-07-28 无状态 + 旧 `initialize` 兼容） | 让 Hermes / OpenCode / 任意 MCP 客户端调用聚言的问答、生图、记忆工具 |
 | OpenAI 兼容端点 | `http://127.0.0.1:17322/v1` | OpenAI Chat Completions（含 SSE 流式） | 让任意 OpenAI 兼容客户端把"免费网页模型池"当成一个模型（`polychat-web`）使用 |
 
-两个接口**共用同一枚 Bearer 令牌**，令牌只在本机生成与校验，不出本机。
+两个接口独立开关，**共用一个端口与一枚 Bearer 令牌**。下文的 `17322` 是示例；被占用时会顺延到 `17326`，请复制当前实例显示的地址，并同步修改客户端配置。只把令牌交给可信客户端。
 
 > 另外，Qwen4-35B 由独立的 Strata 服务提供，地址是 `http://127.0.0.1:8080/v1`，模型名 `qwen4-35b-a3b-custom-qwen4-compact`；它不是聚言 `/v1` 的一部分，也不占聚言令牌。安装与启动见 [05](05-qwen4-strata.md)。
 
@@ -30,7 +32,7 @@
 | [05-qwen4-strata.md](05-qwen4-strata.md) | **Qwen4-35B 本地部署**：Strata / q4-lite 安装、Compact + PLE + MTP 模型文件、项目内路径与 ASCII 联接、8K 启动与测速、暂停释放显存、聚言 / Hermes / OpenCode / Open WebUI 对接、24GB 内存下的降级与常见坑 | 想在 8GB 显存上跑 35B MoE 的用户 |
 | [06-memory.md](06-memory.md) | **记忆库使用指南**：新建/编辑/搜索、会话关联、自动关联逐条/批量选择、导入导出/重复整理/孤儿修复、三种注入方式、回复卡存入记忆库、向量检索与 8GB 模型选择、MCP 记忆工具、数据与隐私 | 所有使用记忆库的用户 |
 
-截图索引（均位于 [img/](img/)，已脱敏：令牌、账号邮箱等一律掩码）：
+截图索引（位于 `img/`，界面以实际构建为准）：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -70,24 +72,24 @@
 
 ## 十分钟上手路径
 
-1. 启动聚言，在「链接窗口」里登录并接入 1–2 个免费站点 → [01 · 基本使用](01-polychat.md#基本使用)。
-2. 在聚合对话里发一句话，确认多站回复入列 → [01 · 验证](01-polychat.md#验证).
+1. 启动聚言，在「链接窗口」里只选 `demo` 演示站点，无需登录；确认可以发送后再按需接入获准使用的站点 → [01 · 基本使用](01-polychat.md#基本使用)。
+2. 在聚合对话里发一句话，确认所选站点的回复卡出现 → [01 · 基本使用](01-polychat.md#基本使用).
 3. 把结论/偏好写入记忆库，按需开启向量检索；回复卡书签可把本轮问答存入记忆库 → [06](06-memory.md).
 4. 打开「账号与同步 → 本机服务」，复制端点与令牌 → [01 · 作为 MCP 使用](01-polychat.md#作为-mcp-server-使用重点).
 5. 想完全离线 / 不消耗网页额度：装 Ollama 并拉取两套基座（Qwen3 8B 主力对话、Qwen2.5-Coder 7B 写代码）→ [02](02-ollama.md)；配好后可直接用「本地大脑」标签对话，零站点发送也会自动交给它 → [01 · 本地大脑](01-polychat.md#本地大脑独立窗口--harness-后端)。
 6. 把聚言挂进 Hermes 或 OpenCode → [03](03-hermes-opencode.md).
 7. 可选：在 8GB 显存上跑 Qwen4-35B MoE → [05](05-qwen4-strata.md)；先停 Ollama 8B，再启动 Strata，模型名 `qwen4-35b-a3b-custom-qwen4-compact`。
-8. 所有平台一起跑：双击仓库根目录 `启动本地服务.bat`，然后打开 Ollama 图形界面 <http://127.0.0.1:3000>、Hermes <http://127.0.0.1:9119>、OpenCode <http://127.0.0.1:41730>；Open WebUI 的模型下拉默认有 `polychat-web` 与本地 Ollama 模型，Qwen4 启动后还会多出 `qwen4-35b-a3b-custom-qwen4-compact`。缺失时按 [04 · §7.3](04-local-models.md#73-模型来源与-polychat-web-缺失排查) 排查。
+8. 源码用户可选 `启动本地服务.bat`（另需启动聚言；脚本包含 Open WebUI，而界面「全部启动」不含），然后打开 Ollama 图形界面 <http://127.0.0.1:3000>、Hermes <http://127.0.0.1:9119>、OpenCode <http://127.0.0.1:41730>；Open WebUI 的模型下拉默认有 `polychat-web` 与本地 Ollama 模型，Qwen4 启动后还会多出 `qwen4-35b-a3b-custom-qwen4-compact`。缺失时按 [04 · §7.3](04-local-models.md#73-模型来源与-polychat-web-缺失排查) 排查。
 
 ## 全局安全约定（所有文档通用）
 
-- **真实发送警告**：聚言的 `polychat-web` 模型与 `aggregate_ask` / `site_image_gen` 工具会**真实发送**到已接入的免费网页端站点，消耗该站点当日额度并可能触发风控。演练 / 测试请只使用 `demo`（演示站点）或 Ollama 本地模型；`site_status`、`memory_search`、`memory_write` 不发送任何站点请求，可放心调用。
-- **本地显存冲突**：Qwen4-35B（Strata 8080）与 Ollama 8B / Coder 7B 不能同时驻留。启动 Qwen4 前先 `ollama stop`（或让 `ollama ps` 为空）；切回 Ollama 前先 `strata launch --stop`。详见 [05](05-qwen4-strata.md)。
+- **真实发送警告**：聚言的 `polychat-web` 模型与 `aggregate_ask` / `site_image_gen` 工具会**真实发送**到已接入的免费网页端站点，消耗该站点当日额度并可能触发风控。演练供给时请只接入 `demo`（演示站点）；选择 Ollama 作大脑不会把 `polychat-web` 改成本地模型。`site_status` 不发起问答；`memory_search` 可读本机记忆，`memory_write` 会持久写入，开启向量时还可能调用配置的嵌入服务。
+- **本地显存冲突**：在示例的 8GB 显卡上，Qwen4-35B（Strata 8080）与 Ollama 8B / Coder 7B 不能同时驻留。启动 Qwen4 前先 `ollama stop`（或让 `ollama ps` 为空）；切回 Ollama 前先 `strata launch --stop`。详见 [05](05-qwen4-strata.md)。
 - **令牌即钥匙**：MCP / `/v1` 的 Bearer 令牌等同于本机模型池的使用权。配置示例中一律写作 `<你的令牌>`；复制真实令牌后勿粘贴到公开仓库、聊天群或截图。
-- **轮换即重启**：在聚言里轮换令牌后，所有已配置的客户端（Hermes / OpenCode / Open WebUI / curl 脚本）都需更新令牌并**重启进程**才生效——都不热加载配置。OpenCode 的 `/v1` `apiKey` 与 MCP header 是两处独立校验，只改一处会单边 401；改完两处仍 401，通常就是旧进程没结束。Open WebUI 的 Key 还存在 `webui.db` 里，需在管理设置或数据库中更新，光改启动环境变量不够。流程与进程核对见 [03 · 令牌轮换](03-hermes-opencode.md#4-令牌轮换与客户端重启).
+- **轮换即重启**：在聚言里轮换令牌后，更新各客户端的令牌并重启仍缓存旧配置的常驻服务；一次性命令下次调用时使用新值。OpenCode 的 `/v1` `apiKey` 与 MCP header 是两处独立校验，只改一处会单边 401；改完两处仍 401，通常就是旧进程没结束。Open WebUI 的 Key 还存在 `webui.db` 里，需在管理设置或数据库中更新，光改启动环境变量不够。流程与进程核对见 [03 · 令牌轮换](03-hermes-opencode.md#4--令牌轮换与客户端重启).
 - **禁言遵守**：站点横幅出现禁言 / 限制提示时，聚言会硬拦截该站发送并记录取证画像；请勿绕过。
-- 本文档所有命令均在 **Git Bash / PowerShell** 下实测；路径中的 `<用户>` 请替换为本机用户名。
+- 按代码块注明的 shell 运行；路径中的 `<用户>` 请替换为本机用户名。
+
 ## 相关开发文档
 
-- [Agent 扩展：记忆库与本地数据访问](../agent_addon/README.md)
-- [Qoder RAG：本地部署经验底稿](../qoder_rag/README.md)
+实现、测试和旧资料分别见[开发指南](../development/README.md)与[资料清单](../README.md#历史与本地资料清单)。

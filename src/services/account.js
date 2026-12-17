@@ -31,7 +31,7 @@
     if ($('#acctIdName')) $('#acctIdName').textContent = linked ? (st.name || st.sub || '已登录用户') : '游客模式';
     if ($('#acctIdSub')) $('#acctIdSub').textContent = linked
       ? (st.issuer || '') + (st.sub ? ' · ' + st.sub : '') + (st.expiresAt ? ' · 令牌至 ' + fmtTime(st.expiresAt) : '')
-      : '未登录 · 本机功能全部可用；登录后可云备份';
+      : '未登录 · 游客工作区；登录后进入该账号自己的工作区';
     const pill = $('#acctIdPill');
     if (pill) { pill.textContent = linked ? '已登录' : '游客'; pill.className = 'pill ' + (linked ? 'ok' : 'idle'); }
     if ($('#acctLogin')) $('#acctLogin').hidden = linked;
@@ -39,7 +39,7 @@
     if ($('#acctGuestNote')) $('#acctGuestNote').hidden = linked;
     const scr = $('#acctScrim');
     if (scr) scr.dataset.auth = linked ? 'in' : 'guest';
-    if ($('#acctAcctBrief')) $('#acctAcctBrief').textContent = linked ? '已登录 · Gitea 云备份可用' : '游客 · 本机档案 · 登录后云备份';
+    if ($('#acctAcctBrief')) $('#acctAcctBrief').textContent = linked ? ('已登录 · ' + ((st.userKind || 'gitea') === 'github' ? 'GitHub' : ((st.userKind || 'gitea') === 'gitea' ? 'Gitea' : (st.userKind || '账号'))) + ' 工作区') : '游客工作区 · 可登录 GitHub / GitLab / Gitea';
     const acctBtn = $('#acctBtn');
     if (acctBtn) acctBtn.title = linked ? '账号与同步：已登录 ' + (st.name || st.sub || '') : '账号与同步：游客模式（点击登录/设置）';
   }
@@ -72,7 +72,7 @@
       $('#oauthUnlink').hidden = false;
       $('#oauthRefresh').hidden = !st.hasRefresh;
     } else {
-      box.innerHTML = '<span class="pill warn">未关联</span> 配置与历史仍由本机加密档案保存；关联 Gitea 后以你的站点身份标记这份档案。';
+      box.innerHTML = '<span class="pill warn">未关联</span> 当前是游客工作区。登录后换成该账号自己的配置、历史和记忆；GitHub 与 Gitea 还能备份到私有仓库。';
       $('#oauthLink').textContent = '关联账号';
       $('#oauthUnlink').hidden = true;
       $('#oauthRefresh').hidden = true;
@@ -86,28 +86,34 @@
     $('#recStampPill').className = 'pill ' + (acc ? 'ok' : 'idle');
     $('#recOwner').innerHTML = acc
       ? '<span class="rec-dot"></span><div class="rec-owner-text"><b>' + esc(acc.name || acc.sub) + '</b>' +
-        '<span class="mono">' + esc(acc.sub) + ' · ' + esc(acc.issuer) + '</span></div>' +
-        '<span class="rec-owner-note">本机游客档案的署名身份；数据仍在本机</span>'
-      : '<span class="rec-dot off"></span><div class="rec-owner-text"><b>未关联 · 本机游客档案</b>' +
-        '<span>关联 Gitea 后只更新身份署名，不切换数据目录、不影响本地记忆与 MCP 令牌。</span></div>';
+        '<span class="mono">' + esc(acc.sub) + ' · ' + esc(acc.issuer) + '</span></div>'
+      : '<span class="rec-dot off"></span><div class="rec-owner-text"><b>游客工作区</b>' +
+        '<span>登录后进入该账号自己的配置、历史和记忆。退出后回到游客工作区。</span></div>';
     const arcs = await window.polychat.profileArchives();
     $('#recArchives').innerHTML = arcs.length
-      ? '<div class="rec-arc-head">旧版本账号档案 · ' + arcs.length + '（兼容）</div>' + arcs.map((a) =>
+      ? '<div class="rec-arc-head">本机旧档案 · ' + arcs.length + '</div><p class="rec-arc-note">切换账号时留在这台电脑的副本，不会上传。</p>' + arcs.map((a) =>
         '<div class="rec-arc"><div class="rec-arc-text"><b>' + esc(a.name) + '</b><span class="mono">' + esc(a.sub) + '</span>' +
         '<span class="rec-arc-meta">' + fmtTime(a.savedAt) + ' · 站点 ' + a.joined + ' · 轮次 ' + a.history + '</span></div>' +
         '<button class="btn ghost small" data-restore="' + esc(a.sub) + '">恢复</button>' +
         '<button class="btn ghost small danger" data-delarc="' + esc(a.sub) + '">删除</button></div>').join('')
       : '';
     const sy = await window.polychat.giteaSyncStatus();
+    const cloudName = sy.provider === 'github' ? 'GitHub' : (sy.provider === 'gitea' ? 'Gitea' : '云端');
     $('#giteaBackup').disabled = !sy.linked;
     $('#giteaRestore').disabled = !sy.linked;
+    $('#giteaBackup').textContent = '备份到 ' + cloudName;
+    $('#giteaRestore').textContent = '从 ' + cloudName + ' 恢复';
     $('#recSyncOpen').hidden = !sy.url;
-    $('#recSyncState').innerHTML = !sy.linked
-      ? '<span class="pill idle">云记录未启用</span> 关联后可把个人配置备份到你自己的 Gitea 私有仓库，跨设备恢复。'
+    $('#recSyncState').innerHTML = !sy.identity
+      ? '<span class="pill idle">云记录未启用</span> 用 GitHub 或 Gitea 登录后，可把这个工作区备份到你自己的私有仓库。'
+      : (!sy.linked
+        ? '<span class="pill idle">暂不能云备份</span> 当前是 ' + esc(sy.provider || '其他') + ' 身份。GitHub 与 Gitea 可以写入私有仓库。'
       : (sy.lastBackupAt
-        ? '<span class="pill ok">已备份</span> ' + fmtTime(sy.lastBackupAt) + ' · <span class="mono">' + esc(sy.owner + '/' + sy.repo) + '</span>' +
-          (sy.lastRestoreAt ? ' · 上次恢复 ' + fmtTime(sy.lastRestoreAt) : '')
-        : '<span class="pill warn">尚未备份</span> 本机档案已就绪；点「备份到 Gitea」在你的私有仓库生成云记录。');
+        ? '<div class="rec-sync-line"><span class="pill ok">' + (sy.encrypted ? '已加密' : '已备份') + '</span><span>' + fmtTime(sy.lastBackupAt) + '</span></div>' +
+          '<span class="rec-sync-detail">仓库里 1 个文件 <span class="mono">profile.json</span> · ' + esc((sy.owner || '') + '/' + (sy.repo || '')) + '</span>' +
+          (sy.encrypted && sy.kid ? '<span class="rec-sync-detail">解密密钥在本机 · <span class="mono">' + esc(sy.kid) + '</span></span>' : '') +
+          (sy.lastRestoreAt ? '<span class="rec-sync-detail">上次恢复 ' + fmtTime(sy.lastRestoreAt) + '</span>' : '')
+        : '<span class="pill warn">尚未备份</span> 本机工作区已就绪。备份前会先在本机加密并自己解开一次，通过后才上传。'));
   }
   function clearLocalAndReload(msg) {
     clearTimeout(vaultTimer);
@@ -134,16 +140,28 @@
     b.disabled = true; b.textContent = '备份中…';
     $('#recScopeWarn').hidden = true;
     const r = await window.polychat.giteaBackup(collectProfile());
-    b.disabled = false; b.textContent = '备份到 Gitea';
-    if (r.ok) { vaultMeta.savedAt = r.savedAt || Date.now(); paintSaveBadge(); toast('云记录已写入：' + r.owner + '/' + r.repo, 'ok'); }
+    b.disabled = false;
+    if (r.ok) { vaultMeta.savedAt = r.savedAt || Date.now(); paintSaveBadge(); toast((r.encrypted ? '已加密写入：' : '云记录已写入：') + r.owner + '/' + r.repo, 'ok'); }
     else if (r.status === 403 || /scope/i.test(r.error || '')) {
       $('#recScopeWarn').hidden = false;
       toast('令牌权限不足：需 repository 读写授权', 'warn');
     } else toast('备份失败：' + r.error, 'err');
     paintRecord();
   });
-  $('#oauthScopeUpgrade').addEventListener('click', () => {
+  $('#oauthScopeUpgrade').addEventListener('click', async () => {
     pendingBackupRetry = true;
+    const st = await window.polychat.oauthStatus();
+    if ((st && st.userKind) === 'github') {
+      const s = $('#loginScrim');
+      if (s) s.hidden = false;
+      $('#loginGithub').click();
+      return;
+    }
+    if ($('#oauthPreset').value !== 'gitea' && (st && st.userKind) !== 'gitea') {
+      pendingBackupRetry = false;
+      toast('仓库备份目前支持 GitHub 与 Gitea', 'warn');
+      return;
+    }
     $('#oauthScope').value = 'openid profile email read:repository write:repository';
     $('#oauthLink').click();
   });
@@ -151,8 +169,8 @@
     const b = $('#giteaRestore');
     b.disabled = true; b.textContent = '恢复中…';
     const r = await window.polychat.giteaRestore();
-    b.disabled = false; b.textContent = '从 Gitea 恢复';
-    if (r.ok) clearLocalAndReload('已从 Gitea 云记录恢复个人配置');
+    b.disabled = false;
+    if (r.ok) clearLocalAndReload(r.legacyPlain ? '已恢复旧的明文云记录。请再备份一次，用密文覆盖仓库' : '已从加密云记录恢复这个账号的工作区');
     else { toast('恢复失败：' + r.error, 'err'); paintRecord(); }
   });
   $('#recSyncOpen').addEventListener('click', async () => {
@@ -224,19 +242,21 @@
     clearTimeout(vaultTimer);
     window.polychat.profileSave(collectProfile()).then(() => window.polychat.restartApp());
   });
-  const GITEA_ISSUER = 'http://xxltech.pw:3000';
   function applyOAuthPreset(v) {
+    const p = (typeof OAUTH_PROVIDERS !== 'undefined' && OAUTH_PROVIDERS.find((x) => x.id === v)) || { id: v, issuer: '', scope: 'openid profile email', needsSecret: false, hint: '' };
     const custom = v === 'custom';
     $('#oauthAuthPathWrap').hidden = !custom;
     $('#oauthTokenPathWrap').hidden = !custom;
-    if (v === 'gitea') { $('#oauthIssuer').value = GITEA_ISSUER; $('#oauthScope').value = 'openid profile email'; }
-    else if (custom && !$('#oauthIssuer').value) { $('#oauthScope').value = 'openid profile email'; }
+    if ($('#oauthHint') && p.hint) $('#oauthHint').textContent = p.hint;
+    $('#oauthSecret').placeholder = p.needsSecret ? '此平台需要 Client Secret' : '公开客户端 + PKCE 可留空';
+    if (v !== 'custom') { $('#oauthIssuer').value = p.issuer || ''; $('#oauthScope').value = p.scope || 'openid profile email'; }
+    else if (!$('#oauthScope').value) $('#oauthScope').value = p.scope || 'openid profile email';
   }
   function fillOAuthForm() {
     const cfg = store.get('oauthCfg', null);
     if (!cfg) { applyOAuthPreset($('#oauthPreset').value); return; }
     $('#oauthPreset').value = cfg.preset || 'gitea';
-    $('#oauthIssuer').value = cfg.issuer || GITEA_ISSUER;
+    $('#oauthIssuer').value = cfg.issuer || '';
     $('#oauthClient').value = cfg.clientId || '';
     $('#oauthScope').value = cfg.scope || 'openid profile email';
     $('#oauthAuthPath').value = cfg.authPath || '';
@@ -253,24 +273,34 @@
   });
   $('#oauthPreset').addEventListener('change', (e) => {
     const v = e.target.value;
-    if (v === 'gitea') { $('#oauthIssuer').value = GITEA_ISSUER; $('#oauthScope').value = 'openid profile email'; $('#oauthClient').value = ''; }
-    else { $('#oauthIssuer').value = ''; $('#oauthScope').value = 'openid profile email'; $('#oauthClient').value = ''; }
+    $('#oauthClient').value = '';
+    if (v === 'custom') { $('#oauthIssuer').value = ''; $('#oauthScope').value = 'openid profile email'; }
     applyOAuthPreset(v);
   });
   $('#oauthLink').addEventListener('click', async () => {
+    const preset = $('#oauthPreset').value;
+    const spec = (typeof OAUTH_PROVIDERS !== 'undefined' && OAUTH_PROVIDERS.find((x) => x.id === preset)) || {};
     const cfg = {
       issuer: $('#oauthIssuer').value.trim(),
       clientId: $('#oauthClient').value.trim(),
       clientSecret: $('#oauthSecret').value.trim(),
-      scope: $('#oauthScope').value.trim() || 'openid profile email'
+      scope: $('#oauthScope').value.trim() || spec.scope || 'openid profile email',
+      userKind: spec.userKind || 'gitea'
     };
+    if (spec.authPath) cfg.authPath = spec.authPath;
+    if (spec.tokenPath) cfg.tokenPath = spec.tokenPath;
     const ap = $('#oauthAuthPath').value.trim(), tp = $('#oauthTokenPath').value.trim();
     if (ap) cfg.authPath = ap;
     if (tp) cfg.tokenPath = tp;
+    if (preset === 'github' && spec.clientId && !cfg.clientSecret) {
+      $('#loginScrim').hidden = false;
+      $('#loginGithub').click();
+      return;
+    }
     if (!cfg.issuer || !cfg.clientId) { toast('请填写 Issuer 与 Client ID', 'warn'); return; }
+    if (spec.needsSecret && !cfg.clientSecret) { toast('此平台需要 Client Secret', 'warn'); return; }
     $('#oauthLink').disabled = true;
-    $('#oauthState').innerHTML = '<span class="pill info">等待浏览器授权…</span> 已打开系统浏览器，完成 Gitea 登录并点击授权后自动返回。';
-    // 单机游客模型：登录只绑定身份，不切换 profile 目录；先把当前配置落盘。
+    $('#oauthState').innerHTML = '<span class="pill info">等待浏览器授权…</span> 已打开系统浏览器，完成授权后自动返回。';
     try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
     const r = await window.polychat.oauthStart(cfg);
     $('#oauthLink').disabled = false;
@@ -280,33 +310,81 @@
         scope: cfg.scope, authPath: cfg.authPath || '', tokenPath: cfg.tokenPath || ''
       });
       $('#oauthSecret').value = '';
-      // 数据目录始终是 accounts/local；登录只更新身份署名，无需 reload。
-      try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
+      if (r.accountChanged) { enterAccount(); return; }
       toast('账号关联成功：' + (r.account.name || r.account.sub || cfg.issuer), 'ok');
       paintAccount(); paintRecord();
       if (pendingBackupRetry) { pendingBackupRetry = false; $('#giteaBackup').click(); }
     } else { pendingBackupRetry = false; toast('关联失败：' + r.error, 'err'); paintAccount(); }
   });
-  $('#acctLogin').addEventListener('click', () => {
-    if (accountLinked) return;
-    const card = $('#acctCardAccount');
-    if (card) card.open = true;
-    const nested = card && card.querySelector('.acct-nested');
-    if (nested) { nested.open = true; nested.scrollIntoView({ block: 'center' }); }
-    if (!$('#oauthClient').value.trim()) {
-      toast('先填写 Gitea Client ID；高级字段可在开发版查看', 'warn');
-      setTimeout(() => { try { $('#oauthClient').focus(); } catch (_) {} }, 250);
+  function closeLogin() {
+    const s = $('#loginScrim');
+    if (s) s.hidden = true;
+    const w = $('#loginWait');
+    if (w) w.hidden = true;
+    window.polychat.oauthDeviceCancel();
+  }
+  $('#loginClose').addEventListener('click', closeLogin);
+  $('#loginScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeLogin(); });
+  window.polychat.onOAuthDeviceCode((info) => {
+    const w = $('#loginWait');
+    if (!w) return;
+    w.hidden = false;
+    w.innerHTML = '已打开 GitHub。若页面没有自动带上验证码，请输入 <b>' + esc(info.userCode || '') + '</b>';
+  });
+  $('#loginGithub').addEventListener('click', async () => {
+    const b = $('#loginGithub');
+    b.disabled = true;
+    const w = $('#loginWait');
+    if (w) { w.hidden = false; w.textContent = '正在打开 GitHub…'; }
+    try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
+    const r = await window.polychat.oauthDeviceStart('github');
+    b.disabled = false;
+    if (r.ok) {
+      closeLogin();
+      if (r.accountChanged) { enterAccount(); return; }
+      toast('账号关联成功：' + (r.account.name || r.account.sub || 'GitHub'), 'ok');
+      paintAccount(); paintRecord();
+      if (pendingBackupRetry) { pendingBackupRetry = false; $('#giteaBackup').click(); }
+    } else if (r.error !== '已取消') {
+      if (w) { w.hidden = false; w.textContent = r.error; }
+      toast('登录失败：' + r.error, 'err');
+    }
+  });
+  function loginSaved(id) {
+    const saved = store.get('oauthCfg', null);
+    const spec = (typeof OAUTH_PROVIDERS !== 'undefined' && OAUTH_PROVIDERS.find((p) => p.id === id)) || null;
+    if (saved && saved.preset === id && saved.clientId) {
+      $('#oauthPreset').value = id;
+      applyOAuthPreset(id);
+      if (saved.issuer) $('#oauthIssuer').value = saved.issuer;
+      $('#oauthClient').value = saved.clientId;
+      if (saved.scope) $('#oauthScope').value = saved.scope;
+      closeLogin();
+      $('#oauthLink').click();
       return;
     }
-    $('#oauthLink').click();
+    const w = $('#loginWait');
+    if (w) { w.hidden = false; w.textContent = (spec ? spec.label : '这个站点') + ' 还没有一键登录，请先用 GitHub。'; }
+  }
+  $('#loginGitlab').addEventListener('click', () => loginSaved('gitlab'));
+  $('#loginGitea').addEventListener('click', () => loginSaved('gitea'));
+  $('#acctLogin').addEventListener('click', () => {
+    if (accountLinked) return;
+    const s = $('#loginScrim');
+    if (s) s.hidden = false;
   });
+  function enterAccount() {
+    clearTimeout(vaultTimer);
+    Object.keys(localStorage).filter((k) => k.startsWith('pc.')).forEach((k) => localStorage.removeItem(k));
+    location.reload();
+  }
   async function logoutAccount() {
-    // 退出前先保存署名；退出后仍是同一个本机游客档案，不搬目录、不清数据。
     try { await window.polychat.profileSave(collectProfile()); } catch (_) {}
-    await window.polychat.oauthSignout();
+    const r = await window.polychat.oauthSignout();
+    if (r && r.accountChanged) { enterAccount(); return; }
     accountLinked = false;
     applyAcctMode();
-    toast('已退出登录；本机游客数据保留', 'ok');
+    toast('已退出登录，回到游客工作区', 'ok');
     paintAccount(); paintRecord();
   }
   $('#acctLogout').addEventListener('click', logoutAccount);

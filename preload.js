@@ -75,8 +75,16 @@ contextBridge.exposeInMainWorld('polychat', {
     list: (args) => ipcRenderer.invoke('harness-list', args),
     read: (args) => ipcRenderer.invoke('harness-read', args),
     write: (args) => ipcRenderer.invoke('harness-write', args),
+    saveAtts: (list) => ipcRenderer.invoke('harness-save-atts', list),
     undo: (id) => ipcRenderer.invoke('harness-undo', id),
     exec: (args) => ipcRenderer.invoke('harness-exec', args)
+  },
+  // FileStore 资源注册表（003 L1 / 038 P0）：附件/站点产物/工具输出统一引用
+  file: {
+    put: (a) => ipcRenderer.invoke('file-put', a),
+    list: (q) => ipcRenderer.invoke('file-list', q),
+    link: (id) => ipcRenderer.invoke('file-link', id),
+    read: (p) => ipcRenderer.invoke('file-read', p)
   },
   // 本机路径定位（Harness 终答/观察里的文件路径点击）——只读，不提供写入
   localPath: {
@@ -88,11 +96,15 @@ contextBridge.exposeInMainWorld('polychat', {
   editionInfoSync: () => ipcRenderer.sendSync('edition-info-sync'),
   devViewSet: (on) => ipcRenderer.invoke('dev-view-set', !!on),
   devTestKey: (key, modifiers) => ipcRenderer.invoke('dev-test-key', key, modifiers),
-  // OAuth 2.0 PKCE（Gitea）
+  // OAuth 2.0 PKCE（Gitea / GitHub / GitLab / 自定义 OIDC）
   oauthRedirect: () => ipcRenderer.invoke('oauth-redirect'),
+  oauthProviders: () => ipcRenderer.invoke('oauth-providers'),
   oauthStart: (cfg) => ipcRenderer.invoke('oauth-start', cfg),
   oauthStatus: () => ipcRenderer.invoke('oauth-status'),
   oauthSignout: () => ipcRenderer.invoke('oauth-signout'),
   oauthRefresh: () => ipcRenderer.invoke('oauth-refresh'),
-  oauthCancel: () => ipcRenderer.invoke('oauth-cancel')
+  oauthCancel: () => ipcRenderer.invoke('oauth-cancel'),
+  oauthDeviceStart: (id) => ipcRenderer.invoke('oauth-device-start', id),
+  oauthDeviceCancel: () => ipcRenderer.invoke('oauth-device-cancel'),
+  onOAuthDeviceCode: (cb) => ipcRenderer.on('oauth-device-code', (_e, info) => cb(info))
 });

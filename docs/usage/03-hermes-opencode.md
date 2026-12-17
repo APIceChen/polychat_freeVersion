@@ -1,7 +1,7 @@
 # 03 · Hermes 与 OpenCode：基础操作 + 对接聚言 / Ollama / Qwen4
 
 > 前置：聚言已启动且 MCP 服务已开启（[01 · 步骤 1](01-polychat.md#步骤-1--开启服务并取令牌)）· 已复制真实令牌 · 可选：Ollama 已起（[02](02-ollama.md)）。
-> 实测版本：Hermes **0.19.0** · OpenCode **1.19.6** · 本篇全部配置与验证命令均在本机实测通过。
+> 实测版本：Hermes **0.19.0** · OpenCode **1.19.6** · 以下为历史环境样例，先核对版本、端口和已安装模型。
 > 截图：`img/hermes-chat.png`、`img/hermes-models.png`、`img/hermes-mcp.png`、`img/opencode-session.png`、`img/opencode-models.png`。
 
 ## 0 · 先读安全约定
@@ -89,7 +89,7 @@ curl -s http://127.0.0.1:8645/v1/models   # 代理自身可用性
 
 `config.yaml` 的 `model.base_url` 改 `http://127.0.0.1:11434/v1`、`default: qwen3:8b`、`api_key: ollama`，重启 dashboard 即走本地 GPU（配置示例见 [02 · 步骤 5](02-ollama.md#步骤-5--接入-hermes--opencode可选)）。需要写代码时把 `default` 换成 `qwen2.5-coder:7b` 再重启。MCP 挂载不受影响，可同时保留。
 
-Qwen4-35B（Strata 8080）已加入 Hermes 的 `fallback_providers` 首位，主模型失败时先试 Qwen4，再试 `qwen3:8b`；完整配置、启动和显存冲突说明见 [05 · Qwen4](05-qwen4-strata.md#5--hermes-对接)。改完 `config.yaml` 必须重启 dashboard，`hermes fallback list` 可验证顺序。
+Qwen4-35B（Strata 8080）在本示例中排在 Hermes 的 `fallback_providers` 首位，主模型失败时先试 Qwen4，再试 `qwen3:8b`；完整配置、启动和显存冲突说明见 [05 · Qwen4](05-qwen4-strata.md#5--hermes-对接)。改完 `config.yaml` 必须重启 dashboard，`hermes fallback list` 可验证顺序。
 
 > 暂停 Qwen4（`strata launch --stop`）后，这个 fallback 会先等 8080 超时再落到 `qwen3:8b`。只是日常切回 Ollama 时，可临时把 Qwen4 从首位移除，避免每次多等一轮。
 
@@ -113,7 +113,7 @@ opencode web --port 41730 --hostname 127.0.0.1
 > 目录选择器从用户主目录（`C:\Users\<用户>`）开始且只向下浏览，**不能切换盘符**。项目在 D 盘时，先在 PowerShell 建一个 junction，再在「添加项目」里选它：
 >
 > ```powershell
-> cmd /c mklink /J "%USERPROFILE%\polychat" "D:\北京象新力项目\个人文档\创意开发\polychat"
+> cmd /c mklink /J "%USERPROFILE%\polychat" "D:\Projects\polychat"
 > ```
 >
 > 不需要时用 `cmd /c rmdir "%USERPROFILE%\polychat"` 删除 junction。也可以直接在项目目录运行 `opencode`（TUI）或 `opencode run`，不受这个选择器限制。
@@ -184,7 +184,7 @@ opencode run -m polychat/polychat-web --auto "Use the read tool to read package.
 opencode run -m ollama/qwen3-16k --auto "调用 polychat_site_status（空参数），用中文回答已连接站点数"
 ```
 
-> Ollama 默认上下文是 **4096**。OpenCode 的系统提示加上 15 个工具定义会超出这个长度，模型会误报「没有 polychat_site_status 工具」。先派生一个 16K 上下文的模型再选它：
+> 该历史环境的 Ollama 上下文是 **4096**，不是固定默认值；也可在[聚言中调整上下文](02-ollama.md#上下文大小ollama)。OpenCode 的系统提示加上 15 个工具定义会超出这个长度，模型会误报「没有 polychat_site_status 工具」。先派生一个 16K 上下文的模型再选它：
 
 ```text
 # Modelfile
@@ -243,6 +243,8 @@ polychat/polychat-web
 | Qwen4/Strata → 聚言 | 大脑后端 openai 模式 | 账号与同步 · Qwen4 35B 预设 | ✓ 基地址 `8080/v1`，中文短答通过 |
 | Qwen4/Strata → Hermes | fallback 首位 | `config.yaml · fallback_providers` | ✓ `hermes fallback list` 显示 Qwen4 → qwen3:8b |
 | Qwen4/Strata → OpenCode | provider `strata` | `opencode.json · provider.strata` | ✓ `opencode models` 命中 |
+
+<a id="4-令牌轮换与客户端重启"></a>
 
 ## 4 · 令牌轮换与客户端重启
 
@@ -326,14 +328,14 @@ Get-NetTCPConnection -LocalPort 41730 -State Listen |
 powershell -ExecutionPolicy Bypass -File 启动本地服务.ps1
 ```
 
-脚本会检测端口并补齐未启动的服务（Ollama / Open WebUI / Hermes / OpenCode）；OpenCode 从聚言配置读取当前令牌。Open WebUI 的 Key 持久化在 `webui.db`，脚本只在首次初始化时注入，已有数据库需在管理员设置里更新。
+脚本会检测端口并补齐未启动的服务（Ollama / Open WebUI / Hermes / OpenCode）；脚本优先读取 OpenCode 已有 MCP 配置中的聚言令牌，缺省时取环境变量 `POLYCHAT_TOKEN`，不会从聚言实时获取轮换后的令牌。Open WebUI 的 Key 持久化在 `webui.db`，脚本只在首次初始化时注入，已有数据库需在管理员设置里更新。
 
 启动后的访问地址：
 
 | 平台 | 地址 | 说明 |
 | --- | --- | --- |
 | 聚言 PolyChat | 桌面窗口（`启动源码开发版.bat` / `启动已安装版.bat`） | 本体；MCP / `/v1` 端口随本体启动 |
-| Ollama Chat UI（Open WebUI） | <http://127.0.0.1:3000> | 图形化聊天；首次打开创建本地管理员 |
+| Ollama Chat UI（Open WebUI） | <http://127.0.0.1:3000> | 图形化聊天；脚本设置 `WEBUI_AUTH=false`，仅限可信本机 |
 | Hermes Dashboard | <http://127.0.0.1:9119> | 主模型走聚言 `polychat-web`，失败先回退 Qwen4，再回退 `qwen3:8b` |
 | OpenCode Web | <http://127.0.0.1:41730> | 模型下拉同时有 `polychat/polychat-web`、多个 `ollama/*` 与 `strata/Qwen4` |
 | Ollama API | <http://127.0.0.1:11434> | 原生 API；`ollama ps` 可看驻留模型 |

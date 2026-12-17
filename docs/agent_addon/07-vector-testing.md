@@ -1,7 +1,9 @@
 # 07 · 向量化可用性自动化测试
 
+> **历史测试记录**。下列环境、数字与命令对应原验证；当前可运行范围及隔离前提见[测试分级](../development/testing.md)。
+
 > 状态：已落地并通过。2026-12-08 完整流水线 9/9 suites、132 项断言全部通过。
-> 关联：[01-memory.md](01-memory.md) · [05-multi-account-isolation.md](05-multi-account-isolation.md) · [06-lancedb-vector-store.md](06-lancedb-vector-store.md) · [08-vector-round-timing.md](08-vector-round-timing.md) · [011 todo](../todo/011-lancedb-multitenant-vector.md)
+> 关联：[01-memory.md](01-memory.md) · [05-multi-account-isolation.md](05-multi-account-isolation.md) · [06-lancedb-vector-store.md](06-lancedb-vector-store.md) · [08-vector-round-timing.md](08-vector-round-timing.md) · 本地任务 `docs/todo/011-lancedb-multitenant-vector.md`
 
 ## 0 · 目标
 

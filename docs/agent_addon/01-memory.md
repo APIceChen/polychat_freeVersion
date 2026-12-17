@@ -1,12 +1,14 @@
 # 01 · 记忆库实现审计：保存、检索与注入
 
+> [开发指南](../development/README.md) · 实现说明按当前源码校正；代码片段为节选或伪代码，历史测试数字不等于本次回归结果。
+
 > 审计对象：`src/memory/memory.js`、`src/core/core.js`、`src/harness/agent.js`、`src/harness/harness.js`、`src/services/mcp-bridge.js`、`main.js`、`src/chat/sessions.js`。
 > 面向用户的操作手册见 [../usage/06-memory.md](../usage/06-memory.md)。
 
 ## 0 · 一句话结论
 
 **当前记忆库是“手工维护的本地条目 + 关键词检索 + 可选向量混合”，不是自动记忆。** 记忆写入需要 UI 保存、回复卡书签、Agent 工具或 MCP 显式触发；每轮对话只做查询检索，不自动把整轮写入向量库。
-它能把人工写的结论/约定/偏好持久化到本机，并在 Agent 启动时把最多 6 条相关条目拼进首轮提示词；但它不会自动从对话里提取记忆，不会做语义检索，也不会在每一轮重新检索。
+它能把人工写的结论/约定/偏好持久化到本机，并在 Agent 启动时把最多 6 条相关条目拼进首轮提示词；普通聚合开启「关联记忆」后也会按提问检索，可选向量补充；单次工具循环不在每一步重新检索。
 
 ## 1 · 界面与数据模型
 
@@ -54,7 +56,7 @@ const m = { ..., sid: activeSid, ts: Date.now(), updatedAt: Date.now(), source: 
 保存时 `sid` 取自下拉框，可改为「不关联会话」：
 
 ```js
-// src/memory/memory.js:59-61
+// src/memory/memory.js
 m.title = title || '(无标题)'; m.body = body; delete m.draft;
 m.tags = $('#memTags').value.split(/[,，]/).map(...).filter(Boolean);
 m.sid = $('#memSession').value || ''; m.ts = Date.now();
@@ -62,7 +64,7 @@ m.sid = $('#memSession').value || ''; m.ts = Date.now();
 
 ### 1.2 内存态与持久化态
 
-- 内存态：`let memories = store.get('memory', [])`（`src/memory/memory.js:5`）。
+- 内存态：`let memories = store.get('memory', [])`（`src/memory/memory.js`）。
 - 持久化态：`pc.memory`（`localStorage`）＋ `profile.vault`（主进程加密档案）。
 - 草稿：只存在内存态，`persistMemory()` 写入时过滤 `draft`，关闭弹窗时 `pruneMemDrafts()` 清理空草稿。
 
@@ -82,23 +84,23 @@ m.sid = $('#memSession').value || ''; m.ts = Date.now();
 `store` 的实现很薄：
 
 ```js
-// src/core/core.js:16-19
+// src/core/core.js
 const store = {
   get(k, d) { ... JSON.parse(localStorage.getItem('pc.' + k)) ... },
-  set(k, v) { localStorage.setItem('pc.' + k, JSON.stringify(v)); scheduleVaultSave(); }
+  set(k, v) { try { localStorage.setItem('pc.' + k, JSON.stringify(v)); scheduleVaultSave(); return true; } catch (_) { return false; } }
 };
 ```
 
 因此：
 
 - **应用运行期间，记忆在渲染进程的 localStorage 中是明文 JSON。**
-- `localStorage` 配额有限（通常 5–10MB，随 Chromium/配置变化）；`store.set()` 失败只返回 `false`，`persistMemory()` 不检查返回值，界面仍会显示“已保存”。这是潜在的数据丢失点。
+- `localStorage` 配额有限（通常 5–10MB，随 Chromium/配置变化）；`store.set()` 失败只返回 `false`，`persistMemory()` 透传结果。`memSave()` 失败时保留草稿或还原原条目并提示；成功写入 localStorage 不等于防抖后的磁盘保存已完成。
 - 记忆与历史、会话、偏好等全部 `pc.*` 键一起存入 localStorage；没有单独的容量治理。
 
 ### 2.2 主进程：350ms 后写穿加密档案
 
 ```js
-// src/core/core.js:31-38
+// src/core/core.js
 function scheduleVaultSave() {
   clearTimeout(vaultTimer);
   vaultTimer = setTimeout(async () => {
@@ -112,7 +114,7 @@ function scheduleVaultSave() {
 `collectProfile()` 遍历 localStorage 中所有 `pc.` 前缀键，把 `pc.memory` 一并放入 `data.memory`。主进程收到后：
 
 ```js
-// main.js:18-35
+// main.js
 function vaultWrite(file, obj) {
   const json = JSON.stringify(obj);
   let buf;
@@ -136,7 +138,7 @@ function vaultWrite(file, obj) {
 ### 2.3 启动恢复
 
 ```js
-// src/core/core.js:39-50
+// src/core/core.js
 function hydrateFromVault() {
   if (localStorage.getItem('pc.joined') !== null) return false;  // 本地缓存存在就不回灌
   const mirror = window.polychat.profileLoadSync();
@@ -187,7 +189,9 @@ persistMemory();
 
 `memDelete()` 立即从数组移除并持久化，然后用 toast 提供「撤销」；撤销把原对象插回原索引。没有回收站或软删除表。
 
-## 3 · 检索：关键词倒排索引，不是语义
+<a id="3--检索关键词倒排索引不是语义"></a>
+
+## 3 · 检索：关键词倒排与可选向量补充
 
 S2 已把 UI/MCP 的子串扫描换成纯 JS 倒排索引（`src/memory/memory-index.js`），索引仍是派生数据，source of truth 仍是 `pc.memory`。
 
@@ -223,7 +227,7 @@ const list = drafts.concat(saved);
 
 - 已保存条目走索引；草稿单独补齐，保证“新建即可见”。
 - 列表显示 `updatedAt || ts`。
-- 没有 embedding、没有语义召回、没有重排；同义词/模糊语义仍可能漏召回。
+- 此处只指列表搜索，不调用 embedding；同义词/模糊语义仍可能漏召回。
 
 ### 3.3 MCP `memory_search`
 
@@ -295,12 +299,12 @@ pc.memory 变化
 
 ## 4 · 记忆如何进入后续对话
 
-记忆有两条进入路径：**手动注入**与**自动注入**。二者都只是把文本拼进提示词，不做额外检索或结构化注入。
+记忆有两条进入路径：**手动注入**与**自动注入**。二者最终都把文本拼进提示词。自动关联会先检索；此外模型也可以显式调用记忆工具。
 
 ### 4.1 手动：注入 Agent 目标
 
 ```js
-// src/memory/memory.js:80-89
+// src/memory/memory.js
 function memInject() {
   const m = memories.find((x) => x.id === memEditing);
   const g = $('#agGoal');
@@ -355,7 +359,7 @@ function agentMemLine(goal) {
 
 ### 4.2.1 聚合自动关联（S2.6，按提问检索）
 
-聚合栏新增「关联记忆」开关 `#memToggle`，默认开启，持久化 `pc.memAuto`。发送时：
+聚合栏「关联记忆」开关 `#memToggle` 默认开启，持久化 `pc.memAuto`。发送时先调用 `memorySemanticLine()`，向量未启用或不可用时走以下关键词路径：
 
 ```js
 // src/memory/memory.js
@@ -373,8 +377,8 @@ function memoryQueryLine(prompt, opts) {
 | 普通聚合（站点 + 本地大脑） | 命中结果前缀到 `payload.text`，**所有站点/大脑**都收到；无命中不注入 |
 | Harness 网页协议 | 命中结果传给 `hxProtocol()`，每个站点首轮协议都带 |
 | Harness AI 后端 | `round.memLine` 交给首轮 system；步骤轨显示注入清单 |
-| Agent 工作台 | `memoryQueryLine(goal, {fallback:true})`；无命中回退最近记忆 |
-| 关闭开关 | `memAuto=false`，以上自动路径都不注入；手动「注入 Agent 目标」仍可用 |
+| Agent 工作台 | 独立开关 `#agMem` 开启时调用 `memorySemanticLine(goal, {fallback:true})`；无命中回退最近记忆 |
+| 关闭聚合开关 | `memAuto=false`，新聚合轮次不自动注入；不影响 Agent 工作台的开关或手动「注入 Agent 目标」 |
 
 > 这解决了“全局记忆必须手动注入某一个 Agent 大脑”的问题：聚合栏一次开启，所有模型按当前提问拿到同一批相关记忆。它仍是文本上下文注入，但检索已从“固定最近 6 条”升级为“按提问命中 + 作用域过滤”。
 
@@ -386,7 +390,7 @@ function memoryQueryLine(prompt, opts) {
 // src/harness/agent.js
 let memLine = '';
 if ($('#agMem').checked) {
-  const mem = memoryQueryLine(goal, { fallback: true });
+  const mem = await memorySemanticLine(goal, { fallback: true });
   memLine = mem.line;
   ...
 }
@@ -415,7 +419,7 @@ sys.info{} ...
 
 ```js
 // src/chat/lifecycle.js
-const mem = memAutoOn() ? memoryQueryLine(prompt) : { line: '', titles: [], mode: 'off' };
+const mem = memAutoOn() ? await memorySemanticLine(prompt) : { line: '', titles: [], mode: 'off' };
 if (!hxOn && mem.line) payload.text = mem.line + '\n\n' + payload.text;
 if (hxOn && !aiCfg) {
   payload.text = '提示：...' + hxProtocol(payload.text, envLine, mem.line, HX_MAX, HX_PHASES);
@@ -428,7 +432,7 @@ const round = { ..., memLine: mem.line, memTitles: mem.titles, ... };
 - 普通聚合：记忆前缀进入所有站点/本地大脑的 `payload.text`；
 - Harness 网页协议：记忆进入每个站点会话的首轮协议消息；
 - 之后依赖站点聊天历史，不每轮重新检索；
-- 重试使用 `round.memLine`，不会重新检索出不同结果。
+- 重试优先使用 `round.memLine`；原值为空且仍开启关联时会重新检索。
 
 #### 路径 C：OpenAI 兼容后端（本地大脑 / Qwen4）
 
@@ -438,7 +442,7 @@ S1 已接入。`hxDrive()` 在首轮把记忆存到 `round.hxMem`，并把注入
 // src/harness/harness.js
 if (!resume && !steps.length) {
   if (!round.memLine && memAutoOn()) {
-    const m = memoryQueryLine(round.prompt);
+    const m = await memorySemanticLine(round.prompt);
     round.memLine = m.line; round.memTitles = m.titles;
   }
   round.hxMem = round.memLine || '';
@@ -492,13 +496,13 @@ S3 起，记忆成为 Agent 可主动调用的工具，而不是只能靠首轮�
 - 自动注入使用全局变量 `activeSid`（当前聚合会话）。
 - 切换会话后，下一次运行 Agent/Harness 会使用新会话的 `sid` 过滤，因此自动携带的记忆集合会变化。
 - 手动注入不检查 `sid`：任何会话下都可以把任意一条记忆追加到目标框。
-- 删除会话不会清理记忆的 `sid`。被删会话的记忆会变成“孤儿”：不再匹配任何 `activeSid`，因此不会被自动注入，但仍能在记忆库搜索到。当前没有孤儿检测或重新归属 UI。
+- 删除会话不会清理记忆的 `sid`。被删会话的记忆会变成“孤儿”：不再匹配任何 `activeSid`，因此不会被自动注入，但仍能在记忆库搜索到。`memIsOrphan()` 检测失联条目，编辑器提示并允许重新关联；不选有效会话直接保存时转为全局。
 
 ### 4.5 与普通对话的关系
 
-- **普通聚合对话**（未开 Harness、未开 Agent）不会自动带入记忆。
+- **普通聚合对话**开启「关联记忆」后，`sendPrompt()` 按本轮提问调用 `memorySemanticLine()`，把命中段落加到发送内容前。
 - 本地大脑独立窗口（`brainwin.js`）有自己的 `brainChat` 历史，不读取 `memory`。
-- 记忆只服务于 Agent/Harness 的提示词构造，不改变普通聊天。
+- 因此独立聊天窗口与聚合台里由本地大脑回答的普通轮次并不等价。
 
 ## 5 · 隐私与安全边界
 
@@ -513,7 +517,7 @@ S3 起，记忆成为 Agent 可主动调用的工具，而不是只能靠首轮�
 
 1. **“本机加密档案”不等于“运行期内存加密”。** 加密发生在主进程落盘时；渲染进程 localStorage 仍是明文。
 2. **MCP `memory_write` 的描述“当地存储不上云”只在未启用 Gitea 备份时成立。** 一旦用户主动备份，`pc.memory` 会进入私有仓库；文档与 UI 应明确这一点。
-3. **记忆内容是提示词的一部分。** 如果记忆正文包含恶意指令，模型可能把它当指令执行（提示词注入）。当前没有结构化分隔、来源标记或“仅作资料”的约束。
+3. **记忆内容是提示词的一部分。** 如果记忆正文包含恶意指令，模型可能把它当指令执行（提示词注入）。AI 路径有“仅作背景资料”提示，但不是权限隔离。
 4. **MCP 授权客户端可读本机游客的全部记忆。** 每个安装一枚本机令牌，OAuth 登录/解绑不更换；同一游客账户内仍没有按 `sid`/标签细分读权限。若未来多 Agent/多人场景，需要进一步的作用域令牌。
 
 ## 6 · 已实测/已覆盖的行为
@@ -538,16 +542,20 @@ S3 起，记忆成为 Agent 可主动调用的工具，而不是只能靠首轮�
 | `test/cdp-test45-memory-optin.mjs` | **可选注入 16/16**：自动/手动胶囊、全部自动关联三态、编辑器保存、重载保持 |
 | `test/vector-suite.mjs` | `npm run test:vector`：9 个 suite、132 项断言；向量链路后执行游客 OAuth 绑定 |
 
-这些用例验证了“同源读写”“会话过滤”“AI 首轮注入”“最近优先”“配额失败可见”“注入清单”和“向量生命周期”，但**尚未覆盖**：孤儿记忆、提示词注入、真实 768 维模型召回质量。
+`test/cdp-test52-memory-lifecycle.mjs` 另覆盖导入导出、重复整理、孤儿检测与重存；`test/cdp-test53-memory-policy-vector.mjs` 覆盖访问策略和向量目录。
+
+这些用例验证了“同源读写”“会话过滤”“AI 首轮注入”“最近优先”“配额失败可见”“注入清单”和“向量生命周期”，但**尚未覆盖**：提示词注入、真实 768 维模型召回质量。
 
 ## 7 · 缺口与改造建议
+
+> 历史建议。向量混合检索、重复合并和孤儿提示已落地；其他提案不视为发布承诺。
 
 ### P0 · 一致性与正确性
 
 1. **把记忆注入 AI 后端路径。**（S1 已完成）
    - `hxAISystem()` 增加 `memLine` 参数；`round.hxMem` 在首轮捕获。
    - 只在会话初始化时注入一次，后续步骤只回灌 `tool` 观察。
-   - 普通本地大脑对话（`runBrainPlain`）仍不带记忆，留待评估。
+   - 聚合台 `runBrainPlain` 路径可收到记忆前缀，独立窗口另行维护历史。
 2. **自动注入改为最近优先。**（S1 已完成）
    - 按 `ts` 倒序取 6 条；手动条目计入总预算；同一标题去重。
    - Harness / Agent 步骤轨显示“注入记忆 N 条：标题…”。
