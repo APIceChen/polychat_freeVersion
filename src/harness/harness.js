@@ -145,7 +145,7 @@
     if (ctx.repairs >= HX_POLICY.repair) return { action: 'plain' };
     const n = ctx.repairs + 1;
     const pmsg = hxRepairMsg(ctx.r.text, ctx.imgs);
-    ctx.steps.push({ k: 'repair', phase: ctx.phase, fed: pmsg.length, in: String(ctx.r.text || '').length, text: '回复未遵循协议（无有效决策 JSON），已发约束提醒 ' + n + '/' + HX_POLICY.repair + '，等待重新决策。' });
+    ctx.steps.push({ k: 'repair', phase: ctx.phase, fed: pmsg.length, in: String(ctx.r.text || '').length, prior: String(ctx.r.text || '').slice(0, 8000), text: '回复未遵循协议（无有效决策 JSON），已发约束提醒 ' + n + '/' + HX_POLICY.repair + '，等待重新决策。' });
     ctx.blankBody();
     renderHxSteps(ctx.round, ctx.pid);
     persistHistory();
@@ -414,11 +414,29 @@
   function hxImgLine(imgs) {
     return imgs && imgs.length ? '【回复图片】' + imgs.join(' ') + '\n' : '';
   }
+  /* 协议修复之后、还没执行工具时：结构化 final 若只是一句状态，就不是用户要的答复。 */
+  function hxRepairPrior(steps) {
+    let prior = '';
+    let at = -1;
+    (steps || []).forEach((s, i) => { if (s && s.k === 'repair' && s.prior) { prior = s.prior; at = i; } });
+    if (!prior) return '';
+    for (let i = at + 1; i < steps.length; i++) if (steps[i].tool) return '';
+    return prior;
+  }
+  function hxFinalDropsAnswer(finalText, prior) {
+    const f = String(finalText || '').replace(/\s+/g, ' ').trim();
+    const p = String(prior || '').replace(/\s+/g, ' ').trim();
+    if (p.length < 120 || f.length >= 80) return false;
+    if (/协议修复|已按协议|按协议输出|重新输出|修复完成|已修正|格式已改|已按要求/.test(f)) return true;
+    const compact = f.replace(/\s/g, '');
+    return compact.length > 0 && compact.length <= 16 && p.replace(/\s/g, '').indexOf(compact) < 0;
+  }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
       '请立刻重新输出：且仅输出一个 ```json 代码块，内容为 {"thought":"…","tool":"…","args":{…}} 或 {"thought":"…","final":"…"}。\n' +
       '块外不要任何文字；字符串内反斜杠写成 \\\\、双引号写成 \\"、换行写成 \\n；路径用正斜杠 /。\n' +
       '勿用站点自带技能替本机执行；本机动作只输出 tool 决策。\n' +
+      '若上一条已是给用户的答复、不需要工具：把答复原文放进 final，不要写「已修复」。\n' +
       hxImgLine(imgs) +
       '你上一条回复开头（供定位问题）：' + truncStr(String(badText || '').replace(/\s+/g, ' '), 200);
   }
@@ -747,7 +765,7 @@
           break;
         }
         if (d.final !== undefined) {
-          const ftxt = String(d.final);
+          let ftxt = String(d.final);
           // 批准语义违约交给已注册守卫（approvalRepair）
           const g = await runHxGuards({ finalText: ftxt, round, pid, steps, phase, repairs, imgs: roundImgs, ask, blankBody });
           if (g) {
@@ -755,6 +773,8 @@
             if (g.action === 'continue') continue;
             break;
           }
+          const prior = hxRepairPrior(steps);
+          if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = prior;
           steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: ftxt });
           r.text = ftxt;
           r.html = mdToHtml(ftxt);
