@@ -1,7 +1,7 @@
 {
   "name": "polychat",
   "productName": "聚言 PolyChat",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "免费 Web 端 AI 聚合对话台",
   "main": "main.js",
   "engines": {
