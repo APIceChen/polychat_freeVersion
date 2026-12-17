@@ -385,7 +385,7 @@
       '4) 格式示例（照此输出，不要加别的内容）：\n```json\n{"thought":"先看工作区结构","tool":"fs.list","args":{"path":"."}}\n```\n' +
       '【循环机制】工具结果会以 [[OBSERVATION]] 消息回灌给你。' + budget + '\n' +
       '观察回灌有长度上限、整轮累计上下文受预算约束：请用小 maxBytes 与精确路径，避免重复读取同一文件，信息足够立刻 final。\n' +
-      '若收到 [[PROTOCOL-REPAIR]]，说明你上次回复违约：只需重新输出一个合法 JSON 决策，不要道歉或解释。\n' +
+      '若收到 [[PROTOCOL-REPAIR]]，说明你上次回复违约：需要工具就输出 tool。上一条已是给用户的答复时，final 用空字符串，不要重写、不要删标题、不要压成一段。\n' +
       '若收到 [[CTX-FINAL]]，说明上下文预算接近耗尽：不要再调用工具，立刻基于已有信息输出 final 收尾。\n' +
       '目标：' + goal;
   }
@@ -424,21 +424,36 @@
     return prior;
   }
   function hxFinalDropsAnswer(finalText, prior) {
-    const f = String(finalText || '').replace(/\s+/g, ' ').trim();
-    const p = String(prior || '').replace(/\s+/g, ' ').trim();
-    if (p.length < 120 || f.length >= 80) return false;
-    if (/协议修复|已按协议|按协议输出|重新输出|修复完成|已修正|格式已改|已按要求/.test(f)) return true;
-    const compact = f.replace(/\s/g, '');
-    return compact.length > 0 && compact.length <= 16 && p.replace(/\s/g, '').indexOf(compact) < 0;
+    const rawF = String(finalText || '').trim();
+    const rawP = String(prior || '').trim();
+    if (rawP.length < 120) return false;
+    if (!rawF) return true;
+    const f = rawF.replace(/\s+/g, ' ');
+    const p = rawP.replace(/\s+/g, ' ');
+    if (f.length < 80) {
+      if (/协议修复|已按协议|按协议输出|重新输出|修复完成|已修正|格式已改|已按要求|沿用上一条/.test(f)) return true;
+      const compact = f.replace(/\s/g, '');
+      return compact.length > 0 && compact.length <= 16 && p.replace(/\s/g, '').indexOf(compact) < 0;
+    }
+    if (rawF.length >= rawP.length) return false;
+    const fc = rawF.replace(/\s/g, '');
+    const pc = rawP.replace(/\s/g, '');
+    if (fc.length < 24 || pc.indexOf(fc.slice(0, 24)) < 0 || pc.length <= fc.length + 12) return false;
+    let hit = 0, n = 0;
+    for (let i = 0; i + 20 <= fc.length; i += 20) {
+      n++;
+      if (pc.indexOf(fc.slice(i, i + 20)) >= 0) hit++;
+    }
+    return n > 0 && hit / n >= 0.6;
   }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
       '请立刻重新输出：且仅输出一个 ```json 代码块，内容为 {"thought":"…","tool":"…","args":{…}} 或 {"thought":"…","final":"…"}。\n' +
       '块外不要任何文字；字符串内反斜杠写成 \\\\、双引号写成 \\"、换行写成 \\n；路径用正斜杠 /。\n' +
       '勿用站点自带技能替本机执行；本机动作只输出 tool 决策。\n' +
-      '若上一条已是给用户的答复、不需要工具：把答复原文放进 final，不要写「已修复」。\n' +
+      '若上一条已是完整答复：final 留空，不要重写。聚合台保留原文。\n' +
       hxImgLine(imgs) +
-      '你上一条回复开头（供定位问题）：' + truncStr(String(badText || '').replace(/\s+/g, ' '), 200);
+      '开头仅供定位，不是全文：' + truncStr(String(badText || '').replace(/\s+/g, ' '), 80);
   }
   /* 批准语义修复：终答里请求批准 = 闸门不会触发。要一个 tool 决策（下载脚本两步），或如实说明能力边界。 */
   function hxApprovalRepairMsg(finalText, imgs) {

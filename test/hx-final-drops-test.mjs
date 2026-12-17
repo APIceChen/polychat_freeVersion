@@ -17,8 +17,12 @@ function ok(cond, msg) {
 }
 
 ok(hxFinalDropsAnswer('协议修复完成', long), 'status line drops the answer');
+ok(hxFinalDropsAnswer('', long), 'empty final keeps the original');
 ok(!hxFinalDropsAnswer('协议修复演练完成：首次回复未遵循协议，聚合台发提醒后改为合法 JSON。', '好的，我先看看工作区。'), 'short demo prose stays');
-ok(!hxFinalDropsAnswer(long.slice(0, 100), long), 'final that restates the answer stays');
+const full = '给你几种不同风格，直接复制发群里：\n\n简短平和版（推荐）\nrelease 仓库放打包成品，源码在 freeVersion 仓库，开源许可证也在里面。区分发布包和源码仓库，不是伪开源。\n\n玩梗轻松版\n已指路源码仓！release 只是打包好给人直接下载用的，源码单独放，开源精神在线。\n\n想要更俏皮一点的版本吗？';
+const rewrite = 'release 仓库放打包成品，源码在 freeVersion 仓库，开源许可证也在里面。区分发布包和源码仓库，不是伪开源。\n\n已指路源码仓！release 只是打包好给人直接下载用的，源码单独放，开源精神在线。';
+ok(hxFinalDropsAnswer(rewrite, full), 'shorter rewrite drops headings');
+ok(!hxFinalDropsAnswer(full + '\n补充：许可证在源码仓。', full), 'longer new final stays');
 const steps = [{ k: 'repair', prior: long }, { tool: 'fs.list' }];
 ok(hxRepairPrior(steps) === '', 'tool after repair keeps the new final');
 ok(hxRepairPrior([{ k: 'repair', prior: long }]) === long, 'repair with no tool keeps the prior');
