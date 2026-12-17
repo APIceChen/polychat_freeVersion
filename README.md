@@ -11,7 +11,7 @@
 | 查版本差异 | [完整 Changelog](CHANGELOG.md) · [Unreleased](docs/releases/unreleased.md) · [1.0.2](docs/releases/1.0.2.md) · [1.0.1](docs/releases/1.0.1.md) · [1.0.0](docs/releases/1.0.0.md) |
 | 找旧资料或补文档 | [文档总导航](docs/README.md) · [维护规范与模板](docs/maintenance.md) |
 
-当前文档对应源码 `1.0.2`。公开安装包仍是 `1.0.1`，在线更新还不会升到本版。已安装版本的范围以分版说明为准。
+当前文档对应 `1.0.2`。公开安装包已发布；从 1.0.1 在线更新到本版尚未实测。已安装版本的范围以分版说明为准。
 
 ## 项目结构
 

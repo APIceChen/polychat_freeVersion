@@ -2,10 +2,18 @@
 
 > **历史发布记录与维护流程**。仓库可见性、资产和状态按当时记录，不代表在线现状。版本范围以[全版本汇总](../../CHANGELOG.md)为准。以下发布操作只能在授权的发布环境执行，不是回归测试。
 
-> 状态：安装包基线仍是 v1.0.1（2026-12-09/10 已完成 1.0.0 → 1.0.1 在线更新实测）。源码版本已到 1.0.2（2026-12-17，北京时间），安装包未上传，见 [1.0.2](../releases/1.0.2.md)。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
+> 状态：v1.0.2 安装包已于 2026-12-17（北京时间）上传到发布仓库，未签名，1.0.1 → 1.0.2 在线更新未实测。v1.0.1 的 1.0.0 → 1.0.1 实测仍有效（2026-12-09/10）。代码仓库：`APIceChen/polychat_freeVersion`（Private）；发布仓库：`APIceChen/polychat_releaseVersion`（Public）。
 > 关联：[10-packaging.md](10-packaging.md) · 本地任务 `docs/todo/017-release-identity-update.md`
 
-## 0 · 当前发布基线（v1.0.1）
+## 0 · 当前发布基线（v1.0.2）
+
+- Release：`https://github.com/APIceChen/polychat_releaseVersion/releases/tag/v1.0.2`
+- 资产：`polychat-setup-1.0.2.exe`（212,297,308 字节）、`.exe.blockmap`（222,914 字节）、`latest.yml`（345 字节）
+- 状态：Published（非 Draft / 非 Pre-release）；Release ID 486094451。未签名。
+- 构建核对：asar 含 `file-store.js`，包内版本 `1.0.2`。没有安装，也没有从 1.0.1 检查更新。
+- 上一版安装包基线仍是 v1.0.1，记录如下。
+
+## 0.1 · 上一版（v1.0.1）
 
 - Release：`https://github.com/APIceChen/polychat_releaseVersion/releases/tag/v1.0.1`
 - 资产：`polychat-setup-1.0.1.exe`（210,979,018 字节，约 201MB）、`.exe.blockmap`（221,411 字节）、`latest.yml`
