@@ -379,13 +379,13 @@
       '【批准语义】写入与非只读执行的批准闸门，由 Harness 在收到 tool 决策后自动弹给用户；你只需输出 tool 决策。禁止在 final 或散文里请求批准、罗列待批准路径——那不会触发闸门，只会让任务停摆。\n' +
       '【回复图片下载】站点回复中的图片 URL 会以【回复图片】行随观察提供。要存到工作区：先 fs.write 写一个 node 下载脚本（fetch 或 https.get + fs.writeFileSync，URL 用提供的地址、路径相对工作区），再 shell.exec{"cmd":"node 相对路径.js"} 执行；两步都会弹批准闸门。\n' +
       '【输出契约·必须严格遵守】\n' +
-      '1) 每次回复只输出一个 JSON 代码块，块外不要有任何文字、标题、解释或第二个代码块。\n' +
-      '2) 继续行动用 {"thought":"一句话理由","tool":"工具名","args":{…}}；结束任务用 {"thought":"一句话理由","final":"给用户的终答纯文本"}。\n' +
-      '3) 字符串必须是合法 JSON：双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n；Windows 路径优先正斜杠。\n' +
-      '4) 格式示例（照此输出，不要加别的内容）：\n```json\n{"thought":"先看工作区结构","tool":"fs.list","args":{"path":"."}}\n```\n' +
+      '1) 要调用本机工具时，只输出一个 JSON 代码块，块外不要有任何文字：{"thought":"一句话理由","tool":"工具名","args":{…}}。\n' +
+      '2) 不需要工具时，直接写给用户的正文。标题、换行和列表都保留，不要包进 JSON，也不要为了符合格式重写。\n' +
+      '3) 若仍要用 JSON 收尾：{"thought":"一句话理由","final":"给用户的终答纯文本"}。字符串里双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。\n' +
+      '4) 格式示例：\n```json\n{"thought":"先看工作区结构","tool":"fs.list","args":{"path":"."}}\n```\n' +
       '【循环机制】工具结果会以 [[OBSERVATION]] 消息回灌给你。' + budget + '\n' +
       '观察回灌有长度上限、整轮累计上下文受预算约束：请用小 maxBytes 与精确路径，避免重复读取同一文件，信息足够立刻 final。\n' +
-      '若收到 [[PROTOCOL-REPAIR]]，说明你上次回复违约：需要工具就输出 tool。上一条已是给用户的答复时，final 用空字符串，不要重写、不要删标题、不要压成一段。\n' +
+      '若收到 [[PROTOCOL-REPAIR]]，说明上一条工具 JSON 没解析成功：重新输出一个合法 tool 决策。已经写给用户的正文不要重写。\n' +
       '若收到 [[CTX-FINAL]]，说明上下文预算接近耗尽：不要再调用工具，立刻基于已有信息输出 final 收尾。\n' +
       '目标：' + goal;
   }
@@ -445,6 +445,11 @@
       if (pc.indexOf(fc.slice(i, i + 20)) >= 0) hit++;
     }
     return n > 0 && hit / n >= 0.6;
+  }
+  /* 只有半截工具 JSON 才算协议失败。没有代码块、也没有 {" 的正文就是给用户的答复。 */
+  function hxToolAttempt(text) {
+    const s = String(text || '');
+    return /```/.test(s) || /\{\s*"/.test(s);
   }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
@@ -768,7 +773,15 @@
           }
         }
         if (!d || (d.final === undefined && !d.tool)) {
-          // 协议违约：交给已注册守卫（当前 protocolRepair），提醒用尽降级 plain
+          if (!hxToolAttempt(r.text) && String(r.text || '').trim()) {
+            const ftxt = String(r.text || '').trim();
+            steps.push({ k: 'final', thought: '', text: ftxt });
+            r.text = ftxt;
+            r.html = mdToHtml(ftxt);
+            updateReplyCard(round, pid);
+            break;
+          }
+          // 半截工具 JSON：交给 protocolRepair，提醒用尽再按普通回复展示
           const g = await runHxGuards({ protocolInvalid: true, round, pid, r, steps, phase, repairs, imgs: roundImgs, ask, blankBody });
           if (g) {
             if (g.repairs != null) repairs = g.repairs;

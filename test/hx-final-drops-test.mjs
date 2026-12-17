@@ -3,11 +3,14 @@ import { readFileSync } from 'node:fs';
 const src = readFileSync(new URL('../src/harness/harness.js', import.meta.url), 'utf8');
 const start = src.indexOf('function hxRepairPrior(steps)');
 const end = src.indexOf('function hxRepairMsg(', start);
+const toolAt = src.indexOf('function hxToolAttempt(text)');
+const toolEnd = src.indexOf('function hxRepairMsg(', toolAt);
 if (start < 0 || end < 0) {
   console.error('missing hxFinalDropsAnswer');
   process.exit(1);
 }
 const { hxRepairPrior, hxFinalDropsAnswer } = new Function(src.slice(start, end) + '\nreturn { hxRepairPrior, hxFinalDropsAnswer };')();
+const hxToolAttempt = new Function(src.slice(toolAt, toolEnd) + '\nreturn hxToolAttempt;')();
 
 const long = '发布仓库只放安装包。源码在另一个仓库。'.repeat(8);
 let n = 0;
@@ -26,5 +29,7 @@ ok(!hxFinalDropsAnswer(full + '\n补充：许可证在源码仓。', full), 'lon
 const steps = [{ k: 'repair', prior: long }, { tool: 'fs.list' }];
 ok(hxRepairPrior(steps) === '', 'tool after repair keeps the new final');
 ok(hxRepairPrior([{ k: 'repair', prior: long }]) === long, 'repair with no tool keeps the prior');
+ok(!hxToolAttempt('给你几种不同风格，直接复制发群里：\n\n简短平和版'), 'prose is the answer');
+ok(hxToolAttempt('{"thought":"先看","tool":"fs.list","args":{"path":"."'), 'broken tool JSON is a repair');
 
 console.log('hx-final-drops ' + n + ' ok');

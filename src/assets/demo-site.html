@@ -120,19 +120,19 @@
       const fedImg = obs.includes('【回复图片】' + img);
       return j({ thought: aok ? '脚本已写入（经用户批准），下载链路打通。' : '写入被拒绝或失败，如实汇报。', final: (aok ? '批准语义演练完成：终答里的「请求批准」被判违约 → 语义提醒 → fs.write 下载脚本决策 → 用户批准 → 脚本已写入工作区。' : '批准语义演练：写入被拒绝或失败，循环如实收尾。') + '观察含回复图片URL：' + (fedImg ? '是' : '否') + '（演练不真实联网下载）。' });
     }
-    // 输出不稳定演练：首次给 prose（违约），收到 [[PROTOCOL-REPAIR]] 后改为合法 JSON 决策
+    // 输出不稳定演练：首次给半截工具 JSON，收到 [[PROTOCOL-REPAIR]] 后改为合法决策。完整正文不是违约。
     if (wantUnstable) {
       if (agentRepairs === 0) {
-        const prose = '好的，我先看看工作区……嗯，让我整理一下思路再回答你。（这段是普通 prose，没有决策 JSON）';
-        return { text: prose, html: '<p>' + prose + '</p>' };
+        const raw = '{"thought":"先看工作区","tool":"fs.list","args":{"path":"."';
+        return { text: raw, html: '<pre><code>' + raw.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</code></pre>' };
       }
       if (!obs) return j({ thought: '收到约束提醒，改为只输出一个 JSON 决策。', tool: 'fs.list', args: { path: '.' } });
       return j({ thought: '观察已回灌，输出终答。', final: '协议修复演练完成：首次回复未遵循协议，聚合台发 [[PROTOCOL-REPAIR]] 提醒后改为合法 JSON 决策，循环没有中断（共提醒 ' + agentRepairs + ' 次）。' });
     }
-    // 顽固违约演练：提醒用尽仍不输出 JSON → 聚合台降级为普通回复
+    // 顽固违约演练：每次都是半截工具 JSON，提醒用尽后按普通回复留下这段文字
     if (wantStubborn) {
-      const prose = '我还是想用自然语言回答：工作区看起来是一个 Electron 桌面项目。（始终不输出决策 JSON）';
-      return { text: prose, html: '<p>' + prose + '</p>' };
+      const raw = '{"thought":"我还是想用自然语言回答：工作区看起来是一个 Electron 桌面项目。（始终不输出完整决策 JSON）"';
+      return { text: raw, html: '<pre><code>' + raw.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</code></pre>' };
     }
     // 任务拆解演练：阶段 1 走满 4 步只读查询，步数用尽后聚合台压缩续跑，阶段 2 收敛终答
     if (wantDecompose) {
