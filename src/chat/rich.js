@@ -461,22 +461,4 @@
     const a = e.target.closest && e.target.closest('a[data-external]');
     if (a) { e.preventDefault(); window.polychat.openExternal(a.getAttribute('href')); }
   });
-  // chip Tooltip 边缘 clamp：水平方向收进卡片正文矩形，垂直方向空间不足时向上翻转
-  $('#thread').addEventListener('mouseover', (e) => {
-    const el = e.target.closest && e.target.closest('.pc-ref, .img-fallback');
-    if (!el) return;
-    const body = el.closest('.rcard-body') || el.parentElement;
-    if (!body) return;
-    const er = el.getBoundingClientRect(), br = body.getBoundingClientRect();
-    const cs = getComputedStyle(el, '::after');
-    const tw = (parseFloat(cs.width) || 0) + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) + 4;
-    const th = (parseFloat(cs.height) || 0) + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + 4;
-    const center = er.left + er.width / 2, half = tw / 2 + 6;
-    let dx = 0;
-    if (center - half < br.left) dx = br.left + half - center;
-    else if (center + half > br.right) dx = br.right - half - center;
-    el.style.setProperty('--tip-dx', dx.toFixed(1) + 'px');
-    const up = er.bottom + 7 + th > window.innerHeight - 4 && er.top - 7 - th > 4;
-    if (up) el.setAttribute('data-tip-up', ''); else el.removeAttribute('data-tip-up');
-  });
 
