@@ -42,6 +42,11 @@
       const sig = ((img.getAttribute('class') || '') + ' ' + (img.getAttribute('alt') || '') + ' ' + (img.getAttribute('src') || '')).toLowerCase();
       if (/avatar|portrait|用户头像|助手头像/.test(sig)) img.remove();
     });
+    doc.body.querySelectorAll('div,span,p').forEach((el) => {
+      if (!el.parentNode || el.querySelector('table,pre,img,ul,ol')) return;
+      const t = (el.textContent || '').replace(/\s+/g, '');
+      if (t === '免费' || /^免费今天\d{1,2}[:：]\d{2}$/.test(t) || /^今天\d{1,2}[:：]\d{2}$/.test(t)) el.remove();
+    });
     const clean = (el) => {
       if (!el || !el.parentNode) return;
       const tag = el.tagName;

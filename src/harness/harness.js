@@ -471,7 +471,7 @@
       .replace(/你的\s*AI\s*助手[，,]?\s*助力每日工作学习/g, '')
       .replace(/json\s*复制\s*下载/gi, '')
       .replace(/^[ \t]*(?:已搜索|搜索|阅读|浏览|查阅)\s*\d+\s*个(?:关键词|网页|页面|篇|资料).{0,40}$/gm, '')
-      .replace(/免费\s*今天\s*\d{1,2}:\d{2}/g, '')
+      .replace(/免费[\s·•]{0,4}今天[\s]{0,4}\d{1,2}[:：]\d{2}/g, '')
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
@@ -533,6 +533,21 @@
     let t = String(s || '');
     if (/\\n/.test(t) && /\\n\s*(?:#|\||\d+\.\s)/.test(t)) t = t.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
     return t;
+  }
+  function hxDropPromptEcho(text, goal) {
+    const s = String(text || '');
+    const at = s.indexOf('[[POLYCHAT-AGENT]]');
+    const at2 = s.indexOf('【第一步】');
+    const cut = at >= 0 ? at : at2;
+    if (cut < 0) return s;
+    const q = String(goal || '').trim();
+    if (q.length >= 4) {
+      const qi = s.indexOf(q, cut);
+      if (qi >= 0) return s.slice(qi + q.length).replace(/^\s*已思考[（(][^）)]*[）)]\s*/, '').trim();
+    }
+    const tail = s.indexOf('接到之前不要回答', cut);
+    if (tail >= 0) return s.slice(tail + '接到之前不要回答'.length).trim();
+    return s.slice(cut).trim();
   }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
@@ -872,7 +887,7 @@
         }
         if (!d || (d.final === undefined && !d.tool)) {
           if (!hxToolAttempt(r.text) && String(r.text || '').trim()) {
-            let ftxt = hxStripWidget(hxAnswerBody(String(r.text || '').trim(), r.html, pid));
+            let ftxt = hxDropPromptEcho(hxStripWidget(hxAnswerBody(String(r.text || '').trim(), r.html, pid)), goal);
             const miss = hxFormatMiss(ftxt, goal);
             if (miss && fmtTries < 1) {
               fmtTries++;
@@ -917,7 +932,7 @@
           }
           const prior = hxRepairPrior(steps);
           if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = hxSalvageFinal(prior) || prior;
-          ftxt = hxStripWidget(hxAnswerBody(ftxt, r.html, pid));
+          ftxt = hxDropPromptEcho(hxStripWidget(hxAnswerBody(ftxt, r.html, pid)), goal);
           const miss = hxFormatMiss(ftxt, goal);
           if (miss && fmtTries < 1) {
             fmtTries++;

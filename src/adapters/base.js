@@ -161,10 +161,13 @@ function replyRoot(node) {
     const p = el.parentElement;
     if (p === document.body || p === document.documentElement) break;
     const mark = ((p.getAttribute('data-testid') || '') + ' ' + (p.getAttribute('data-message-author-role') || '') + ' ' + String(p.className || ''));
-    if (/send_message|user-message|human-message/.test(mark)) break;
-    if ((p.innerText || '').length > (el.innerText || '').length * 2 + 800) break;
+    if (/send_message|user-message|human-message|ds-think-content/.test(mark)) break;
+    const pText = p.innerText || '';
+    const eText = el.innerText || '';
+    if (pText.length > eText.length * 2 + 800) break;
+    if (!/POLYCHAT-AGENT|【第一步】/.test(eText) && /POLYCHAT-AGENT|【第一步】/.test(pText)) break;
     el = p;
-    if (/receive_message|segment-assistant|claude-message|speech-text|answerItem|model-response/.test(mark)) break;
+    if (/receive_message|segment-assistant|claude-message|speech-text|answerItem|model-response|assistant-message/.test(mark)) break;
   }
   return el || node;
 }

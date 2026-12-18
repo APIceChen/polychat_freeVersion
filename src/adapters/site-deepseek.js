@@ -19,7 +19,7 @@ class DeepSeekAdapter extends SiteAdapter {
       send: ['div[role="button"]:has(svg)', '.ds-button--primary'],
       // 旧 stop 选择器已失配（生成全程 [class*=stop] 不命中）；真实停止信号是上述 primary 圆钮图标切换，但瞬态不可靠，留作他版兜底
       stop: ['div[role="button"] .ds-icon-stop', '[class*="stop"]'],
-      response: ['.ds-markdown'],
+      response: ['.ds-assistant-message-main-content', '.ds-markdown'],
       enterToSend: true
     };
   }

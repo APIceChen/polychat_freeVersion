@@ -10,7 +10,7 @@ if (start < 0 || end < 0) {
   process.exit(1);
 }
 const { hxRepairPrior, hxFinalDropsAnswer } = new Function(src.slice(start, end) + '\nreturn { hxRepairPrior, hxFinalDropsAnswer };')();
-const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal };')();
+const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho };')();
 
 const long = '发布仓库只放安装包。源码在另一个仓库。'.repeat(8);
 let n = 0;
@@ -68,5 +68,9 @@ const dsClean = hxStripWidget(ds);
 ok(!dsClean.includes('json复制下载') && !dsClean.includes('搜索 2'), 'DeepSeek code-bar and search hint are stripped');
 const got = hxSalvageFinal(dsClean);
 ok(got.startsWith('# 同期头部模型对比') && got.indexOf('| --- |') > 0, 'DeepSeek final markdown is unescaped');
+const echoed = '[[POLYCHAT-AGENT]] v1\n【第一步】只输出一个 JSON\n问题：\n性价比而言如何选择\n已思考（用时 6 秒）用户想了解如何选择。\n\n## 选型\n按场景选。';
+const cut = hxDropPromptEcho(echoed, '性价比而言如何选择');
+ok(!cut.includes('POLYCHAT-AGENT') && !cut.includes('【第一步】') && cut.includes('## 选型'), 'prompt echo is cut out of the answer');
+ok(hxStripWidget('免费今天 10:35\n## 标题').includes('标题') && !hxStripWidget('免费·今天 10:35').includes('免费'), 'doubao free-tier stamp is dropped');
 
 console.log('hx-final-drops ' + n + ' ok');
