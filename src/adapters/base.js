@@ -456,5 +456,6 @@ function guestHistory(cfg) {
   return out.slice(0, 30);
 }
 
-window.PolyGuest = { guestSend, guestPoll, guestRestrict, guestScrape, guestInlineImages, guestConvInfo, guestHistory };
+window.isSvgDumpText = isSvgDumpText;
+window.PolyGuest = { guestSend, guestPoll, guestRestrict, guestScrape, guestInlineImages, guestConvInfo, guestHistory, guestInvoke, isSvgDumpText };
 })();

@@ -1,7 +1,7 @@
 /* 聚言 PolyChat — 渲染进程核心：DOM/转义/存储/加密档案写穿/全局状态 *
  * classic script：与其余 src/*.js 共享全局词法作用域，加载顺序见 index.html（拼接序＝原 app.js 执行序）。 */
 'use strict';
-  const { PROVIDERS, guestSend, guestPoll, guestRestrict, guestScrape, guestInlineImages, guestConvInfo, guestHistory } = window.PolyAdapters;
+  const { PROVIDERS, guestSend, guestPoll, guestRestrict, guestScrape, guestInlineImages, guestConvInfo, guestHistory, guestInvoke } = window.PolyAdapters;
   /* 本地大脑（Ollama / 任意 OpenAI 兼容后端）是虚拟参与者：没有 webview、不需要登录，
      但和真实站点一样拥有回复卡 / 主回复 / Harness 步骤轨 / 导出。id 固定为 'brain'，不进入 PROVIDERS（避免站点列表/接力/关联污染）。 */
   const BRAIN_PROV = { id: 'brain', name: '本地大脑', short: 'AI', hue: '#a78bfa', local: true, virtual: true, loginHosts: [], composer: [], send: [], stop: [], response: [], enterToSend: false, caps: ['chat', 'local'] };

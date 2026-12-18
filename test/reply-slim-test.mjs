@@ -24,6 +24,8 @@ function guestPoll(cfg) { return cfg; }
 const expr = guestInvoke(guestPoll, { response: ['.md'] });
 ok(expr.includes('function slimReplyClone') && expr.includes('function replyRoot') && expr.includes('return guestPoll('), 'guest call carries the shared slim');
 ok(expr.includes('".md"'), 'config is passed into the guest call');
+ok(src.includes('guestInvoke, isSvgDumpText'), 'guestInvoke is exported out of the guest IIFE');
+ok(readFileSync(new URL('../src/core/core.js', import.meta.url), 'utf8').includes('guestInvoke } = window.PolyAdapters'), 'renderer destructures guestInvoke');
 
 const files = ['chat/lifecycle.js', 'chat/cards.js', 'harness/harness.js', 'harness/agent.js', 'core/shell.js', 'services/mcp-bridge.js'];
 for (const f of files) {
