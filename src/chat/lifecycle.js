@@ -397,7 +397,7 @@
       siteTargets = siteTargets.concat(['brain']);   // 显式「参与聚合」：与站点并列回答
     }
     siteTargets.forEach((pid) => { if (pid !== 'brain') banLogCall(pid, 'manual', prompt); });   // FR-2a 取证账本：人工发送也入桶（本地大脑无风控）
-    const payload = buildPayload(prompt, atts, hxOn ? null : prevRound);
+    const payload = buildPayload(prompt, atts, prevRound);
     // 聚合栏「关联记忆」：按当前提问检索当前会话 + 全局记忆；普通聚合直接前缀给所有站点/大脑，
     // Harness 网页协议并入 hxProtocol，AI 后端由 round.memLine 交给 hxDrive 首轮 system。
     const mem = memAutoOn() ? await memorySemanticLine(prompt) : { line: '', titles: [], mode: 'off' };
@@ -408,7 +408,7 @@
     }
     const round = {
       id: 'r' + (roundSeq++), ts: now(), at: Date.now(), prompt: prompt || '(仅附件)',
-      ctx: hxOn ? false : $('#ctxToggle').checked && !!prevRound,
+      ctx: $('#ctxToggle').checked && !!prevRound,
       ctxSrc: payload.ctxSrc || '',
       hx: hxOn ? {} : undefined,
       hxCtx: hxOn ? {} : undefined,

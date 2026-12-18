@@ -10,7 +10,7 @@ if (start < 0 || end < 0) {
   process.exit(1);
 }
 const { hxRepairPrior, hxFinalDropsAnswer } = new Function(src.slice(start, end) + '\nreturn { hxRepairPrior, hxFinalDropsAnswer };')();
-const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite };')();
+const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking };')();
 
 const long = '发布仓库只放安装包。源码在另一个仓库。'.repeat(8);
 let n = 0;
@@ -39,10 +39,13 @@ const goal = '请对比 JEPA 和 LLM，并给一张流程图';
 ok(hxFormatMiss('JEPA 预测表征。LLM 预测 token。', goal) === 'table', 'comparison without a pipe table is a format miss');
 ok(hxFormatMiss('| 路线 | 目标 |\n| --- | --- |\n| JEPA | 表征 |', '请做对比表') === '', 'a pipe table satisfies the table rule');
 ok(hxFormatMiss('Mermaid 对比图代码\n预览\n查看代码', goal) === 'widget', 'site preview chrome is a format miss');
-ok(hxReaskMsg(goal).startsWith(goal) && !hxReaskMsg(goal).includes('PROTOCOL-REPAIR'), 'reask repeats the original question');
+ok(hxReaskMsg(goal).includes(goal) && hxReaskMsg(goal).includes('请继续回答'), 'reask keeps the original question');
+ok(hxReaskMsg(goal, 'JEPA 不预测 token').includes('已有内容：JEPA 不预测 token'), 'reask carries what was already said');
+ok(hxStillWorking('已思考（用时 6 秒）搜索到 43 个网页'), 'searching text is not a finished answer');
+ok(!hxStillWorking('{"final":"# 标题\\n正文"}'), 'a final JSON is finished');
 ok(!hxOnQuestion('好的，我按标准 Markdown 重新生成。', goal), 'a reply about the retry is not the answer');
 ok(hxOnQuestion('JEPA 不预测 token，LLM 逐 token 生成。', goal), 'a reply that still discusses the question stays');
-ok(hxFormatMiss('对比一下：普通调用和 Agent。', '常规流程是什么') === 'table', '对比 in the answer still needs a pipe table');
+ok(hxFormatMiss('对比一下：普通调用和 Agent。', '常规流程是什么') === '', '对比 in passing prose is not a missing table');
 const dirty = '常规流程：预览查看代码生成失败，请重试豆包你的 AI 助手，助力每日工作学习\n\n单次请求、单次应答。';
 const cleaned = hxStripWidget(dirty);
 ok(!cleaned.includes('查看代码') && !cleaned.includes('请重试') && cleaned.includes('单次请求'), 'widget residue is stripped before the release check');

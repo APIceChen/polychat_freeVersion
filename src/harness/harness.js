@@ -482,13 +482,22 @@
     const g = String(goal || '');
     if (/查看代码|查看源码|生成失败，?\s*请重试|你的\s*AI\s*助手/.test(s)) return 'widget';
     if (/Mermaid 对比图代码/.test(s) && !/```[ \t]*mermaid\b/i.test(s)) return 'widget';
-    if ((/对比|表格/.test(g) || /对比/.test(s)) && !/\|\s*-{3,}/.test(s)) return 'table';
+    if ((/对比|表格/.test(g)) && !/\|\s*-{3,}/.test(s)) return 'table';
     if (/流程图|mermaid/i.test(g) && !/```[ \t]*mermaid\b/i.test(s)) return 'mermaid';
     return '';
   }
   /* 重问的正文是原问题。格式只是附在问题后面的一句，不能变成新的提问。 */
-  function hxReaskMsg(goal) {
-    return String(goal || '').trim() + '\n\n用标准 Markdown 回答上面的问题。对比用管道表，流程用 ```mermaid。';
+  function hxReaskMsg(goal, prior) {
+    const q = String(goal || '').trim();
+    const p = String(prior || '').replace(/\s+/g, ' ').trim();
+    const ctx = p ? '已有内容：' + p.slice(0, 500) + '\n\n' : '';
+    const fmt = /对比|表格/.test(q) ? '\n需要对比时用管道表。' : '';
+    return ctx + '请继续回答：' + q + fmt;
+  }
+  function hxStillWorking(text) {
+    const s = String(text || '');
+    if (/"final"\s*:/.test(s) || /\|\s*-{3,}/.test(s)) return false;
+    return /已思考（用时|搜索到\s*\d+\s*个|浏览\s*\d+\s*个页面|正在搜索|搜索结果回来了|我将同时进行多项搜索/.test(s);
   }
   /* 第二次回答必须还在回答原问题。只复述格式要求、不出现原问题里的词，视为跑偏。 */
   function hxOnQuestion(text, goal) {
@@ -871,6 +880,19 @@
     try {
       grabImgs();   // 首轮协议回复由 sendPrompt 产出、不经 ask：入口先抓一次图片 URL
       let aiFail = false;
+      async function hxWaitOut(text) {
+        let cur = String(text || '');
+        if (!hxStillWorking(cur) || aiB || !hxLiveSite(p)) return cur;
+        const rt = RT[p.id];
+        if (!rt || !rt.wv) return cur;
+        for (let i = 0; i < 12 && hxStillWorking(cur); i++) {
+          await sleep(1500);
+          let s;
+          try { s = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); } catch (_) { break; }
+          if (s && s.text) cur = s.text;
+        }
+        return cur;
+      }
       if (aiB && !resume && !steps.some((s) => s.k !== 'mem')) {
         // AI 模式首轮：环境快照与记忆库并入 system（只注入一次；后续步骤只回灌观察）
         round.hxAIEnv = await hxEnvLine().catch(() => '');
@@ -907,14 +929,22 @@
         }
         if (!d || (d.final === undefined && !d.tool)) {
           if (!hxToolAttempt(r.text) && String(r.text || '').trim()) {
+            if (hxStillWorking(r.text)) r.text = await hxWaitOut(r.text);
             let ftxt = hxDropPromptEcho(hxStripWidget(hxAnswerBody(String(r.text || '').trim(), r.html, pid)), goal);
+            if (hxStillWorking(ftxt)) {
+              steps.push({ k: 'plain', text: '站点还在思考或搜索，这次不判格式。' });
+              r.text = ftxt;
+              r.html = mdToHtml(ftxt);
+              updateReplyCard(round, pid);
+              break;
+            }
             const miss = hxFormatMiss(ftxt, goal);
             if (miss && fmtTries < 1) {
               fmtTries++;
               steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
               renderHxSteps(round, pid);
               blankBody();
-              if (await ask(hxReaskMsg(goal), '按原问题重问')) continue;
+              if (await ask(hxReaskMsg(goal, ftxt), '按原问题重问')) continue;
             }
             if (miss) {
               steps.push({ k: 'plain', text: '格式仍未通过（' + miss + '），未放行终答' });
@@ -954,13 +984,20 @@
           const prior = hxRepairPrior(steps);
           if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = hxSalvageFinal(prior) || prior;
           ftxt = hxDropPromptEcho(hxStripWidget(hxAnswerBody(ftxt, r.html, pid)), goal);
+          if (hxStillWorking(ftxt)) {
+            steps.push({ k: 'plain', text: '站点还在思考或搜索，这次不判格式。' });
+            r.text = ftxt;
+            r.html = mdToHtml(ftxt);
+            updateReplyCard(round, pid);
+            break;
+          }
           const miss = hxFormatMiss(ftxt, goal);
           if (miss && fmtTries < 1) {
             fmtTries++;
             steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
             renderHxSteps(round, pid);
             blankBody();
-            if (await ask(hxReaskMsg(goal), '按原问题重问')) continue;
+            if (await ask(hxReaskMsg(goal, ftxt), '按原问题重问')) continue;
           }
           if (miss) {
             steps.push({ k: 'plain', text: '格式仍未通过（' + miss + '），未放行终答' });
