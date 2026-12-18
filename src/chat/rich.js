@@ -415,7 +415,8 @@
       const bm = ln.match(/^\u0000(\d+)\u0000$/);
       if (bm) { flush(); out.push(blocks[+bm[1]]); continue; }
       if (/^\s*$/.test(ln)) { flush(); continue; }
-      if (/^搜索\s*\d+\s*个关键词/.test(ln)) { flush(); out.push('<div class="reply-process">' + inline(ln) + '</div>'); continue; }
+      if (/^(?:已搜索|搜索|阅读|浏览|查阅)\s*\d+\s*个(?:关键词|网页|页面|篇|资料)/.test(ln) && ln.trim().length < 60) { flush(); continue; }
+      if (/免费\s*今天\s*\d{1,2}:\d{2}/.test(ln) && ln.trim().length < 40) { flush(); continue; }
       const h = ln.match(/^(#{1,6})\s+(.*)$/);
       if (h) { flush(); const l = h[1].length; out.push('<h' + l + '>' + inline(h[2]) + '</h' + l + '>'); continue; }
       if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { flush(); out.push('<hr>'); continue; }
@@ -530,6 +531,8 @@
       if (/^(预览|查看代码|查看源码)$/.test(t)) continue;
       if (t === '豆包' && /^你的 AI 助手/.test((lines[i + 1] || '').trim())) { i++; continue; }
       if (/^你的 AI 助手，助力每日工作学习$/.test(t)) continue;
+      if (/^(?:已搜索|搜索|阅读|浏览|查阅)\s*\d+\s*个(?:关键词|网页|页面|篇|资料)/.test(t) && t.length < 60) continue;
+      if (/免费\s*今天\s*\d{1,2}:\d{2}/.test(t) && t.length < 40) continue;
       out.push(lines[i]);
     }
     return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();

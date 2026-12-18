@@ -47,6 +47,9 @@ const dirty = '常规流程：预览查看代码生成失败，请重试豆包�
 const cleaned = hxStripWidget(dirty);
 ok(!cleaned.includes('查看代码') && !cleaned.includes('请重试') && cleaned.includes('单次请求'), 'widget residue is stripped before the release check');
 ok(hxFormatMiss(cleaned, '常规流程是什么') === '', 'cleaned prose with no comparison can pass');
+const banner = '搜索 3 个关键词，参考 11 篇资料 免费今天 10:09\n\n## 标题\n正文';
+const noBanner = hxStripWidget(banner);
+ok(!noBanner.includes('搜索 3') && !noBanner.includes('免费今天') && noBanner.includes('标题'), 'site hint bar is dropped');
 
 const agentSrc = readFileSync(new URL('../src/harness/agent.js', import.meta.url), 'utf8');
 const nAt = agentSrc.indexOf('function normalizeDecision(o)');
