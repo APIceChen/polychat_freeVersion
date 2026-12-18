@@ -453,6 +453,35 @@
     if (/\{\s*"/.test(s)) return true;
     return /```[ \t]*json\b/i.test(s) && /"(?:tool|final)"/.test(s);
   }
+  /* 终答不符合标准 Markdown。只在原问题明确要表格或流程图时才算缺格式，避免普通问答被重问。 */
+  function hxFormatMiss(text, goal) {
+    const s = String(text || '');
+    const g = String(goal || '');
+    if (/查看代码|查看源码/.test(s)) return 'widget';
+    if (/Mermaid 对比图代码/.test(s) && !/```[ \t]*mermaid\b/i.test(s)) return 'widget';
+    if (/对比|表格/.test(g) && !/\|\s*-{3,}/.test(s)) return 'table';
+    if (/流程图|mermaid/i.test(g) && !/```[ \t]*mermaid\b/i.test(s)) return 'mermaid';
+    return '';
+  }
+  /* 重问的正文是原问题。格式只是附在问题后面的一句，不能变成新的提问。 */
+  function hxReaskMsg(goal) {
+    return String(goal || '').trim() + '\n\n用标准 Markdown 回答上面的问题。对比用管道表，流程用 ```mermaid。';
+  }
+  /* 第二次回答必须还在回答原问题。只复述格式要求、不出现原问题里的词，视为跑偏。 */
+  function hxOnQuestion(text, goal) {
+    const g = String(goal || '');
+    const t = String(text || '').replace(/\s+/g, '');
+    if (g.trim().length < 4) return true;
+    const chunks = (g.match(/[\u4e00-\u9fff]{4}/g) || []).slice(0, 12).concat((g.match(/[A-Za-z]{4,}/g) || []).slice(0, 8));
+    if (!chunks.length) return true;
+    return chunks.some((c) => t.includes(c));
+  }
+  function hxKeptAnswer(ftxt, steps, goal) {
+    const reasked = steps.some((s) => s.text === '格式不符，按原问题再问一次');
+    const prior = hxRepairPrior(steps);
+    if (reasked && prior && !hxOnQuestion(ftxt, goal)) return prior;
+    return ftxt;
+  }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
       '请立刻重新输出：且仅输出一个 ```json 代码块，内容为 {"thought":"…","tool":"…","args":{…}} 或 {"thought":"…","final":"…"}。\n' +
@@ -720,6 +749,7 @@
     let phase = Math.min(phaseCap, Math.floor(used / HX_MAX) + 1);
     let step = used % HX_MAX;
     let repairs = steps.filter((s) => s.k === 'repair').length;
+    let fmtTries = 0;
     let roundImgs = [];  // 本轮站点回复里出现过的 http(s) 图片 URL（累计去重，最多 3 个）：生图往往在违约那条回复里，后续观察/修复仍需带上
     // 首轮协议回复由 sendPrompt 直接 runProvider 产出（不经 ask），故入口处也要抓一次，否则站点自带生图的 URL 永远进不了下载链路
     const grabImgs = () => { for (const u of hxImgsOf(r.html)) if (roundImgs.indexOf(u) < 0 && roundImgs.length < 3) roundImgs.push(u); };
@@ -785,10 +815,18 @@
         }
         if (!d || (d.final === undefined && !d.tool)) {
           if (!hxToolAttempt(r.text) && String(r.text || '').trim()) {
-            const ftxt = hxAnswerBody(String(r.text || '').trim(), r.html, pid);
-            steps.push({ k: 'final', thought: '', text: ftxt });
-            r.text = ftxt;
-            r.html = mdToHtml(ftxt);
+            let ftxt = hxAnswerBody(String(r.text || '').trim(), r.html, pid);
+            if (fmtTries < 1 && hxFormatMiss(ftxt, goal)) {
+              fmtTries++;
+              steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
+              renderHxSteps(round, pid);
+              blankBody();
+              if (await ask(hxReaskMsg(goal), '按原问题重问')) continue;
+            }
+            const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
+            steps.push({ k: 'final', thought: '', text: ftxt2 });
+            r.text = ftxt2;
+            r.html = mdToHtml(ftxt2);
             updateReplyCard(round, pid);
             break;
           }
@@ -815,9 +853,17 @@
           const prior = hxRepairPrior(steps);
           if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = prior;
           ftxt = hxAnswerBody(ftxt, r.html, pid);
-          steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: ftxt });
-          r.text = ftxt;
-          r.html = mdToHtml(ftxt);
+          if (fmtTries < 1 && hxFormatMiss(ftxt, goal)) {
+            fmtTries++;
+            steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
+            renderHxSteps(round, pid);
+            blankBody();
+            if (await ask(hxReaskMsg(goal), '按原问题重问')) continue;
+          }
+          const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
+          steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: ftxt2 });
+          r.text = ftxt2;
+          r.html = mdToHtml(ftxt2);
           updateReplyCard(round, pid);
           break;
         }
