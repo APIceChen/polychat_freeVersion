@@ -358,37 +358,29 @@
     try { const r = await window.polychat.harness.exec({ cmd: 'python --version' }); if (r.ok) py = String(r.stdout || '').trim() || '可用'; } catch (_) {}
     return '环境快照：' + JSON.stringify(si.info) + '\nPython：' + py + '\n工作区顶层：' + (ls.ok ? ls.entries.map((e) => (e.dir ? '[目录] ' : '') + e.name).join('、') : ls.error) + '\n';
   }
+  function hxGuideText() {
+    return '工具：sys.info {}；fs.list {"path":"."}；fs.read {"path":"相对路径","maxBytes":4000}；fs.write {"path":"相对路径","content":"…"}；shell.exec {"cmd":"python --version"}；memory.search {"query":"…","limit":5}；memory.write {"text":"…","title":"…","tags":[]}。\n' +
+      '只读自动执行。写入和 shell 的非只读命令需在回复卡批准。\n' +
+      'shell 白名单：node npm npx git python pip dir ls pwd。cmd 内禁止 ; | & > < 反引号 $ 和换行。\n' +
+      '路径相对工作区根目录，用正斜杠 /。越出工作区会被沙箱拒绝。其它盘请用户点输入栏「工作区」切换，或 dir D:\\。\n' +
+      '【本机执行环境】以 Python 为主：先 fs.write 写 .py，再 shell.exec{"cmd":"python 脚本.py"}。缺库 pip install 需批准。\n' +
+      '【执行分级】网页站点若能自己产出文件，Harness 只下载产物。本机写入和执行需批准。不要在正文里请求批准。\n' +
+      '只有 memory.write 成功之后，终答才能说已存入记忆库。禁止使用站点的生图、画布和代码运行。';
+  }
   function hxProtocol(goal, envLine, memLine, maxSteps, phases) {
     const budget = phases > 1
-      ? '本阶段最多 ' + maxSteps + ' 步；用尽后聚合台会自动压缩已完成步骤并发 [[CONTINUE]] 让你进入下一阶段（共 ' + phases + ' 阶段 / ' + (maxSteps * phases) + ' 步），所以不必急于收尾，但信息足够时请立刻给 final。'
-      : '最多 ' + maxSteps + ' 步，信息足够时请立刻给 final。';
-    return '[[POLYCHAT-AGENT]] v1\n你是聚言 Harness 的推理大脑。本机工具由 Harness 沙箱真实执行，你只输出决策，不要臆造执行结果。\n' + envLine + memLine +
-      '【本机执行环境】以 Python 为主语言：shell.exec 白名单含 python/pip。读二进制/PDF/数据处理/网络/计算等超出只读文本的能力，不要找现成组合工具——先 fs.write 写 .py 脚本，再 shell.exec{"cmd":"python 脚本.py"} 执行；缺库可 pip install（需批准）。脚本与产物放工作区可复用；stdout 只打印精简结论，大数据写文件后再 fs.read 摘要。\n' +
-      '【可用工具】\n' +
-      'sys.info{} 本机系统与工作区信息（只读·自动执行）\n' +
-      'fs.list{"path":"."} 列目录（只读·自动执行）\n' +
-      'fs.read{"path":"polychat/package.json","maxBytes":4000} 读文件（只读·自动执行）\n' +
-      'fs.write{"path":"…","content":"…"} 写文件（需用户在回复卡内批准）\n' +
-      'shell.exec{"cmd":"python --version"} 执行命令（白名单 node/npm/npx/git/python/pip/dir/ls/pwd；只读查询自动执行，其余需批准；cmd 内禁止 ; | & > < 反引号 $ 和换行）\n' +
-      'memory.search{"query":"部署端口","limit":5} 检索本机记忆库（只读·自动执行）\n' +
-      'memory.write{"text":"要记住的结论","title":"标题","tags":["约定"]} 写入本机记忆（需批准；scope 可选 global/session）\n' +
-      '【记忆写入】只有实际输出 memory.write 决策并获得批准/成功观察后，才可以在 final 中声称“已存入记忆库”；不要只在 final 里声称。\n' +
-      '【路径规则】一律相对工作区根目录、用正斜杠 /（如 polychat/src/app.js）；越出工作区会被沙箱拒绝。要看其它盘/目录：请用户点输入栏「工作区」切换，或改用只读命令 dir D:\\。\n' +
-      '【站点能力边界】你只是推理大脑：禁止使用聊天站点自带的技能/工具（AI 生图、生视频、搜索执行、代码运行、插件、画布等），也不要让站点替本机执行动作；本机动作一律输出 JSON 决策交 Harness 沙箱。任务超出上表能力（例如「生成图片」本身）时，用 final 如实说明边界并给可行替代，不要臆造已执行。\n' +
-      '【执行分级】网页站点大脑：若站点自带在线代码执行/文件生成容器，优先让站点产出文件，Harness 只下载产物，不在本机重复执行站点代码；本机工具仅补站点做不到的本地操作。本地模型大脑：本机执行为批准制受限沙箱（L0+闸门，目标 L1），写入/执行需批准。\n' +
-      '【批准语义】写入与非只读执行的批准闸门，由 Harness 在收到 tool 决策后自动弹给用户；你只需输出 tool 决策。禁止在 final 或散文里请求批准、罗列待批准路径——那不会触发闸门，只会让任务停摆。\n' +
-      '【回复图片下载】站点回复中的图片 URL 会以【回复图片】行随观察提供。要存到工作区：先 fs.write 写一个 node 下载脚本（fetch 或 https.get + fs.writeFileSync，URL 用提供的地址、路径相对工作区），再 shell.exec{"cmd":"node 相对路径.js"} 执行；两步都会弹批准闸门。\n' +
-      '【输出契约·必须严格遵守】\n' +
-      '1) 要调用本机工具时，只输出一个 JSON 代码块，块外不要有任何文字：{"thought":"一句话理由","tool":"工具名","args":{…}}。\n' +
-      '2) 不需要工具时，只写 Markdown 正文，不要包进 JSON，也不要为了符合格式重写。聚合台只按 Markdown 源渲染（和 Typora 一样）：标题、列表、管道表、围栏代码。站点自己画的表格、画布、流程图抓回来只剩文字，不要用。\n' +
-      '3) 正文格式只许标准 Markdown：对比写成管道表，表头下一行必须是 | --- | --- |。流程写成 ```mermaid 围栏，内容是 flowchart TD，节点用 A[文字] --> B[文字]。禁止使用站点的图片生成、画布、Mermaid 预览组件。禁止只留「表格」或「Mermaid 对比图代码」当标题。不要写「搜索 N 个关键词」这类过程行。\n' +
-      '4) 若仍要用 JSON 收尾：{"thought":"一句话理由","final":"给用户的终答纯文本"}。字符串里双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。管道表和 mermaid 源码同样放进 final。\n' +
-      '5) 格式示例：\n```json\n{"thought":"先看工作区结构","tool":"fs.list","args":{"path":"."}}\n```\n' +
-      '【循环机制】工具结果会以 [[OBSERVATION]] 消息回灌给你。' + budget + '\n' +
-      '观察回灌有长度上限、整轮累计上下文受预算约束：请用小 maxBytes 与精确路径，避免重复读取同一文件，信息足够立刻 final。\n' +
-      '若收到 [[PROTOCOL-REPAIR]]，说明上一条工具 JSON 没解析成功：重新输出一个合法 tool 决策。已经写给用户的正文不要重写。\n' +
-      '若收到 [[CTX-FINAL]]，说明上下文预算接近耗尽：不要再调用工具，立刻基于已有信息输出 final 收尾。\n' +
-      '目标：' + goal;
+      ? '本阶段最多 ' + maxSteps + ' 步。用尽后会收到 [[CONTINUE]]，共 ' + phases + ' 阶段 / ' + (maxSteps * phases) + ' 步。'
+      : '最多 ' + maxSteps + ' 步。';
+    return '[[POLYCHAT-AGENT]] v1\n' +
+      '【输出契约】二选一，不要混写。\n' +
+      '查本机或要执行动作：只输出一个 JSON 代码块，块外不要有任何文字。\n' +
+      '```json\n{"thought":"一句话","tool":"harness.guide","args":{}}\n```\n' +
+      '不知道工具、路径或环境时，先调用 harness.guide，等 [[OBSERVATION]] 回来再决定。\n' +
+      '回答用户：直接写 Markdown，不要包进 JSON，也不要为了符合格式重写。\n' +
+      '对比用管道表，表头下一行是 | --- | --- |。流程用 ```mermaid 围栏，内容是 flowchart TD，节点写成 A[文字] --> B[文字]。不要用站点的图片生成、画布、Mermaid 预览。\n' +
+      '若仍要用 JSON 收尾：{"thought":"一句话","final":"给用户的终答纯文本"}。字符串里双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。\n' +
+      budget + ' 信息足够就写 Markdown 终答。\n' +
+      '问题：' + goal;
   }
   // 阶段续跑用的压缩摘要：只留工具名 + 关键参数 + 成败 + 观察首段，避免把整轮原文再灌一遍；cap 随剩余上下文预算收缩
   function hxDigest(steps, cap) {

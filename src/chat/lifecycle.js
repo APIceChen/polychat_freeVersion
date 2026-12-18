@@ -403,10 +403,7 @@
     const mem = memAutoOn() ? await memorySemanticLine(prompt) : { line: '', titles: [], mode: 'off' };
     if (!hxOn && mem.line) payload.text = mem.line + '\n\n' + payload.text;
     if (hxOn && !aiCfg) {
-      // Harness 模式（网页协议）：附带环境感知 + 工具协议，让 LLM 返回可执行查询命令而非纸面建议
-      const envLine = await hxEnvLine().catch(() => '');
-      payload.text = '提示：本机查询类需求（磁盘/目录/版本等）优先只读工具或只读命令（如 shell.exec{"cmd":"dir C:\\\\"}，输出末尾含剩余字节）；复杂目标先拆解成多步只读查询，逐步核实后再给终答。\n' +
-        hxProtocol(payload.text, envLine, mem.line, HX_MAX, HX_PHASES);
+      payload.text = hxProtocol(payload.text, '', mem.line, HX_MAX, HX_PHASES);
       payload.ctxSrc = '';
     }
     const round = {
@@ -553,8 +550,7 @@
     }
     if (round.hx) {
       round.hx[pid] = [];
-      const envLine = await hxEnvLine().catch(() => '');
-      payload.text = hxProtocol(payload.text, envLine, retryMem, HX_MAX, HX_PHASES);
+      payload.text = hxProtocol(payload.text, '', retryMem, HX_MAX, HX_PHASES);
       round.hxCtx = round.hxCtx || {};
       round.hxCtx[pid] = payload.text.length;
     }

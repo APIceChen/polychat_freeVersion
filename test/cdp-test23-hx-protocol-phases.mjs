@@ -68,14 +68,14 @@ check('演示站点已连接就绪', await waitFor(`window.PolyChatDebug.getSite
 await sleep(1500);
 
 // ---------- A. 提示词 / 约束语：输出契约、白名单、路径规则、阶段预算 ----------
-const A = JSON.parse(await ev(`(async()=>{const D=window.PolyChatDebug;const b=D.getHxBudget();const goal='巡检工作区并确认技术栈';const p=D.hxProtocol(goal,'环境快照：{}\\n','' ,b.max,b.phases);const w=D.hxProtocol(goal,'环境快照：{}\\n','',6);const rep=D.hxRepairMsg('x'.repeat(900));const steps=[{tool:'fs.list',args:{path:'.'},obs:{ok:true,preview:'x'.repeat(3000)}},{tool:'fs.read',args:{path:'polychat/package.json'},obs:{ok:true,preview:'y'.repeat(3000)}}];const con=D.hxContinueMsg(goal,steps,2);const env=await D.hxEnvLine();return JSON.stringify({b,p,w,rep,con,env,digest:D.hxDigest(steps)})})()`));
+const A = JSON.parse(await ev(`(async()=>{const D=window.PolyChatDebug;const b=D.getHxBudget();const goal='巡检工作区并确认技术栈';const p=D.hxProtocol(goal,'环境快照：{}\\n','' ,b.max,b.phases);const w=D.hxProtocol(goal,'环境快照：{}\\n','',6);const guide=D.hxGuideText();const rep=D.hxRepairMsg('x'.repeat(900));const steps=[{tool:'fs.list',args:{path:'.'},obs:{ok:true,preview:'x'.repeat(3000)}},{tool:'fs.read',args:{path:'polychat/package.json'},obs:{ok:true,preview:'y'.repeat(3000)}}];const con=D.hxContinueMsg(goal,steps,2);const env=await D.hxEnvLine();return JSON.stringify({b,p,w,rep,con,env,guide,digest:D.hxDigest(steps)})})()`));
 check('步数预算：每阶段 4 步 × 3 阶段 = 12 步，提醒上限 2 次', A.b.max === 4 && A.b.phases === 3 && A.b.total === 12 && A.b.repair === 2, JSON.stringify(A.b));
 check('协议头 + 输出契约 + 只输出一个 JSON 代码块', A.p.includes('[[POLYCHAT-AGENT]] v1') && A.p.includes('输出契约') && A.p.includes('只输出一个 JSON 代码块') && A.p.includes('块外不要有任何文字'));
-check('给出可照抄的 fenced JSON 示例（tool/final 双形态）', A.p.includes('```json') && A.p.includes('"tool":"fs.list"') && A.p.includes('"final":"给用户的终答纯文本"'));
-check('执行白名单 + Python 主语言环境注入 + 执行分级（不新增组合工具）', ['node', 'npm', 'npx', 'git', 'python', 'pip', 'dir', 'ls', 'pwd'].every((x) => A.p.includes(x)) && A.p.includes('cmd 内禁止') && A.p.includes('【本机执行环境】') && A.p.includes('python 脚本.py') && A.p.includes('【执行分级】') && /Python：/.test(A.env));
-check('路径规则：相对工作区 + 正斜杠 + 越界拒绝 + 切换工作区指引', A.p.includes('相对工作区根目录') && A.p.includes('正斜杠') && A.p.includes('越出工作区会被沙箱拒绝') && A.p.includes('「工作区」切换'));
+check('首轮只有输出规范和原问题，工具手册不在里面', A.p.includes('```json') && A.p.includes('"tool":"harness.guide"') && A.p.includes('"final":"给用户的终答纯文本"') && !A.p.includes('环境快照') && !A.p.includes('【可用工具】') && A.p.length < 900, 'len=' + A.p.length);
+check('工具手册在 harness.guide 回调里', ['node', 'npm', 'npx', 'git', 'python', 'pip', 'dir', 'ls', 'pwd'].every((x) => A.guide.includes(x)) && A.guide.includes('cmd 内禁止') && A.guide.includes('【本机执行环境】') && A.guide.includes('python 脚本.py') && A.guide.includes('【执行分级】') && /Python：/.test(A.env));
+check('路径规则在回调里：相对工作区 + 正斜杠 + 越界拒绝 + 切换工作区', A.guide.includes('正斜杠') && A.guide.includes('越出工作区会被沙箱拒绝') && A.guide.includes('「工作区」'));
 check('合法 JSON 转义约束（双引号/反斜杠/换行）齐备', A.p.includes('\\"') && A.p.includes('\\\\') && A.p.includes('\\n'));
-check('聚合模式声明阶段续跑预算且目标在末尾', A.p.includes('[[CONTINUE]]') && A.p.includes('3 阶段 / 12 步') && A.p.endsWith('目标：巡检工作区并确认技术栈'));
+check('聚合模式声明阶段续跑预算且问题在末尾', A.p.includes('[[CONTINUE]]') && A.p.includes('3 阶段 / 12 步') && A.p.endsWith('问题：巡检工作区并确认技术栈'));
 check('工作台模式（无阶段）只声明单阶段上限', A.w.includes('最多 6 步') && !A.w.includes('[[CONTINUE]]'));
 check('违约提醒消息：前缀 + 重输出契约 + 原文截断', A.rep.startsWith('[[PROTOCOL-REPAIR]]') && A.rep.includes('且仅输出一个') && A.rep.length < 500, 'len=' + A.rep.length);
 check('续跑消息：前缀 + 压缩摘要 + 不重复已成功步骤 + 目标在末尾', A.con.startsWith('[[CONTINUE]]') && A.con.includes('已完成步骤摘要') && A.con.includes('不要重复已成功的步骤') && A.con.endsWith('目标：巡检工作区并确认技术栈'));

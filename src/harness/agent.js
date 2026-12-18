@@ -186,6 +186,7 @@
 
   const AG_TOOLS = {
     'sys.info':      { kind: 'read',  label: '系统信息', run: () => window.polychat.harness.sysInfo() },
+    'harness.guide': { kind: 'read',  label: '工具说明', run: () => Promise.resolve({ ok: true, text: hxGuideText() }) },
     'fs.list':       { kind: 'read',  label: '列目录',   run: (a) => window.polychat.harness.list(a) },
     'fs.read':       { kind: 'read',  label: '读文件',   run: (a) => window.polychat.harness.read(a) },
     'fs.write':      { kind: 'write', label: '写文件',   run: (a) => window.polychat.harness.write(a) },
