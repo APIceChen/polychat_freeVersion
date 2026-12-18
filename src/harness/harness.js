@@ -504,12 +504,36 @@
     if (reasked && prior && !hxOnQuestion(ftxt, goal)) return prior;
     return ftxt;
   }
+  /* 大段 final 里有未转义引号或被页面截断时，JSON.parse 会失败。把 final 字符串里的 Markdown 取出来，不再因此发协议修复。 */
+  function hxSalvageFinal(text) {
+    const s = String(text || '');
+    const key = s.search(/"final"\s*:/);
+    if (key < 0) return '';
+    const colon = s.indexOf(':', key);
+    const open = s.indexOf('"', colon + 1);
+    if (open < 0) return '';
+    let out = '';
+    let esc = false;
+    for (let i = open + 1; i < s.length; i++) {
+      const ch = s[i];
+      if (esc) {
+        out += ch === 'n' ? '\n' : ch === 't' ? '\t' : ch === 'r' ? '' : ch;
+        esc = false;
+        continue;
+      }
+      if (ch === '\\') { esc = true; continue; }
+      if (ch === '"') break;
+      out += ch;
+    }
+    out = out.trim();
+    return out.length >= 40 ? out : '';
+  }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
       '请立刻重新输出：且仅输出一个 ```json 代码块，内容为 {"thought":"…","tool":"…","args":{…}} 或 {"thought":"…","final":"…"}。\n' +
       '块外不要任何文字；字符串内反斜杠写成 \\\\、双引号写成 \\"、换行写成 \\n；路径用正斜杠 /。\n' +
       '勿用站点自带技能替本机执行；本机动作只输出 tool 决策。\n' +
-      '若上一条已是完整答复：final 留空，不要重写。聚合台保留原文。\n' +
+      '若上一条 JSON 里已有 final 正文：只修正转义后原样放回 final，不要留空，也不要改写成协议说明。\n' +
       hxImgLine(imgs) +
       '开头仅供定位，不是全文：' + truncStr(String(badText || '').replace(/\s+/g, ' '), 80);
   }
@@ -834,6 +858,10 @@
             updateReplyCard(round, pid);
             d = parseDecision(r.text);
           }
+          if (!d || (d.final === undefined && !d.tool)) {
+            const salvaged = hxSalvageFinal(r.text);
+            if (salvaged) d = { thought: '', final: salvaged };
+          }
         }
         if (!d || (d.final === undefined && !d.tool)) {
           if (!hxToolAttempt(r.text) && String(r.text || '').trim()) {
@@ -881,7 +909,7 @@
             break;
           }
           const prior = hxRepairPrior(steps);
-          if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = prior;
+          if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = hxSalvageFinal(prior) || prior;
           ftxt = hxStripWidget(hxAnswerBody(ftxt, r.html, pid));
           const miss = hxFormatMiss(ftxt, goal);
           if (miss && fmtTries < 1) {

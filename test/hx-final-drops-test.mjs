@@ -10,7 +10,7 @@ if (start < 0 || end < 0) {
   process.exit(1);
 }
 const { hxRepairPrior, hxFinalDropsAnswer } = new Function(src.slice(start, end) + '\nreturn { hxRepairPrior, hxFinalDropsAnswer };')();
-const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget };')();
+const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal };')();
 
 const long = '发布仓库只放安装包。源码在另一个仓库。'.repeat(8);
 let n = 0;
@@ -59,5 +59,9 @@ const wrapped = normalizeDecision({ thought: 'Grok 不在单一天梯。', tool:
 ok(wrapped.final === 'Grok 不在单一天梯。' && wrapped.tool === undefined, 'tool final becomes a markdown final');
 const kept = normalizeDecision({ thought: '一句话', tool: 'final', args: { markdown: '| A | B |\n| --- | --- |\n| 1 | 2 |' } });
 ok(kept.thought === '一句话' && kept.final.includes('| --- |'), 'markdown in args stays in final');
+const broken = '{"thought":"核对完了","final":"# 同期头部模型对比\\n\\n| 模型 | 厂商 |\\n| --- | --- |\\n| Grok 4.7 | xAI |';
+ok(hxSalvageFinal(broken).includes('同期头部模型对比') && hxSalvageFinal(broken).includes('| --- |'), 'a truncated final JSON still yields the markdown');
+ok(hxSalvageFinal('{"thought":"上一条是完整答复","final":""}') === '', 'an empty final is not salvaged');
+ok(!src.includes('final 留空'), 'repair no longer tells the model to blank a finished answer');
 
 console.log('hx-final-drops ' + n + ' ok');
