@@ -665,7 +665,7 @@
     for (let i = 0; i < 6 && same < 2; i++) {
       await sleep(900);
       let s;
-      try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
+      try { s = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); } catch (_) { break; }
       if (!s || !s.text) continue;
       if (s.text === text) same++; else { same = 0; text = s.text; }
     }

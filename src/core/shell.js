@@ -464,7 +464,7 @@
     const rt = RT[p.id];
     if (!rt.wv || !rt.ready || rt.busy) return;
     try {
-      const r = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
+      const r = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000);
       rt.url = r.url; rt.lastText = r.text; rt.auth = r.auth || '';
       // auth === 'in'（已见账号头像）时，即使找不到输入框也不当登录页——多半是登录后整页重载中；
       // 仅正文出现「登录」字样也不算登录页（需同时是未登录入口 auth==='out'）

@@ -174,7 +174,7 @@
       // 站点仍在生成（上一轮被取消/超时残留）时先等停止按钮消失（≤30s），避免消息重叠
       for (let i = 0; i < 60; i++) {
         let s0;
-        try { s0 = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
+        try { s0 = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); } catch (_) { break; }
         if (!s0 || !s0.stopVisible) break;
         if (round.aborted) throw new Error('请求已取消');
         await sleep(500);
@@ -202,7 +202,7 @@
         await sleep(firstPoll ? 250 : 500);
         firstPoll = false;
         let s;
-        try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); }
+        try { s = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); }
         catch (_) { continue; }
         // 过程条：即使还没有正文，也把用时/已收字数/站点进度上屏，避免长回复看起来卡死
         r.live = {
@@ -267,7 +267,7 @@
     const stopped = () => !!(isStopped && isStopped());
     const cfg = cfgOf(p);
     const poll = async () => {
-      try { return await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfg) + ')', 8000); }
+      try { return await execGuest(rt.wv, guestInvoke(guestPoll, cfg), 8000); }
       catch (_) { return null; }
     };
     const t0 = Date.now();
@@ -570,7 +570,7 @@
     try {
       const b = await ensureBindingNav(p.id);
       for (let i = 0; i < 20 && !rt.ready; i++) await sleep(400);
-      const s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
+      const s = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000);
       if (!s.text) { toast('未抓取到回复内容（可在「调校」中更新回复选择器）', 'warn'); return; }
       const ih = await inlineHtml(p, s.html || '');
       const round = {

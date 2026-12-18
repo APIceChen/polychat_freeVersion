@@ -703,6 +703,7 @@ html[data-theme="light"] .rcard-body { color: var(--text); }
   content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%;
   background: var(--teal); opacity: .7;
 }
+.rich svg { max-width: 100%; height: auto; display: block; margin: 6px 0; }
 .rich img {
   max-width: 100%; max-height: min(300px, 40vh); width: auto; height: auto;
   display: block; border-radius: 9px; border: 1px solid var(--line); margin: 6px 0; background: var(--surface-2);

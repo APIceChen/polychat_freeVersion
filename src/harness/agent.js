@@ -386,11 +386,11 @@
     try {
       for (let i = 0; i < 40 && !rt.ready; i++) { if (stopped()) throw new Error('STOPPED'); await sleep(500); }
       if (!rt.ready) throw new Error('站点尚未加载完成');
-      let pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
+      let pre = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000);
       // 等待上一轮流式结束（停止按钮隐藏 / 空闲信号回归）再注入，避免消息重叠；残留信号站点超时后照常发送
       for (let i = 0; i < 16 && (pre.stopVisible || pre.idleSig === false || pre.streamCursor) && !stopped(); i++) {
         await sleep(500);
-        try { pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
+        try { pre = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); } catch (_) { break; }
       }
       // 等待输入框就绪（登录跳转/账号切换后整页重载，直接报「加载受限」会误伤）
       pre = await waitSendReady(rt, p, stopped);
@@ -405,7 +405,7 @@
         if (stopped()) throw new Error('STOPPED');
         await sleep(700);
         let s;
-        try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { continue; }
+        try { s = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); } catch (_) { continue; }
         const changed = s.count > before || (!!s.text && s.text !== baseText);
         const stopVeto = s.stopVisible && !baseStop;
         const idleVeto = s.idleSig === false;

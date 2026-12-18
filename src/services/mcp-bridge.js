@@ -294,7 +294,7 @@
   async function supplyProbe(pid, siteRt) {
     const p = PROVIDERS.find((x) => x.id === pid); const rt = siteRt || RT[pid];
     if (!p || !rt || !rt.wv || !rt.ready) return null;
-    try { return await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); }
+    try { return await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); }
     catch (_) { return null; }
   }
   /* 判断本轮该复用站点会话（只发增量）还是新建（发完整上下文）。 */

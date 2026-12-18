@@ -153,6 +153,61 @@ async function guestSend(cfg, payload) {
   return { ok: true, before };
 }
 
+// 选择器命中的常是正文块。同一条回复里的图、表格在兄弟节点上。沿父节点收到气泡为止，
+// 父级文本突然变长（整段会话）或撞上用户气泡就停。shortcut: 最多 4 层，站点气泡类名不在表里时只靠长度停。
+function replyRoot(node) {
+  let el = node;
+  for (let i = 0; i < 4 && el && el.parentElement; i++) {
+    const p = el.parentElement;
+    if (p === document.body || p === document.documentElement) break;
+    const mark = ((p.getAttribute('data-testid') || '') + ' ' + (p.getAttribute('data-message-author-role') || '') + ' ' + String(p.className || ''));
+    if (/send_message|user-message|human-message/.test(mark)) break;
+    if ((p.innerText || '').length > (el.innerText || '').length * 2 + 800) break;
+    el = p;
+    if (/receive_message|segment-assistant|claude-message|speech-text|answerItem|model-response/.test(mark)) break;
+  }
+  return el || node;
+}
+function isSvgDumpText(text) {
+  const t = String(text || '').trim();
+  if (t.length < 180) return false;
+  const hits = t.match(/#svg-|@keyframes|stroke-dasharray|stroke-linecap|\.edge-animation|<svg[\s>]|<\/svg>/gi);
+  return !!hits && hits.length >= 2;
+}
+// 各站共用：隐藏的「查看代码」、编译后的 SVG/CSS、页面上很小的头像/图标。内容图（渲染尺寸大）保留。
+function slimReplyClone(live) {
+  const root = replyRoot(live);
+  const marked = [];
+  try {
+    root.querySelectorAll('img').forEach((img) => {
+      const sig = ((img.getAttribute('class') || '') + ' ' + (img.getAttribute('alt') || '') + ' ' + (img.getAttribute('src') || '')).toLowerCase();
+      const box = img.getBoundingClientRect();
+      if (/avatar|portrait|用户头像|助手头像/.test(sig) || (box.width > 0 && box.width <= 64 && box.height > 0 && box.height <= 64)) {
+        img.setAttribute('data-pc-drop', '1');
+        marked.push(img);
+      }
+    });
+    const clone = root.cloneNode(true);
+    clone.querySelectorAll('[hidden]').forEach((el) => el.remove());
+    Array.from(clone.querySelectorAll('[style]')).forEach((el) => {
+      if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.getAttribute('style') || '')) el.remove();
+    });
+    clone.querySelectorAll('img[data-pc-drop]').forEach((img) => img.remove());
+    const dumps = Array.from(clone.querySelectorAll('pre,code,div,span,p')).filter((el) => isSvgDumpText(el.textContent || ''));
+    dumps.forEach((el) => {
+      if (!el.parentNode) return;
+      if (dumps.some((other) => other !== el && el.contains(other))) return;
+      el.remove();
+    });
+    return clone;
+  } finally {
+    marked.forEach((img) => img.removeAttribute('data-pc-drop'));
+  }
+}
+function guestInvoke(fn, cfg) {
+  const lib = [replyRoot, isSvgDumpText, slimReplyClone].map((f) => f.toString()).join('\n');
+  return '(function(){\n' + lib + '\n' + fn.toString() + '\nreturn ' + fn.name + '(' + JSON.stringify(cfg) + ');\n})()';
+}
 // 轮询：最新回复（纯文本 + 原始 HTML）/ 生成信号 / 登录态
 function guestPoll(cfg) {
   const q = (sels) => {
@@ -217,7 +272,8 @@ function guestPoll(cfg) {
     }
   }
   // 规范化文本：去掉零宽字符与流式光标块，避免「光标闪烁」导致永远判定为仍在生成
-  const rawText = last ? (last.innerText || '') : '';
+  const view = last ? slimReplyClone(last) : null;
+  const rawText = view ? (view.innerText || '') : '';
   const text0 = rawText
     .replace(/[​-‍﻿]/g, '')
     .replace(/[▀-▟█▌▍▎▏\s]+$/, '')
@@ -240,7 +296,7 @@ function guestPoll(cfg) {
   // 仅对 cfg.local 启用（真实站点光标生命周期不一，避免常挂光标导致完成门死锁；真实站点由 hxSettle 沉降复抓兜底）。
   const streamCursor = !!cfg.local && /[▀-▟█▌▍▎▏]\s*$/.test(rawText);
   const text = (thinkOnly || placeholder) ? '' : text0;
-  let html = (thinkOnly || placeholder) ? '' : (last ? (last.innerHTML || '') : '');
+  let html = (thinkOnly || placeholder) ? '' : (view ? (view.innerHTML || '') : '');
   if (html.length > 200000) html = html.slice(0, 200000);
   const thinkEl = q(cfg.thinking || []);
   const thinkHead = thinkEl ? (thinkEl.innerText || '').slice(0, 40) : '';
@@ -318,7 +374,7 @@ async function guestInlineImages(cfg) {
   try { nodes = Array.from(document.querySelectorAll(cfg.response.join(','))).filter((n) => !RESP_CHROME.test(String(n.className))); } catch (_) {}
   const last = nodes[nodes.length - 1];
   if (!last) return { html: '', inlined: 0, resolved: 0 };
-  const clone = last.cloneNode(true);
+  const clone = slimReplyClone(last);
   const cache = (window.__pcImgCache = window.__pcImgCache || new Map());
   let inlined = 0, resolved = 0, budget = 7 * 1024 * 1024;
   const toData = async (url) => {

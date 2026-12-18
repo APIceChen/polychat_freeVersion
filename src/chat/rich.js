@@ -18,15 +18,40 @@
   /* ---------------- 富文本：净化 / 渲染 / 导出 ---------------- */
   const RT_ALLOW = new Set(('P BR H1 H2 H3 H4 H5 H6 UL OL LI BLOCKQUOTE PRE CODE EM STRONG B I U S DEL INS A TABLE THEAD TBODY TFOOT TR TH TD HR IMG SPAN DIV SUP SUB DETAILS SUMMARY KBD MARK FIGURE FIGCAPTION DL DT DD SECTION ARTICLE SMALL ABBR CITE Q VAR SAMP TIME WBR CAPTION COLGROUP COL ' +
     'MATH MI MO MN MROW MSUP MSUB MFRAC MSQRT MTEXT MUNDER MOVER MTABLE MTR MTD MSPACE SEMANTICS ANNOTATION').split(' '));
-  const RT_DROP = new Set(('SCRIPT STYLE IFRAME OBJECT EMBED FORM INPUT BUTTON SELECT TEXTAREA SVG PATH LINK META BASE NOSCRIPT TEMPLATE SLOT CANVAS VIDEO AUDIO SOURCE TRACK MAP AREA DIALOG').split(' '));
+  const RT_DROP = new Set(('SCRIPT STYLE IFRAME OBJECT EMBED FORM INPUT BUTTON SELECT TEXTAREA LINK META BASE NOSCRIPT TEMPLATE SLOT CANVAS VIDEO AUDIO SOURCE TRACK MAP AREA DIALOG').split(' '));
+  const SVG_TAG = new Set('SVG G PATH RECT CIRCLE ELLIPSE LINE POLYLINE POLYGON TEXT TSPAN DEFS MARKER TITLE'.split(' '));
+  const SVG_ATTR = /^(viewbox|width|height|d|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|cx|cy|r|rx|ry|x|y|x1|y1|x2|y2|points|transform|text-anchor|font-size|opacity|fill-opacity|stroke-opacity|xmlns)$/;
   function sanitizeHtml(html, pid) {
     if (!html) return '';
     let doc;
     try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (_) { return ''; }
+    // 隐藏页（查看代码）和编译后的 SVG/CSS 是各站图表组件的共性垃圾，先剥掉再净化。
+    doc.body.querySelectorAll('[hidden]').forEach((el) => el.remove());
+    Array.from(doc.body.querySelectorAll('[style]')).forEach((el) => {
+      if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.getAttribute('style') || '')) el.remove();
+    });
+    if (typeof isSvgDumpText === 'function') {
+      const dumps = Array.from(doc.body.querySelectorAll('pre,code,div,span,p')).filter((el) => isSvgDumpText(el.textContent || ''));
+      dumps.forEach((el) => {
+        if (!el.parentNode) return;
+        if (dumps.some((other) => other !== el && el.contains(other))) return;
+        el.remove();
+      });
+    }
+    doc.body.querySelectorAll('img').forEach((img) => {
+      const sig = ((img.getAttribute('class') || '') + ' ' + (img.getAttribute('alt') || '') + ' ' + (img.getAttribute('src') || '')).toLowerCase();
+      if (/avatar|portrait|用户头像|助手头像/.test(sig)) img.remove();
+    });
     const clean = (el) => {
       if (!el || !el.parentNode) return;
       const tag = el.tagName;
       if (RT_DROP.has(tag)) { el.remove(); return; }
+      if (el.closest && el.closest('svg')) {
+        if (!SVG_TAG.has(tag)) { el.remove(); return; }
+        Array.from(el.attributes).forEach((at) => { if (!SVG_ATTR.test(at.name.toLowerCase())) el.removeAttribute(at.name); });
+        Array.from(el.children).forEach(clean);
+        return;
+      }
       if (!RT_ALLOW.has(tag)) {
         // 展开未知/不安全的包裹层后，必须继续净化被搬出的子元素；
         // 否则 <picture> 里的 <img style="max-height:100%"> 会绕过属性白名单与宿主图片限高。
@@ -84,7 +109,7 @@
     });
     // 站点残留控件净化：代码块头部的语言标签 + 复制/下载 等站方 chrome 不属于回复内容，
     // 留下会变成堆叠的裸文本（截图案：python / 复制 / 下载）。按钮已在 RT_DROP 移除，这里清其余残壳。
-    const CHROME = /^(复制|下载|拷贝|复制代码|下载代码|copy|download|copy code)$/i;
+    const CHROME = /^(复制|下载|拷贝|复制代码|下载代码|预览|查看代码|查看源码|copy|download|copy code)$/i;
     const LANG = /^(python|py|javascript|js|typescript|ts|jsx|tsx|java|c|cpp|c\+\+|c#|csharp|go|golang|rust|rs|ruby|rb|php|swift|kotlin|kt|scala|shell|bash|sh|zsh|powershell|ps1|sql|html|css|scss|less|json|yaml|yml|xml|markdown|md|tex|latex|r|matlab|lua|perl|dart|elixir|ex|haskell|hs|clojure|clj|erlang|erl|f#|fsharp|vb|vbnet|asm|dockerfile|makefile|cmake|ini|toml|diff|patch|text|plaintext|plain|code|代码|纯文本)$/i;
     const isChromeStrip = (el) => {
       if (el.querySelector('pre,code,table,img,p,ul,ol,blockquote,h1,h2,h3,h4,h5,h6')) return false;

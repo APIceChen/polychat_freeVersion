@@ -374,7 +374,7 @@
     const rt = siteRt || RT[p.id];
     if (!rt || !rt.wv) return html;
     try {
-      const res = await execGuest(rt.wv, '(' + guestInlineImages.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 15000);
+      const res = await execGuest(rt.wv, guestInvoke(guestInlineImages, cfgOf(p)), 15000);
       return (res && res.html) || html;
     } catch (_) { return html; }
   }
