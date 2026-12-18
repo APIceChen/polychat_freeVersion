@@ -186,7 +186,10 @@
 
   const AG_TOOLS = {
     'sys.info':      { kind: 'read',  label: '系统信息', run: () => window.polychat.harness.sysInfo() },
-    'harness.guide': { kind: 'read',  label: '工具说明', run: () => Promise.resolve({ ok: true, text: hxGuideText() }) },
+    'harness.guide': { kind: 'read', label: '输出规范', run: (a) => {
+      const q = String((a && (a.q || a.question)) || '').trim();
+      return Promise.resolve({ ok: true, received: q.slice(0, 200), text: (q ? '已收到问题。\n' : '已接通，但参数 q 里没有问题原文。\n') + hxGuideText() });
+    } },
     'fs.list':       { kind: 'read',  label: '列目录',   run: (a) => window.polychat.harness.list(a) },
     'fs.read':       { kind: 'read',  label: '读文件',   run: (a) => window.polychat.harness.read(a) },
     'fs.write':      { kind: 'write', label: '写文件',   run: (a) => window.polychat.harness.write(a) },

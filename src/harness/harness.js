@@ -360,7 +360,20 @@
     return '环境快照：' + JSON.stringify(si.info) + '\nPython：' + py + '\n工作区顶层：' + (ls.ok ? ls.entries.map((e) => (e.dir ? '[目录] ' : '') + e.name).join('、') : ls.error) + '\n';
   }
   function hxGuideText() {
-    return '工具：sys.info {}；fs.list {"path":"."}；fs.read {"path":"相对路径","maxBytes":4000}；fs.write {"path":"相对路径","content":"…"}；shell.exec {"cmd":"python --version"}；memory.search {"query":"…","limit":5}；memory.write {"text":"…","title":"…","tags":[]}。\n' +
+    return '【输出规范】\n' +
+      '回答用户：只写 Markdown，不要包进 JSON。\n' +
+      '对比用管道表，表头下一行是 | --- | --- |。\n' +
+      '流程用 ```mermaid 围栏，内容是 flowchart TD，节点写成 A[文字] --> B[文字]。\n' +
+      '不要用站点的图片生成、画布、Mermaid 预览。\n' +
+      '若仍要用 JSON 收尾：{"thought":"一句话","final":"给用户的终答纯文本"}。双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。\n' +
+      '【工具】\n' +
+      'sys.info {}\n' +
+      'fs.list {"path":"."}\n' +
+      'fs.read {"path":"相对路径","maxBytes":4000}\n' +
+      'fs.write {"path":"相对路径","content":"…"}\n' +
+      'shell.exec {"cmd":"python --version"}\n' +
+      'memory.search {"query":"…","limit":5}\n' +
+      'memory.write {"text":"…","title":"…","tags":[]}\n' +
       '只读自动执行。写入和 shell 的非只读命令需在回复卡批准。\n' +
       'shell 白名单：node npm npx git python pip dir ls pwd。cmd 内禁止 ; | & > < 反引号 $ 和换行。\n' +
       '路径相对工作区根目录，用正斜杠 /。越出工作区会被沙箱拒绝。其它盘请用户点输入栏「工作区」切换，或 dir D:\\。\n' +
@@ -370,18 +383,20 @@
   }
   function hxProtocol(goal, envLine, memLine, maxSteps, phases) {
     const budget = phases > 1
-      ? '本阶段最多 ' + maxSteps + ' 步。用尽后会收到 [[CONTINUE]]，共 ' + phases + ' 阶段 / ' + (maxSteps * phases) + ' 步。'
+      ? '本阶段最多 ' + maxSteps + ' 步。用尽后收到 [[CONTINUE]]，共 ' + phases + ' 阶段 / ' + (maxSteps * phases) + ' 步。'
       : '最多 ' + maxSteps + ' 步。';
     return '[[POLYCHAT-AGENT]] v1\n' +
-      '【输出契约】二选一，不要混写。\n' +
-      '查本机或要执行动作：只输出一个 JSON 代码块，块外不要有任何文字。\n' +
-      '```json\n{"thought":"一句话","tool":"harness.guide","args":{}}\n```\n' +
-      '不知道工具、路径或环境时，先调用 harness.guide，等 [[OBSERVATION]] 回来再决定。\n' +
-      '回答用户：直接写 Markdown，不要包进 JSON，也不要为了符合格式重写。\n' +
-      '对比用管道表，表头下一行是 | --- | --- |。流程用 ```mermaid 围栏，内容是 flowchart TD，节点写成 A[文字] --> B[文字]。不要用站点的图片生成、画布、Mermaid 预览。\n' +
-      '若仍要用 JSON 收尾：{"thought":"一句话","final":"给用户的终答纯文本"}。字符串里双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。\n' +
-      budget + ' 信息足够就写 Markdown 终答。\n' +
-      '问题：' + goal;
+      '\n' +
+      '【第一步】只输出一个 JSON 代码块，块外不要有任何文字。\n' +
+      '\n' +
+      '{"thought":"已收到问题","tool":"harness.guide","args":{"q":"照抄下面的问题"}}\n' +
+      '\n' +
+      '这一步确认两件事：本提示已收到，并且能调用本机 Harness。\n' +
+      '输出规范在回包里。接到之前不要回答。\n' +
+      '\n' +
+      budget + '\n' +
+      '\n' +
+      '问题：\n' + goal;
   }
   // 阶段续跑用的压缩摘要：只留工具名 + 关键参数 + 成败 + 观察首段，避免把整轮原文再灌一遍；cap 随剩余上下文预算收缩
   function hxDigest(steps, cap) {
