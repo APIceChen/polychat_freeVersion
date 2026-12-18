@@ -53,6 +53,7 @@
       return m ? ('保留步骤 · 追加 ' + m[1] + ' 步预算') : truncStr(t, 36);
     }
     if (s.k === 'repair') {
+      if (/格式不符/.test(t)) return '格式不符，已按原问题重问';
       const m = t.match(/提醒\s*(\d+)\/(\d+)/);
       return m ? ('已提醒 ' + m[1] + '/' + m[2] + ' 重新决策') : '已提醒重新决策';
     }
@@ -445,13 +446,23 @@
     if (/\{\s*"/.test(s)) return true;
     return /```[ \t]*json\b/i.test(s) && /"(?:tool|final)"/.test(s);
   }
-  /* 终答不符合标准 Markdown。只在原问题明确要表格或流程图时才算缺格式，避免普通问答被重问。 */
+  function hxStripWidget(text) {
+    return String(text || '')
+      .replace(/预览\s*查看代码/g, '')
+      .replace(/查看代码|查看源码/g, '')
+      .replace(/生成失败[，,]?\s*请重试/g, '')
+      .replace(/你的\s*AI\s*助手[，,]?\s*助力每日工作学习/g, '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+  /* 终答不符合标准 Markdown。站点组件残留，或正文里写了对比却没有管道表，都不能放行。 */
   function hxFormatMiss(text, goal) {
     const s = String(text || '');
     const g = String(goal || '');
-    if (/查看代码|查看源码/.test(s)) return 'widget';
+    if (/查看代码|查看源码|生成失败，?\s*请重试|你的\s*AI\s*助手/.test(s)) return 'widget';
     if (/Mermaid 对比图代码/.test(s) && !/```[ \t]*mermaid\b/i.test(s)) return 'widget';
-    if (/对比|表格/.test(g) && !/\|\s*-{3,}/.test(s)) return 'table';
+    if ((/对比|表格/.test(g) || /对比/.test(s)) && !/\|\s*-{3,}/.test(s)) return 'table';
     if (/流程图|mermaid/i.test(g) && !/```[ \t]*mermaid\b/i.test(s)) return 'mermaid';
     return '';
   }
@@ -807,13 +818,21 @@
         }
         if (!d || (d.final === undefined && !d.tool)) {
           if (!hxToolAttempt(r.text) && String(r.text || '').trim()) {
-            let ftxt = hxAnswerBody(String(r.text || '').trim(), r.html, pid);
-            if (fmtTries < 1 && hxFormatMiss(ftxt, goal)) {
+            let ftxt = hxStripWidget(hxAnswerBody(String(r.text || '').trim(), r.html, pid));
+            const miss = hxFormatMiss(ftxt, goal);
+            if (miss && fmtTries < 1) {
               fmtTries++;
               steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
               renderHxSteps(round, pid);
               blankBody();
               if (await ask(hxReaskMsg(goal), '按原问题重问')) continue;
+            }
+            if (miss) {
+              steps.push({ k: 'plain', text: '格式仍未通过（' + miss + '），未放行终答' });
+              r.text = '这条回答没有通过格式校验，未作为终答放行。';
+              r.html = '<p>' + esc(r.text) + '</p>';
+              updateReplyCard(round, pid);
+              break;
             }
             const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
             steps.push({ k: 'final', thought: '', text: ftxt2 });
@@ -844,13 +863,21 @@
           }
           const prior = hxRepairPrior(steps);
           if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = prior;
-          ftxt = hxAnswerBody(ftxt, r.html, pid);
-          if (fmtTries < 1 && hxFormatMiss(ftxt, goal)) {
+          ftxt = hxStripWidget(hxAnswerBody(ftxt, r.html, pid));
+          const miss = hxFormatMiss(ftxt, goal);
+          if (miss && fmtTries < 1) {
             fmtTries++;
             steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
             renderHxSteps(round, pid);
             blankBody();
             if (await ask(hxReaskMsg(goal), '按原问题重问')) continue;
+          }
+          if (miss) {
+            steps.push({ k: 'plain', text: '格式仍未通过（' + miss + '），未放行终答' });
+            r.text = '这条回答没有通过格式校验，未作为终答放行。';
+            r.html = '<p>' + esc(r.text) + '</p>';
+            updateReplyCard(round, pid);
+            break;
           }
           const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
           steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: ftxt2 });

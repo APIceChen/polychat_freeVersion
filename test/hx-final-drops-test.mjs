@@ -10,7 +10,7 @@ if (start < 0 || end < 0) {
   process.exit(1);
 }
 const { hxRepairPrior, hxFinalDropsAnswer } = new Function(src.slice(start, end) + '\nreturn { hxRepairPrior, hxFinalDropsAnswer };')();
-const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion };')();
+const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget };')();
 
 const long = '发布仓库只放安装包。源码在另一个仓库。'.repeat(8);
 let n = 0;
@@ -42,5 +42,10 @@ ok(hxFormatMiss('Mermaid 对比图代码\n预览\n查看代码', goal) === 'widg
 ok(hxReaskMsg(goal).startsWith(goal) && !hxReaskMsg(goal).includes('PROTOCOL-REPAIR'), 'reask repeats the original question');
 ok(!hxOnQuestion('好的，我按标准 Markdown 重新生成。', goal), 'a reply about the retry is not the answer');
 ok(hxOnQuestion('JEPA 不预测 token，LLM 逐 token 生成。', goal), 'a reply that still discusses the question stays');
+ok(hxFormatMiss('对比一下：普通调用和 Agent。', '常规流程是什么') === 'table', '对比 in the answer still needs a pipe table');
+const dirty = '常规流程：预览查看代码生成失败，请重试豆包你的 AI 助手，助力每日工作学习\n\n单次请求、单次应答。';
+const cleaned = hxStripWidget(dirty);
+ok(!cleaned.includes('查看代码') && !cleaned.includes('请重试') && cleaned.includes('单次请求'), 'widget residue is stripped before the release check');
+ok(hxFormatMiss(cleaned, '常规流程是什么') === '', 'cleaned prose with no comparison can pass');
 
 console.log('hx-final-drops ' + n + ' ok');
