@@ -415,6 +415,7 @@
       const bm = ln.match(/^\u0000(\d+)\u0000$/);
       if (bm) { flush(); out.push(blocks[+bm[1]]); continue; }
       if (/^\s*$/.test(ln)) { flush(); continue; }
+      if (/^搜索\s*\d+\s*个关键词/.test(ln)) { flush(); out.push('<div class="reply-process">' + inline(ln) + '</div>'); continue; }
       const h = ln.match(/^(#{1,6})\s+(.*)$/);
       if (h) { flush(); const l = h[1].length; out.push('<h' + l + '>' + inline(h[2]) + '</h' + l + '>'); continue; }
       if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { flush(); out.push('<hr>'); continue; }
@@ -516,6 +517,22 @@
       }
       default: return kids();
     }
+  }
+  /* 抓取结果统一收成标准 Markdown：站点预览组件的「预览 / 查看代码 / 豆包口号」不是正文。 */
+  function standardReply(html, text, pid) {
+    let md = '';
+    try { md = replyMarkdown({ html: html || '', text: text || '' }, pid); } catch (_) {}
+    if (!md) md = String(text || '');
+    const lines = md.split(/\n/);
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (/^(预览|查看代码|查看源码)$/.test(t)) continue;
+      if (t === '豆包' && /^你的 AI 助手/.test((lines[i + 1] || '').trim())) { i++; continue; }
+      if (/^你的 AI 助手，助力每日工作学习$/.test(t)) continue;
+      out.push(lines[i]);
+    }
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
   function replyMarkdown(r, pid) {
     if (r.html) {

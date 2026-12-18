@@ -381,7 +381,7 @@
       '【输出契约·必须严格遵守】\n' +
       '1) 要调用本机工具时，只输出一个 JSON 代码块，块外不要有任何文字：{"thought":"一句话理由","tool":"工具名","args":{…}}。\n' +
       '2) 不需要工具时，只写 Markdown 正文，不要包进 JSON，也不要为了符合格式重写。聚合台只按 Markdown 源渲染（和 Typora 一样）：标题、列表、管道表、围栏代码。站点自己画的表格、画布、流程图抓回来只剩文字，不要用。\n' +
-      '3) 正文格式：对比写成管道表，表头下一行必须是 | --- | --- |。流程写成 ```mermaid 围栏，内容是 flowchart TD，节点用 A[文字] --> B[文字]。禁止只留「表格」或「Mermaid 对比图代码」当标题。不要写「搜索 N 个关键词」这类过程行。\n' +
+      '3) 正文格式只许标准 Markdown：对比写成管道表，表头下一行必须是 | --- | --- |。流程写成 ```mermaid 围栏，内容是 flowchart TD，节点用 A[文字] --> B[文字]。禁止使用站点的图片生成、画布、Mermaid 预览组件。禁止只留「表格」或「Mermaid 对比图代码」当标题。不要写「搜索 N 个关键词」这类过程行。\n' +
       '4) 若仍要用 JSON 收尾：{"thought":"一句话理由","final":"给用户的终答纯文本"}。字符串里双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。管道表和 mermaid 源码同样放进 final。\n' +
       '5) 格式示例：\n```json\n{"thought":"先看工作区结构","tool":"fs.list","args":{"path":"."}}\n```\n' +
       '【循环机制】工具结果会以 [[OBSERVATION]] 消息回灌给你。' + budget + '\n' +
@@ -474,10 +474,9 @@
   function hxAnswerBody(text, html, pid) {
     const raw = String(text || '').trim();
     if (!html || /\|[^\n]*\n\s*\|?\s*:?-{3,}/.test(raw) || /```[ \t]*mermaid\b/i.test(raw)) return raw;
-    try {
-      const md = replyMarkdown({ html: html, text: raw }, pid);
-      if (md && /\|\s*-{3,}/.test(md)) return md;
-    } catch (_) {}
+    if (typeof standardReply !== 'function') return raw;
+    const md = standardReply(html, raw, pid);
+    if (md && (/\|\s*-{3,}/.test(md) || /^#{1,6}\s/m.test(md))) return md;
     return raw;
   }
   function hxContinueMsg(goal, steps, phase, lead, digestCap) {

@@ -573,9 +573,10 @@
       const s = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000);
       if (!s.text) { toast('未抓取到回复内容（可在「调校」中更新回复选择器）', 'warn'); return; }
       const ih = await inlineHtml(p, s.html || '');
+      const md = standardReply(ih, s.text, p.id);
       const round = {
         id: 'r' + (roundSeq++), ts: now(), prompt: '手动抓取 · ' + p.name + ' 的最新回复', ctx: false, atts: [],
-        replies: { [p.id]: { status: 'done', text: s.text, html: ih } }
+        replies: { [p.id]: { status: 'done', text: md, html: mdToHtml(md) } }
       };
       history.push(round);
       renderRound(round);
