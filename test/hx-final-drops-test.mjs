@@ -31,5 +31,9 @@ ok(hxRepairPrior(steps) === '', 'tool after repair keeps the new final');
 ok(hxRepairPrior([{ k: 'repair', prior: long }]) === long, 'repair with no tool keeps the prior');
 ok(!hxToolAttempt('给你几种不同风格，直接复制发群里：\n\n简短平和版'), 'prose is the answer');
 ok(hxToolAttempt('{"thought":"先看","tool":"fs.list","args":{"path":"."'), 'broken tool JSON is a repair');
+ok(!hxToolAttempt('```mermaid\nflowchart TD\nA[图像] --> B[编码器]\n```'), 'mermaid fence is the answer');
+ok(!hxToolAttempt('| 维度 | LLM |\n| --- | --- |\n| 目标 | token |'), 'pipe table is the answer');
+ok(hxToolAttempt('```json\n{"thought":"先看","tool":"fs.list","args":{"path":"."}}\n```'), 'json fence is a tool attempt');
+ok(src.includes('管道表') && src.includes('```mermaid') && src.includes('"final":"给用户的终答纯文本"'), 'protocol asks for markdown and still documents JSON final');
 
 console.log('hx-final-drops ' + n + ' ok');

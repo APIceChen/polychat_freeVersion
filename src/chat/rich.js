@@ -134,7 +134,7 @@
     }
     Array.from(doc.body.querySelectorAll('div,span')).forEach((el) => {
       // 引用/兜底 chip 无文字也保留（图标即内容）
-      if (/^(pc-ref|pc-ref-ico|pc-ref-n|img-fallback|img-fallback-ico)$/.test(String(el.className))) return;
+      if (/^(pc-ref|pc-ref-ico|pc-ref-n|img-fallback|img-fallback-ico|md-flow-arrow)$/.test(String(el.className))) return;
       if (!el.textContent.trim() && !el.querySelector('img,br,hr')) el.remove();
     });
     return doc.body.innerHTML;
@@ -306,11 +306,67 @@
   }
   /* ---- Markdown -> HTML：Harness / Agent 终答是免费大脑返回的纯文本 Markdown，
      不走站点 HTML 抓取，必须自己渲染成富文本（标题/表格/代码块/列表），否则 ## 与 | 表格原样糊在卡里 ---- */
+  // shortcut: 只画每段一条链的 flowchart/graph；有分叉就退回代码块，再上 mermaid.js
+  function mermaidFenceHtml(src) {
+    const escT = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const lines = String(src || '').split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('%%'));
+    const groups = [];
+    let cur = null;
+    const open = (title) => { cur = { title: title || '', nodes: new Map(), edges: [] }; groups.push(cur); };
+    open('');
+    const labelOf = (id, bracket) => (bracket && bracket.trim()) || id;
+    for (const ln of lines) {
+      if (/^(flowchart|graph|direction)\b/i.test(ln)) continue;
+      const sg = ln.match(/^subgraph\s+(.+)$/i);
+      if (sg) {
+        let title = sg[1].trim();
+        const br = title.match(/\[([^\]]+)\]/);
+        title = br ? br[1].trim() : title.replace(/^[A-Za-z_][\w]*\s*/, '').trim();
+        open(title);
+        continue;
+      }
+      if (/^end$/i.test(ln)) { open(''); continue; }
+      if ((ln.match(/--+>|-\.->|==>/g) || []).length !== 1) return '';
+      const edge = ln.match(/^([A-Za-z_][\w]*)(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})?\s*(?:--+>|-\.->|==>)\s*([A-Za-z_][\w]*)(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})?\s*$/);
+      if (!edge) return '';
+      cur.nodes.set(edge[1], labelOf(edge[1], edge[2] || edge[3] || edge[4]));
+      cur.nodes.set(edge[5], labelOf(edge[5], edge[6] || edge[7] || edge[8]));
+      cur.edges.push([edge[1], edge[5]]);
+    }
+    const real = groups.filter((g) => g.edges.length);
+    if (!real.length) return '';
+    const chains = [];
+    for (const g of real) {
+      const incoming = new Map();
+      const outgoing = new Map();
+      for (const [a, b] of g.edges) {
+        if (outgoing.has(a) || incoming.has(b)) return '';
+        outgoing.set(a, b);
+        incoming.set(b, a);
+      }
+      const starts = [...g.nodes.keys()].filter((id) => !incoming.has(id));
+      if (starts.length !== 1) return '';
+      const order = [];
+      const seen = new Set();
+      let id = starts[0];
+      while (id && !seen.has(id)) {
+        seen.add(id);
+        order.push(g.nodes.get(id) || id);
+        id = outgoing.get(id);
+      }
+      if (seen.size !== g.nodes.size) return '';
+      const body = order.map((label) => '<span class="md-flow-node">' + escT(label) + '</span>').join('<span class="md-flow-arrow"></span>');
+      const title = g.title ? '<span class="md-flow-title">' + escT(g.title) + '</span>' : '';
+      chains.push('<span class="md-flow">' + title + body + '</span>');
+    }
+    return '<div><span class="md-flows">' + chains.join('') + '</span></div>';
+  }
   function mdToHtml(src) {
     const raw = String(src == null ? '' : src);
     const blocks = [];
     const stash = (lang, code) => {
-      blocks.push('<pre><code' + (lang ? ' class="language-' + esc(lang) + '"' : '') + '>' + esc(code.replace(/\s+$/, '')) + '</code></pre>');
+      const flow = String(lang || '').toLowerCase() === 'mermaid' ? mermaidFenceHtml(code) : '';
+      blocks.push(flow || ('<pre><code' + (lang ? ' class="language-' + esc(lang) + '"' : '') + '>' + esc(code.replace(/\s+$/, '')) + '</code></pre>'));
       return '\u0000' + (blocks.length - 1) + '\u0000';
     };
     // 先摘出围栏代码块（含未闭合围栏），其余整体转义后再做行级/行内解析，保证注入安全

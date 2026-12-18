@@ -380,9 +380,10 @@
       '【回复图片下载】站点回复中的图片 URL 会以【回复图片】行随观察提供。要存到工作区：先 fs.write 写一个 node 下载脚本（fetch 或 https.get + fs.writeFileSync，URL 用提供的地址、路径相对工作区），再 shell.exec{"cmd":"node 相对路径.js"} 执行；两步都会弹批准闸门。\n' +
       '【输出契约·必须严格遵守】\n' +
       '1) 要调用本机工具时，只输出一个 JSON 代码块，块外不要有任何文字：{"thought":"一句话理由","tool":"工具名","args":{…}}。\n' +
-      '2) 不需要工具时，直接写给用户的正文。标题、换行和列表都保留，不要包进 JSON，也不要为了符合格式重写。\n' +
-      '3) 若仍要用 JSON 收尾：{"thought":"一句话理由","final":"给用户的终答纯文本"}。字符串里双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。\n' +
-      '4) 格式示例：\n```json\n{"thought":"先看工作区结构","tool":"fs.list","args":{"path":"."}}\n```\n' +
+      '2) 不需要工具时，只写 Markdown 正文，不要包进 JSON，也不要为了符合格式重写。聚合台只按 Markdown 源渲染（和 Typora 一样）：标题、列表、管道表、围栏代码。站点自己画的表格、画布、流程图抓回来只剩文字，不要用。\n' +
+      '3) 正文格式：对比写成管道表，表头下一行必须是 | --- | --- |。流程写成 ```mermaid 围栏，内容是 flowchart TD，节点用 A[文字] --> B[文字]。禁止只留「表格」或「Mermaid 对比图代码」当标题。不要写「搜索 N 个关键词」这类过程行。\n' +
+      '4) 若仍要用 JSON 收尾：{"thought":"一句话理由","final":"给用户的终答纯文本"}。字符串里双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。管道表和 mermaid 源码同样放进 final。\n' +
+      '5) 格式示例：\n```json\n{"thought":"先看工作区结构","tool":"fs.list","args":{"path":"."}}\n```\n' +
       '【循环机制】工具结果会以 [[OBSERVATION]] 消息回灌给你。' + budget + '\n' +
       '观察回灌有长度上限、整轮累计上下文受预算约束：请用小 maxBytes 与精确路径，避免重复读取同一文件，信息足够立刻 final。\n' +
       '若收到 [[PROTOCOL-REPAIR]]，说明上一条工具 JSON 没解析成功：重新输出一个合法 tool 决策。已经写给用户的正文不要重写。\n' +
@@ -446,10 +447,11 @@
     }
     return n > 0 && hit / n >= 0.6;
   }
-  /* 只有半截工具 JSON 才算协议失败。没有代码块、也没有 {" 的正文就是给用户的答复。 */
+  /* 工具通道才算协议失败：半截 JSON，或 ```json 里的 tool/final。Markdown 正文里的表格和 mermaid 围栏是终答。 */
   function hxToolAttempt(text) {
     const s = String(text || '');
-    return /```/.test(s) || /\{\s*"/.test(s);
+    if (/\{\s*"/.test(s)) return true;
+    return /```[ \t]*json\b/i.test(s) && /"(?:tool|final)"/.test(s);
   }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
@@ -467,6 +469,16 @@
       '若任务还需动作（如把回复图片下载到工作区）：输出 tool 决策——先 fs.write 写一个 node 下载脚本（fetch/https.get + fs.writeFileSync），再 shell.exec{"cmd":"node 相对路径.js"} 执行；写入与执行都会弹批准闸门。\n' +
       '若确实没有可行工具：用 final 如实说明能力边界与替代方案，不要再请求批准。\n' +
       '只输出一个 ```json 代码块、块外无文字。你上一条终答开头：' + truncStr(String(finalText || '').replace(/\s+/g, ' '), 160);
+  }
+  /* 站点把表格画成 HTML 时，innerText 会把单元格拆成一行行。有表格就先还原成管道表，再按 Markdown 渲染。 */
+  function hxAnswerBody(text, html, pid) {
+    const raw = String(text || '').trim();
+    if (!html || /\|[^\n]*\n\s*\|?\s*:?-{3,}/.test(raw) || /```[ \t]*mermaid\b/i.test(raw)) return raw;
+    try {
+      const md = replyMarkdown({ html: html, text: raw }, pid);
+      if (md && /\|\s*-{3,}/.test(md)) return md;
+    } catch (_) {}
+    return raw;
   }
   function hxContinueMsg(goal, steps, phase, lead, digestCap) {
     return '[[CONTINUE]] ' + (lead || '阶段 ' + (phase - 1) + ' 的 ' + HX_MAX + ' 步已用尽，任务还没给 final。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + HX_MAX + ' 步）。') + '\n' +
@@ -774,7 +786,7 @@
         }
         if (!d || (d.final === undefined && !d.tool)) {
           if (!hxToolAttempt(r.text) && String(r.text || '').trim()) {
-            const ftxt = String(r.text || '').trim();
+            const ftxt = hxAnswerBody(String(r.text || '').trim(), r.html, pid);
             steps.push({ k: 'final', thought: '', text: ftxt });
             r.text = ftxt;
             r.html = mdToHtml(ftxt);
@@ -803,6 +815,7 @@
           }
           const prior = hxRepairPrior(steps);
           if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = prior;
+          ftxt = hxAnswerBody(ftxt, r.html, pid);
           steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: ftxt });
           r.text = ftxt;
           r.html = mdToHtml(ftxt);
