@@ -48,4 +48,13 @@ const cleaned = hxStripWidget(dirty);
 ok(!cleaned.includes('查看代码') && !cleaned.includes('请重试') && cleaned.includes('单次请求'), 'widget residue is stripped before the release check');
 ok(hxFormatMiss(cleaned, '常规流程是什么') === '', 'cleaned prose with no comparison can pass');
 
+const agentSrc = readFileSync(new URL('../src/harness/agent.js', import.meta.url), 'utf8');
+const nAt = agentSrc.indexOf('function normalizeDecision(o)');
+const nEnd = agentSrc.indexOf('function parseDecision(', nAt);
+const normalizeDecision = new Function(agentSrc.slice(nAt, nEnd) + '\nreturn normalizeDecision;')();
+const wrapped = normalizeDecision({ thought: 'Grok 不在单一天梯。', tool: 'final', args: {} });
+ok(wrapped.final === 'Grok 不在单一天梯。' && wrapped.tool === undefined, 'tool final becomes a markdown final');
+const kept = normalizeDecision({ thought: '一句话', tool: 'final', args: { markdown: '| A | B |\n| --- | --- |\n| 1 | 2 |' } });
+ok(kept.thought === '一句话' && kept.final.includes('| --- |'), 'markdown in args stays in final');
+
 console.log('hx-final-drops ' + n + ' ok');

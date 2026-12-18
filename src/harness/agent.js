@@ -340,6 +340,17 @@
       .filter((l) => !/^\s*(?:编辑|复制|拷贝|下载|展开|收起|Copy|Download|json|JSON|\d{1,4})\s*$/.test(l))
       .join('\n');
   }
+  function normalizeDecision(o) {
+    if (!o || typeof o !== 'object') return o;
+    if (String(o.tool || '').toLowerCase() === 'final' && o.final === undefined) {
+      const args = o.args && typeof o.args === 'object' ? o.args : {};
+      const fromArgs = args.markdown || args.text || args.content;
+      o.final = String(fromArgs || o.thought || '');
+      if (!fromArgs) o.thought = '';
+      delete o.tool;
+    }
+    return o;
+  }
   function parseDecision(text) {
     const src = String(text);
     const fences = Array.from(src.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)).map((m) => m[1]);
@@ -361,7 +372,7 @@
         for (const candidate of [raw, dropTrailingCommas(raw)]) {
           try {
             const o = JSON.parse(candidate);
-            if (o && typeof o === 'object' && (o.tool || o.final !== undefined)) return o;
+            if (o && typeof o === 'object' && (o.tool || o.final !== undefined)) return normalizeDecision(o);
           } catch (_) {}
         }
       }

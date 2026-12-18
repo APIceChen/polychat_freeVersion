@@ -360,12 +360,13 @@
     return '环境快照：' + JSON.stringify(si.info) + '\nPython：' + py + '\n工作区顶层：' + (ls.ok ? ls.entries.map((e) => (e.dir ? '[目录] ' : '') + e.name).join('、') : ls.error) + '\n';
   }
   function hxGuideText() {
-    return '【输出规范】\n' +
-      '回答用户：只写 Markdown，不要包进 JSON。\n' +
+    return       '【输出规范】每一次只输出一个 JSON，块外不要有字。\n' +
+      '查本机：{"thought":"一句话","tool":"fs.list","args":{"path":"."}}\n' +
+      '回答用户：{"thought":"一句话","final":"给用户的终答纯文本"}。final 的值必须是标准 Markdown，不要把正文写进 thought，也不要写 tool 为 final。\n' +
       '对比用管道表，表头下一行是 | --- | --- |。\n' +
       '流程用 ```mermaid 围栏，内容是 flowchart TD，节点写成 A[文字] --> B[文字]。\n' +
       '不要用站点的图片生成、画布、Mermaid 预览。\n' +
-      '若仍要用 JSON 收尾：{"thought":"一句话","final":"给用户的终答纯文本"}。双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。\n' +
+      'final 里的双引号写成 \\"，反斜杠写成 \\\\，换行写成 \\n。\n' +
       '【工具】\n' +
       'sys.info {}\n' +
       'fs.list {"path":"."}\n' +
@@ -393,6 +394,7 @@
       '\n' +
       '这一步确认两件事：本提示已收到，并且能调用本机 Harness。\n' +
       '输出规范在回包里。接到之前不要回答。\n' +
+      '之后每次也只输出一个 JSON。回答放在 final，值是 Markdown。不要写 tool 为 final。\n' +
       '\n' +
       budget + '\n' +
       '\n' +
