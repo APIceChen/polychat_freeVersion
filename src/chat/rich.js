@@ -564,6 +564,8 @@
     }
     const fb = e.target.closest && e.target.closest('.img-fallback');
     if (fb) { if (fb.dataset.src) window.polychat.openExternal(fb.dataset.src); return; }
+    const ds = e.target.closest && e.target.closest('.ds-open');
+    if (ds) { switchTab('deepseek'); return; }
     const a = e.target.closest && e.target.closest('a[data-external]');
     if (a) { e.preventDefault(); window.polychat.openExternal(a.getAttribute('href')); }
   });

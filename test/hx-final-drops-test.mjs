@@ -10,7 +10,7 @@ if (start < 0 || end < 0) {
   process.exit(1);
 }
 const { hxRepairPrior, hxFinalDropsAnswer } = new Function(src.slice(start, end) + '\nreturn { hxRepairPrior, hxFinalDropsAnswer };')();
-const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho };')();
+const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite };')();
 
 const long = '发布仓库只放安装包。源码在另一个仓库。'.repeat(8);
 let n = 0;
@@ -72,5 +72,8 @@ const echoed = '[[POLYCHAT-AGENT]] v1\n【第一步】只输出一个 JSON\n问�
 const cut = hxDropPromptEcho(echoed, '性价比而言如何选择');
 ok(!cut.includes('POLYCHAT-AGENT') && !cut.includes('【第一步】') && cut.includes('## 选型'), 'prompt echo is cut out of the answer');
 ok(hxStripWidget('免费今天 10:35\n## 标题').includes('标题') && !hxStripWidget('免费·今天 10:35').includes('免费'), 'doubao free-tier stamp is dropped');
+const cited = hxCite('局限于单一任务[reference:0]。', [{ t: 'Contents - ANI', href: 'https://ar5iv.labs.arxiv.org/html/2605.16844' }]);
+ok(cited === '局限于单一任务[Contents - ANI](https://ar5iv.labs.arxiv.org/html/2605.16844)。', 'DeepSeek reference index becomes a markdown link');
+ok(hxCite('没有编号。', []) === '没有编号。', 'text without a reference index stays');
 
 console.log('hx-final-drops ' + n + ' ok');

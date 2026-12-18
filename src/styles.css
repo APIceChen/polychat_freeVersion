@@ -693,6 +693,10 @@ html[data-theme="light"] .rcard-body { color: var(--text); }
   top: auto; bottom: calc(100% + 3px); border-bottom-color: transparent; border-top-color: var(--tip-bg);
 }
 /* 站点过程行（搜索/阅读 N 个资料）压成低调 chip，正文仍从回答开始 */
+.ds-open {
+  display: inline-flex; border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
+  border-radius: 999px; padding: 2px 10px; font-size: 12px; cursor: pointer;
+}
 .reply-process {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
   margin: 0 0 8px; padding: 2px 9px; border: 1px solid var(--line-soft); border-radius: 999px;

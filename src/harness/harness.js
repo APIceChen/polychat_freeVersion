@@ -549,6 +549,26 @@
     if (tail >= 0) return s.slice(tail + '接到之前不要回答'.length).trim();
     return s.slice(cut).trim();
   }
+  function hxCite(text, links) {
+    return String(text || '').replace(/\[reference:(\d+)\]/g, (all, n) => {
+      const item = (links || [])[Number(n)];
+      if (!item || !/^https?:/i.test(item.href || '')) return all;
+      const label = String(item.t || ('来源 ' + n)).replace(/[\[\]]/g, '').slice(0, 80);
+      return '[' + label + '](' + item.href + ')';
+    });
+  }
+  async function hxDeepseekPresent(ftxt, pid) {
+    if (pid !== 'deepseek' || typeof deepseekRead !== 'function') return { text: ftxt, jump: false };
+    const rt = RT[pid];
+    if (!rt || !rt.wv) return { text: ftxt, jump: false };
+    let info = null;
+    try { info = await execGuest(rt.wv, '(' + deepseekRead.toString() + ')()', 8000); } catch (_) { return { text: ftxt, jump: false }; }
+    if (!info) return { text: ftxt, jump: false };
+    let body = hxCite(ftxt, info.links || []);
+    const think = String(info.think || '').trim();
+    const quoted = think ? think.split(/\n/).map((l) => '> ' + l).join('\n') + '\n\n' : '';
+    return { text: (quoted + body).trim(), jump: true };
+  }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
       '请立刻重新输出：且仅输出一个 ```json 代码块，内容为 {"thought":"…","tool":"…","args":{…}} 或 {"thought":"…","final":"…"}。\n' +
@@ -904,9 +924,10 @@
               break;
             }
             const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
-            steps.push({ k: 'final', thought: '', text: ftxt2 });
-            r.text = ftxt2;
-            r.html = mdToHtml(ftxt2);
+            const shown = await hxDeepseekPresent(ftxt2, pid);
+            steps.push({ k: 'final', thought: '', text: shown.text });
+            r.text = shown.text;
+            r.html = mdToHtml(shown.text) + (shown.jump ? '<p><span class="ds-open" role="button" tabindex="0">在 DeepSeek 中查看</span></p>' : '');
             updateReplyCard(round, pid);
             break;
           }
@@ -949,9 +970,10 @@
             break;
           }
           const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
-          steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: ftxt2 });
-          r.text = ftxt2;
-          r.html = mdToHtml(ftxt2);
+          const shown = await hxDeepseekPresent(ftxt2, pid);
+          steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: shown.text });
+          r.text = shown.text;
+          r.html = mdToHtml(shown.text) + (shown.jump ? '<p><span class="ds-open" role="button" tabindex="0">在 DeepSeek 中查看</span></p>' : '');
           updateReplyCard(round, pid);
           break;
         }

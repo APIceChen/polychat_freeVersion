@@ -36,3 +36,20 @@ registerReplyRenderAdapter('deepseek', {
     });
   }
 });
+
+function deepseekRead() {
+  const main = document.querySelector('.ds-assistant-message-main-content');
+  const msg = (main && (main.closest('.ds-message') || main.parentElement)) || document.body;
+  const seen = new Set();
+  const links = [];
+  msg.querySelectorAll('a[href^="http"]').forEach((a) => {
+    const href = a.href || '';
+    const key = href.split('#')[0];
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const t = (a.innerText || '').replace(/\s+/g, ' ').trim();
+    if (t) links.push({ t: t.slice(0, 80), href });
+  });
+  const think = [...msg.querySelectorAll('.ds-think-content')].map((el) => (el.innerText || '').trim()).filter(Boolean).join('\n\n');
+  return { think, links, url: location.href };
+}
