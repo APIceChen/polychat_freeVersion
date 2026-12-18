@@ -63,5 +63,10 @@ const broken = '{"thought":"核对完了","final":"# 同期头部模型对比\\n
 ok(hxSalvageFinal(broken).includes('同期头部模型对比') && hxSalvageFinal(broken).includes('| --- |'), 'a truncated final JSON still yields the markdown');
 ok(hxSalvageFinal('{"thought":"上一条是完整答复","final":""}') === '', 'an empty final is not salvaged');
 ok(!src.includes('final 留空'), 'repair no longer tells the model to blank a finished answer');
+const ds = '搜索 2 个关键词，参考 12 篇资料\njson复制下载\n{"thought":"ok","final":"# 同期头部模型对比\\n\\n| 模型 | 厂商 |\\n| --- | --- |"}';
+const dsClean = hxStripWidget(ds);
+ok(!dsClean.includes('json复制下载') && !dsClean.includes('搜索 2'), 'DeepSeek code-bar and search hint are stripped');
+const got = hxSalvageFinal(dsClean);
+ok(got.startsWith('# 同期头部模型对比') && got.indexOf('| --- |') > 0, 'DeepSeek final markdown is unescaped');
 
 console.log('hx-final-drops ' + n + ' ok');

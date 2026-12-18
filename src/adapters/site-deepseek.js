@@ -25,3 +25,14 @@ class DeepSeekAdapter extends SiteAdapter {
   }
 }
 registerAdapter(DeepSeekAdapter);
+
+registerReplyRenderAdapter('deepseek', {
+  processLine: /^(已搜索|搜索|阅读|浏览|查阅|参考)\s*\d*\s*个?(关键词|网页|页面|篇|资料|来源)/,
+  normalize(doc) {
+    doc.querySelectorAll('div,span,p,button').forEach((el) => {
+      if (!el.parentNode || el.querySelector('pre,table')) return;
+      const t = (el.textContent || '').replace(/\s+/g, '');
+      if (t === 'json复制下载' || t === 'json复制' || t === '复制下载') el.remove();
+    });
+  }
+});

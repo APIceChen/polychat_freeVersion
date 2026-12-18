@@ -336,6 +336,7 @@
   function cleanDecisionNoise(t) {
     return String(t)
       .replace(/```[a-zA-Z]*/g, '\n')
+      .replace(/json\s*复制\s*下载/gi, '\n')
       .split('\n')
       .filter((l) => !/^\s*(?:编辑|复制|拷贝|下载|展开|收起|Copy|Download|json|JSON|\d{1,4})\s*$/.test(l))
       .join('\n');

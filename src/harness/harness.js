@@ -469,6 +469,7 @@
       .replace(/查看代码|查看源码/g, '')
       .replace(/生成失败[，,]?\s*请重试/g, '')
       .replace(/你的\s*AI\s*助手[，,]?\s*助力每日工作学习/g, '')
+      .replace(/json\s*复制\s*下载/gi, '')
       .replace(/^[ \t]*(?:已搜索|搜索|阅读|浏览|查阅)\s*\d+\s*个(?:关键词|网页|页面|篇|资料).{0,40}$/gm, '')
       .replace(/免费\s*今天\s*\d{1,2}:\d{2}/g, '')
       .replace(/[ \t]+\n/g, '\n')
@@ -526,7 +527,12 @@
       out += ch;
     }
     out = out.trim();
-    return out.length >= 40 ? out : '';
+    return out.length >= 16 ? hxUnescapeMd(out) : '';
+  }
+  function hxUnescapeMd(s) {
+    let t = String(s || '');
+    if (/\\n/.test(t) && /\\n\s*(?:#|\||\d+\.\s)/.test(t)) t = t.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+    return t;
   }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 你上一条回复没有可解析的决策 JSON（或缺少 tool / final 字段），违反了输出契约。\n' +
@@ -848,6 +854,7 @@
       }
       while (!aiFail && !hxStopped.has(round.id)) {
         if (!aiB && restrictOf(pid)) { steps.push({ k: 'stop', text: '站点受限（检测到禁言/封禁横幅），循环自动停止；解禁前不再自动发送。' }); break; }
+        r.text = hxStripWidget(r.text);
         let d = parseDecision(r.text);
         // 违约 = 解析不出 JSON，或 JSON 里既没有 tool 也没有 final（免费大脑常见的半成品输出）
         if (!d || (d.final === undefined && !d.tool)) {
