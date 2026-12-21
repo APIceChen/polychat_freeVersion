@@ -143,43 +143,47 @@
   /* protocolRepair：违约（无有效决策 JSON）→ 提醒重输出；用尽由调用方降级 plain */
   async function hxGuardProtocolRepair(ctx) {
     if (!ctx.protocolInvalid) return null;
-    if (ctx.repairs >= HX_POLICY.repair) return { action: 'plain' };
+    const repairMax = ctx.repairMax != null ? ctx.repairMax : HX_REPAIR;
+    if (ctx.repairs >= repairMax) return { action: 'plain' };
     const n = ctx.repairs + 1;
     const pmsg = hxRepairMsg(ctx.r.text, ctx.imgs);
-    ctx.steps.push({ k: 'repair', phase: ctx.phase, fed: pmsg.length, in: String(ctx.r.text || '').length, prior: String(ctx.r.text || '').slice(0, 8000), text: '回复未遵循协议（无有效决策 JSON），已发约束提醒 ' + n + '/' + HX_POLICY.repair + '，等待重新决策。' });
+    ctx.steps.push({ k: 'repair', phase: ctx.phase, fed: pmsg.length, in: String(ctx.r.text || '').length, prior: String(ctx.r.text || '').slice(0, 8000), text: '回复未遵循协议（无有效决策 JSON），已发约束提醒 ' + n + '/' + repairMax + '，等待重新决策。' });
     ctx.blankBody();
-    renderHxSteps(ctx.round, ctx.pid);
-    persistHistory();
-    const ok = await ctx.ask(pmsg, '协议修复 ' + n + '/' + HX_POLICY.repair + ' · 提醒大脑重输出');
+    (ctx.render || (() => renderHxSteps(ctx.round, ctx.pid)))();
+    (ctx.persist || persistHistory)();
+    const ok = await ctx.ask(pmsg, '协议修复 ' + n + '/' + repairMax + ' · 提醒大脑重输出');
     return { action: ok ? 'continue' : 'break', repairs: n };
   }
   registerHxGuard(hxGuardProtocolRepair);
   /* approvalRepair：final 里「请批准…」→ 语义提醒要 tool 决策（闸门只由 tool 触发） */
   async function hxGuardApprovalRepair(ctx) {
     if (ctx.finalText == null) return null;
+    const repairMax = ctx.repairMax != null ? ctx.repairMax : HX_REPAIR;
     const ftxt = String(ctx.finalText);
-    if (!HX_APPROVAL_ASK.test(ftxt) || ctx.repairs >= HX_POLICY.repair) return null;
+    if (!HX_APPROVAL_ASK.test(ftxt) || ctx.repairs >= repairMax) return null;
     const n = ctx.repairs + 1;
     const pmsg = hxApprovalRepairMsg(ftxt, ctx.imgs);
-    ctx.steps.push({ k: 'repair', phase: ctx.phase, fed: pmsg.length, in: ftxt.length, text: '终答中请求批准（批准闸门只由 tool 决策触发，散文请求不会执行任何操作），已发语义提醒 ' + n + '/' + HX_POLICY.repair + '，等待工具决策。' });
+    ctx.steps.push({ k: 'repair', phase: ctx.phase, fed: pmsg.length, in: ftxt.length, text: '终答中请求批准（批准闸门只由 tool 决策触发，散文请求不会执行任何操作），已发语义提醒 ' + n + '/' + repairMax + '，等待工具决策。' });
     ctx.blankBody();
-    renderHxSteps(ctx.round, ctx.pid);
-    persistHistory();
-    const ok = await ctx.ask(pmsg, '批准语义修复 ' + n + '/' + HX_POLICY.repair + ' · 要工具决策');
+    (ctx.render || (() => renderHxSteps(ctx.round, ctx.pid)))();
+    (ctx.persist || persistHistory)();
+    const ok = await ctx.ask(pmsg, '批准语义修复 ' + n + '/' + repairMax + ' · 要工具决策');
     return { action: ok ? 'continue' : 'break', repairs: n };
   }
   registerHxGuard(hxGuardApprovalRepair);
   /* ctxFinal：真实站点上下文预算耗尽 → 压缩摘要强制收尾；已收尾仍未收敛则 cap 退出 */
   async function hxGuardCtxFinal(ctx) {
     if (!ctx.ctxCheck) return null;
-    if (!ctx.live || HX_CTX_BUDGET - hxCtxOf(ctx.round, ctx.pid) - ctx.rawLen > HX_CTX_MIN) return null;
+    const budget = ctx.ctxBudget != null ? ctx.ctxBudget : HX_CTX_BUDGET;
+    const minLeft = ctx.ctxMin != null ? ctx.ctxMin : HX_CTX_MIN;
+    if (!ctx.live || budget - hxCtxOf(ctx.round, ctx.pid) - ctx.rawLen > minLeft) return null;
     const ctxNow = hxCtxOf(ctx.round, ctx.pid) + ctx.rawLen;
     if (ctx.steps.some((x) => x.k === 'ctx')) return { action: 'cap', capText: '上下文预算耗尽（累计喂入约 ' + ctxNow + ' 字符）且大脑未收敛终答，循环结束；请重试从头开始或送入 Agent 工作台。' };
     const fmsg = hxCtxFinalMsg(ctx.goal, ctx.steps);
     ctx.steps.push({ k: 'ctx', phase: ctx.phase, fed: fmsg.length, text: '上下文预算接近耗尽（已喂入约 ' + ctxNow + ' 字符），压缩摘要并强制收尾。' });
     ctx.blankBody();
-    renderHxSteps(ctx.round, ctx.pid);
-    persistHistory();
+    (ctx.render || (() => renderHxSteps(ctx.round, ctx.pid)))();
+    (ctx.persist || persistHistory)();
     const ok = await ctx.ask(fmsg, '上下文收尾 · 强制终答');
     return { action: ok ? 'continue' : 'break' };
   }
@@ -188,26 +192,34 @@
   async function hxStageCap(ctx) {
     if (ctx.used < ctx.total) return null;
     if (ctx.s.fed == null) ctx.s.fed = 0;
-    ctx.steps.push({ k: 'cap', text: '达到总步数上限 ' + ctx.total + ' 步（' + ctx.phaseCap + ' 阶段 × ' + HX_MAX + ' 步），循环结束；可「继续循环」保留步骤追加预算，或重试从头开始，或送入 Agent 工作台。' });
+    const maxSteps = ctx.maxSteps || HX_MAX;
+    const phaseCap = ctx.phaseCap || HX_PHASES;
+    ctx.steps.push({ k: 'cap', text: ctx.isAgent
+      ? '达到总步数上限 ' + ctx.total + ' 步，循环结束；可调高「最大步数」后重新运行。'
+      : '达到总步数上限 ' + ctx.total + ' 步（' + phaseCap + ' 阶段 × ' + maxSteps + ' 步），循环结束；可「继续循环」保留步骤追加预算，或重试从头开始，或送入 Agent 工作台。' });
     return { action: 'break' };
   }
   async function hxStageStop(ctx) {
     return ctx.stopped ? { action: 'break' } : null;
   }
   async function hxStagePhase(ctx) {
-    if (ctx.step < HX_MAX) return null;
+    const maxSteps = ctx.maxSteps || HX_MAX;
+    if (ctx.step < maxSteps) return null;
     if (ctx.s.fed == null) ctx.s.fed = 0;
     if (ctx.aiB) {
       const st = hxAISession(ctx.round, ctx.pid);
       st.messages.push({ role: 'tool', tool_call_id: st.lastCallId || 'call_unknown', content: String((ctx.s.obs && ctx.s.obs.preview) || '').slice(0, 1600) });
     }
     const phase = ctx.phase + 1;
-    const leftC = HX_CTX_BUDGET - hxCtxOf(ctx.round, ctx.pid);
+    const ctxBudget = ctx.ctxBudget != null ? ctx.ctxBudget : HX_CTX_BUDGET;
+    const phaseCap = ctx.phaseCap || HX_PHASES;
+    const leftC = ctxBudget - hxCtxOf(ctx.round, ctx.pid);
     const dCap = ctx.live ? Math.max(300, Math.min(1800, leftC - 800)) : 1800;
-    const cmsg = hxContinueMsg(ctx.goal, ctx.steps, phase, undefined, dCap);
-    ctx.steps.push({ k: 'phase', phase, fed: cmsg.length, text: '阶段 ' + (phase - 1) + ' 步数用尽，已压缩 ' + ctx.used + ' 步上下文，进入阶段 ' + phase + '/' + ctx.phaseCap + ' 继续拆解任务。' });
-    renderHxSteps(ctx.round, ctx.pid); persistHistory();
-    const ok = await ctx.ask(cmsg, '阶段 ' + phase + '/' + HX_PHASES + ' · 压缩续跑');
+    const cmsg = hxContinueMsg(ctx.goal, ctx.steps, phase, '阶段 ' + (phase - 1) + ' 的 ' + maxSteps + ' 步已用尽，任务还没给终答。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + maxSteps + ' 步）。', dCap);
+    ctx.steps.push({ k: 'phase', phase, fed: cmsg.length, text: '阶段 ' + (phase - 1) + ' 步数用尽，已压缩 ' + ctx.used + ' 步上下文，进入阶段 ' + phase + '/' + phaseCap + ' 继续拆解任务。' });
+    (ctx.render || (() => renderHxSteps(ctx.round, ctx.pid)))();
+    (ctx.persist || persistHistory)();
+    const ok = await ctx.ask(cmsg, '阶段 ' + phase + '/' + phaseCap + ' · 压缩续跑');
     return { action: ok ? 'continue' : 'break', phase, step: 0 };
   }
   registerHxStageMiddleware(hxStageCap);
@@ -216,19 +228,22 @@
   /* 工具中间件：未知工具 / 自动执行 / 批准闸门与配额 / 真实执行与观察，全部可注册 */
   async function hxToolExecute(ctx) {
     const { round, pid, steps, s, tool, key, phase, step, act, p } = ctx;
+    const render = ctx.render || (() => renderHxSteps(round, pid));
+    const scroll = ctx.scroll || (() => { try { scrollThread(true); } catch (_) {} });
     if (!tool) {
       s.k = 'error';
       s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '未知工具 ' + s.tool + '，可用：' + Object.keys(AG_TOOLS).join('/') }, null, 2) };
       return { action: 'done' };
     }
-    if (hxAutoAllowed(tool, s.args)) s.perm = 'auto';
-    else if (steps.filter((x) => x.perm === 'approved').length >= HX_GATED_MAX) {
-      s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '本轮写入/执行批准配额已用尽（' + HX_GATED_MAX + ' 次），请直接输出 final 收尾。' }, null, 2) };
+    const gatedMax = ctx.gatedMax != null ? ctx.gatedMax : HX_GATED_MAX;
+    if (!hxToolNeedsApproval(tool, s.args, ctx.autoOpts)) s.perm = 'auto';
+    else if (steps.filter((x) => x.perm === 'approved').length >= gatedMax) {
+      s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '本轮写入/执行批准配额已用尽（' + gatedMax + ' 次），请直接输出 final 收尾。' }, null, 2) };
       return { action: 'done' };
     } else {
-      s.perm = 'pending'; renderHxSteps(round, pid); act('wait', '阶段 ' + phase + ' 步骤 ' + step + ' · ' + s.tool + ' 待批准');
-      scrollThread(true);
-      toast(p.name + ' 请求' + (tool.kind === 'exec' ? '执行命令' : '写入文件') + '：' + truncStr(JSON.stringify(s.args), 60) + ' · 请在回复卡内批准', 'warn');
+      s.perm = 'pending'; render(); act('wait', '阶段 ' + phase + ' 步骤 ' + step + ' · ' + s.tool + ' 待批准');
+      scroll();
+      if (ctx.silentToast !== true) toast(p.name + ' 请求' + (tool.kind === 'exec' ? '执行命令' : '写入文件') + '：' + truncStr(JSON.stringify(s.args), 60) + ' · 请在回复卡内批准', 'warn');
       const ok = await new Promise((res) => hxPermResolve.set(key, res));
       s.perm = ok ? 'approved' : 'denied';
       if (!ok) s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '用户拒绝了该操作' }, null, 2) };
@@ -251,6 +266,35 @@
       return HX_AUTO_BINS.has(bin) || HX_AUTO_CMD.some((re) => re.test(cmd));
     }
     return false;
+  }
+  /* 统一工具批准规则：聚合 Harness 与 Agent 工作台只传入显式策略，不再各自写一套 needConfirm */
+  function hxToolNeedsApproval(tool, args, opts) {
+    const o = opts || {};
+    if (!tool) return false;
+    if (o.confirmAll) return true;
+    if (o.autoRead === false) return true;
+    if (tool.kind === 'read') return false;
+    if (o.whitelistReadOnly === false) return true;
+    return !hxAutoAllowed(tool, args);
+  }
+  /* 每次 Harness 运行统一从策略解析预算：默认使用全局 HX_POLICY，Agent 工作台通过 round.hxPolicy 显式覆盖 */
+  function hxPolicyOf(round) {
+    const p = (round && round.hxPolicy) || {};
+    return {
+      maxSteps: Math.max(1, Number(p.maxSteps) || HX_MAX),
+      phases: Math.max(1, Number(p.phases) || HX_PHASES),
+      repairMax: p.repairMax != null ? Number(p.repairMax) : HX_REPAIR,
+      ctxBudget: p.ctxBudget != null ? Number(p.ctxBudget) : HX_CTX_BUDGET,
+      ctxMin: p.ctxMin != null ? Number(p.ctxMin) : HX_CTX_MIN,
+      ctxReply: p.ctxReply != null ? Number(p.ctxReply) : HX_CTX_REPLY,
+      gatedMax: p.gatedMax != null ? Number(p.gatedMax) : HX_GATED_MAX,
+      resumeMax: p.resumeMax != null ? Number(p.resumeMax) : HX_RESUME_MAX,
+      obsCap: p.obsCap != null ? Number(p.obsCap) : null,
+      timeoutMs: p.timeoutMs != null ? Number(p.timeoutMs) : null,
+      autoOpts: p.autoOpts || { whitelistReadOnly: true },
+      paceDone: !!p.paceDone,
+      isAgent: !!(round && round.agentRun)
+    };
   }
   // 真实站点判定：演示站点 / file:// 是内部回归夹具，上下文 enforcement 与沉降复抓都跳过，保证脚本化大脑步序确定
   function hxLiveSite(p) {
@@ -469,6 +513,24 @@
     if (fence) s = fence[1].trim();
     if (!/^\s*\[\[FINAL\]\]/i.test(s)) return '';
     return hxCleanFinal(s);
+  }
+  /* 统一判断规则（聚合 Harness / Agent 工作台 / 测试共用）：
+     把模型一次回复归类为 final（标记 / JSON final / 抢救半截 final / 直接 Markdown）、
+     tool（JSON 工具决策）或 invalid（疑似未写完的工具 JSON）。 */
+  function hxClassifyReply(text, opts) {
+    const o = opts || {};
+    const raw = String(text == null ? '' : text);
+    const stripped = o.strip === false ? raw.trim() : hxStripWidget(raw);
+    if (!stripped) return { kind: 'invalid', reason: 'empty', text: raw };
+    const fm = hxFinalMarker(stripped);
+    if (fm) return { kind: 'final', via: 'marker', thought: '', final: fm };
+    const d = typeof parseDecision === 'function' ? parseDecision(stripped) : null;
+    if (d && d.final !== undefined) return { kind: 'final', via: 'json', thought: d.thought || '', final: String(d.final), decision: d };
+    if (d && d.tool) return { kind: 'tool', via: 'json', thought: d.thought || '', tool: d.tool, args: d.args || {}, decision: d };
+    const salvaged = hxToolAttempt(stripped) ? hxSalvageFinal(stripped) : '';
+    if (salvaged) return { kind: 'final', via: 'salvage', thought: '', final: salvaged, salvageCut: hxCutKind(stripped) || 'json' };
+    if (!hxToolAttempt(stripped)) return { kind: 'final', via: 'plain', thought: '', final: hxCleanFinal(stripped) };
+    return { kind: 'invalid', reason: 'tool-json', text: stripped };
   }
   /* 截断/未写完判定：硬信号（JSON/围栏未闭合）与长文末尾软信号（停在半句话）。用于延长等待与一次补全提醒。 */
   function hxCutKind(text) {
@@ -862,6 +924,19 @@
     if (!p) return;
     const aiB = hxAIBackendOf(round);   // FR-3：AI 后端在整轮内固定（round.brain 持久化）
     const steps = round.hx[pid] = round.hx[pid] || [];
+    const P = hxPolicyOf(round);
+    // 展示/持久化适配：聚合回复卡与 Agent 工作台共用同一循环内核，只替换这组显式回调
+    const V = Object.assign({
+      render: () => renderHxSteps(round, pid),
+      card: () => updateReplyCard(round, pid),
+      persist: () => persistHistory(),
+      present: (txt) => hxDeepseekPresent(txt, pid),
+      scroll: () => { try { scrollThread(true); } catch (_) {} },
+      silentToast: false
+    }, round.hxView || {});
+    const renderSteps = () => V.render();
+    const refreshCard = () => V.card();
+    const persist = () => V.persist();
     // P0：SSE 已完成且正文可信时，不再用 DOM 复抓覆盖（DOM 可能带思考/搜索过程与截断）
     const trustReply = () => r.source === 'sse' && r.complete === true;
     // P0：把 ProviderReply 的统一字段带入步骤轨，便于区分 SSE 主路径 / DOM 兜底与完成信号
@@ -881,13 +956,13 @@
         r.text = meta.text; r.answerText = meta.answerText;
         if (meta.thinkText) r.thinkText = meta.thinkText;
         r.html = mdToHtml(r.text);
-        updateReplyCard(round, pid);
+        refreshCard();
         return true;
       } catch (_) { return false; }
     };
     if (!resume && !steps.length) {
       // 首轮记录本轮注入的记忆清单，让用户能在步骤轨看到实际带了哪些条目。
-      if (!round.memLine && memAutoOn()) {
+      if (!round.memLine && memAutoOn() && !P.isAgent) {
         const m = await memorySemanticLine(round.prompt);
         round.memLine = m.line; round.memTitles = m.titles; round.memMode = m.mode || '';
       }
@@ -901,30 +976,31 @@
       const last0 = steps[steps.length - 1];
       if (!last0 || (last0.k !== 'cap' && last0.k !== 'stop')) { toast('当前状态不支持续跑（仅上限/停止后可续跑）', 'warn'); return; }
       // 次级安全阀：手动续跑硬上限 + 上下文预算耗尽后拒绝续跑（防消耗失控）
-      if (steps.filter((s) => s.k === 'resume').length >= HX_RESUME_MAX) { toast('手动续跑已达硬上限 ' + HX_RESUME_MAX + ' 次，请重试从头开始或送入 Agent 工作台', 'warn'); return; }
-      if (hxLiveSite(p) && HX_CTX_BUDGET - hxCtxOf(round, pid) <= HX_CTX_MIN) { toast('本轮上下文预算已耗尽，续跑无意义：请重试从头开始', 'warn'); return; }
+      if (steps.filter((s) => s.k === 'resume').length >= P.resumeMax) { toast('手动续跑已达硬上限 ' + P.resumeMax + ' 次，请重试从头开始或送入 Agent 工作台', 'warn'); return; }
+      if (hxLiveSite(p) && P.ctxBudget - hxCtxOf(round, pid) <= P.ctxMin) { toast('本轮上下文预算已耗尽，续跑无意义：请重试从头开始', 'warn'); return; }
       resumeWhy = last0.k === 'cap' ? '步数上限后手动追加预算' : '停止后手动恢复';
       steps.pop();
-      if (last0.k === 'cap') steps.push({ k: 'resume', phase: Math.floor(steps.filter((s) => s.tool).length / HX_MAX) + 1, text: '手动续跑：保留已执行步骤，追加 ' + HX_MAX + ' 步预算（阶段 ' + (Math.floor(steps.filter((s) => s.tool).length / HX_MAX) + 1) + '），压缩上下文继续拆解。' });
-      persistHistory();
+      if (last0.k === 'cap') steps.push({ k: 'resume', phase: Math.floor(steps.filter((s) => s.tool).length / P.maxSteps) + 1, text: '手动续跑：保留已执行步骤，追加 ' + P.maxSteps + ' 步预算（阶段 ' + (Math.floor(steps.filter((s) => s.tool).length / P.maxSteps) + 1) + '），压缩上下文继续拆解。' });
+      persist();
     }
     // 封禁缓解（#31）：仅网页路径（AI 模式下站点只是 UI host，不发协议轮）
     const liveP = hxLiveSite(p);
-    if (!aiB) {
+    if (!aiB && !P.paceDone) {
       if (!paceGuard(pid, liveP)) { toast(p.name + ' 今日自动发送已达上限（' + paceCap() + ' 轮，可在治理看板调整），明日恢复；人工发送不受限', 'warn'); return; }
-      if (liveP && !resume && !steps.length) paceCountRound(pid, 'hx', round.prompt);
+      if (liveP && !resume && !steps.length) paceCountRound(pid, P.isAgent ? 'agent' : 'hx', round.prompt);
     }
     hxActive.add(key);
     hxStopped.delete(round.id);
-    const act = (state, detail) => setActivity('hx:' + key, { icon: ICONS.agent, label: 'Harness 循环', detail: p.name + ' · ' + detail, state, target: { tab: 'aggregate', rid: round.id, pid } });
+    round.aborted = false;
+    const act = P.isAgent ? (() => {}) : (state, detail) => setActivity('hx:' + key, { icon: ICONS.agent, label: 'Harness 循环', detail: p.name + ' · ' + detail, state, target: { tab: 'aggregate', rid: round.id, pid } });
     const goal = String(round.prompt || '').replace(/^\(仅附件\)$/, '') || '（见首轮协议消息）';
-    const timeoutMs = parseInt($('#timeoutSel').value, 10) * 1000;
+    const timeoutMs = P.timeoutMs || parseInt($('#timeoutSel').value, 10) * 1000;
     // 计数器从已存步骤推导，重入（重试 / 续跑）时不会重置阶段；resume 分隔条每条追加一阶段预算
-    const extra = steps.filter((s) => s.k === 'resume').length * HX_MAX;
-    const total = HX_TOTAL + extra, phaseCap = HX_PHASES + extra / HX_MAX;
+    const extra = steps.filter((s) => s.k === 'resume').length * P.maxSteps;
+    const total = P.maxSteps * P.phases + extra, phaseCap = P.phases + extra / P.maxSteps;
     let used = steps.filter((s) => s.tool).length;
-    let phase = Math.min(phaseCap, Math.floor(used / HX_MAX) + 1);
-    let step = used % HX_MAX;
+    let phase = Math.min(phaseCap, Math.floor(used / P.maxSteps) + 1);
+    let step = used % P.maxSteps;
     let repairs = steps.filter((s) => s.k === 'repair').length;
     let fmtTries = 0;
     let cutTries = 0;
@@ -933,19 +1009,19 @@
     const grabImgs = () => { for (const u of hxImgsOf(r.html)) if (roundImgs.indexOf(u) < 0 && roundImgs.length < 3) roundImgs.push(u); };
     const obsState = { imgs: roundImgs };
     // 修复/收尾前清掉违约原文：否则半截 JSON（如孤立的 }）会残留在回复卡正文
-    const blankBody = () => { r.text = ''; r.html = ''; updateReplyCard(round, pid); };
+    const blankBody = () => { r.text = ''; r.html = ''; refreshCard(); };
     const ask = async (text, label) => {
       act('run', label);
       // 不清空正文：保留上一条思考/终答，卡片高度不再「空 → 协议全文 → 一行思考」来回跳；
       // 协议原文静默（hxQuiet），进度只由步骤轨与状态栏表达
       r.status = 'streaming';
       hxQuiet.add(key);
-      updateReplyCard(round, pid);
+      refreshCard();
       if (aiB) {
         // AI 后端：文本协议/修复消息不发站点，走后端 chat；响应合成 JSON 决策写回 r.text 供既有解析复用
         const res = await hxAIStep(round, pid, aiB, text, label);
         hxQuiet.delete(key);
-        if (!res.ok) { r.status = 'failed'; r.error = res.error || '大脑后端不可达'; steps.push({ k: 'error', text: label + '失败：' + (res.error || '大脑后端不可达') + '（检查「账号与同步 → Harness 大脑后端」基地址/Key，或关闭 AI 模式回退网页协议）' }); renderHxSteps(round, pid); return false; }
+        if (!res.ok) { r.status = 'failed'; r.error = res.error || '大脑后端不可达'; steps.push({ k: 'error', text: label + '失败：' + (res.error || '大脑后端不可达') + '（检查「账号与同步 → Harness 大脑后端」基地址/Key，或关闭 AI 模式回退网页协议）' }); renderSteps(); return false; }
         r.status = 'done';
         return true;
       }
@@ -954,20 +1030,68 @@
       if (liveP) await paceWait(pid);
       await runProvider(p, round, { text }, timeoutMs);
       hxQuiet.delete(key);
-      if (r.status !== 'done') { steps.push({ k: 'error', text: label + '失败：' + (r.error || '未知错误') }); return false; }
+      if (r.status !== 'done') {
+        if (round.aborted || hxStopped.has(round.id) || /取消|STOPPED/.test(String(r.error || ''))) return false;
+        steps.push({ k: 'error', text: label + '失败：' + (r.error || '未知错误') }); renderSteps(); return false;
+      }
       // 在正文被思考/终答覆盖前累计图片 URL：站点自带生图的结果只能靠这条链路落到工作区
       grabImgs();
       return true;
     };
     const cutRepair = async (ftxt, kind) => {
-      if (cutTries >= 1 || repairs >= HX_POLICY.repair) return false;
+      if (cutTries >= 1 || repairs >= P.repairMax) return false;
       cutTries++;
       repairs++;
       const pmsg = hxCutRepairMsg(goal, ftxt, kind);
       steps.push({ k: 'repair', phase, fed: pmsg.length, in: String(r.text || '').length, prior: String(ftxt || '').slice(0, 8000), text: '回复疑似被截断（' + (kind === 'prose' ? '末尾未写完' : '结构未闭合') + '），已提醒补全后重答' });
-      renderHxSteps(round, pid); persistHistory();
+      renderSteps(); persist();
       blankBody();
       return await ask(pmsg, '截断补全 · 重新输出终答');
+    };
+    /* 统一终答接受管线：聚合 Harness 与 Agent 工作台所有终答分支都只走这里 */
+    const acceptFinal = async (rawText, opts) => {
+      const o = opts || {};
+      let ftxt = hxCleanFinal(String(rawText == null ? '' : rawText));
+      const guardCtx = { finalText: ftxt, round, pid, steps, phase, repairs, imgs: roundImgs, ask, blankBody, repairMax: P.repairMax, render: renderSteps, persist };
+      const g = await runHxGuards(guardCtx);
+      if (g) return { action: g.action, repairs: g.repairs };
+      const prior = hxRepairPrior(steps);
+      if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = hxSalvageFinal(prior) || prior;
+      ftxt = hxCleanFinal(hxDropPromptEcho(hxStripWidget(hxAnswerBody(ftxt, r.html, pid)), goal));
+      if (!trustReply() && hxStillWorking(ftxt)) {
+        steps.push({ k: 'plain', text: '站点还在思考或搜索，这次不判格式。' });
+        r.text = ftxt; r.html = mdToHtml(ftxt);
+        refreshCard();
+        return { action: 'break' };
+      }
+      const cut = o.salvagedCut || hxCutKind(ftxt);
+      if (cut && cutTries < 1 && !trustReply()) {
+        renderSteps();
+        if (await cutRepair(ftxt, cut)) return { action: 'continue' };
+      }
+      const miss = hxFormatMiss(ftxt, goal);
+      if (miss && fmtTries < 1) {
+        fmtTries++;
+        steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
+        renderSteps(); blankBody();
+        if (await ask(hxReaskMsg(goal, ftxt), '按原问题重问')) return { action: 'continue' };
+      }
+      if (miss) {
+        steps.push({ k: 'plain', text: '格式仍未通过（' + miss + '），未放行终答' });
+        r.text = '这条回答没有通过格式校验，未作为终答放行。';
+        r.html = '<p>' + esc(r.text) + '</p>';
+        refreshCard();
+        return { action: 'break' };
+      }
+      const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
+      const shown = await V.present(ftxt2);
+      if (shown.think && !r.thinkText) r.thinkText = shown.think;
+      steps.push({ k: 'final', thought: o.thought || '', ...(o.say !== undefined ? { say: o.say } : {}), text: shown.text, ...rmeta() });
+      r.text = shown.text;
+      r.answerText = shown.answer || shown.text;
+      r.html = mdToHtml(shown.text) + (shown.jump ? '<p><span class="ds-open" role="button" tabindex="0">在 DeepSeek 中查看</span></p>' : '');
+      refreshCard();
+      return { action: 'done' };
     };
     try {
       grabImgs();   // 首轮协议回复由 sendPrompt 产出、不经 ask：入口先抓一次图片 URL
@@ -996,15 +1120,15 @@
       if (aiB && !resume && !steps.some((s) => s.k !== 'mem')) {
         // AI 模式首轮：环境快照与记忆库并入 system（只注入一次；后续步骤只回灌观察）
         round.hxAIEnv = await hxEnvLine().catch(() => '');
-        renderHxSteps(round, pid);
+        renderSteps();
         if (!await ask('', 'AI 大脑 · 首轮决策')) aiFail = true;
       }
       if (resume) {
         // 断点处正文已是思考一句话而非决策 JSON：先发压缩续跑消息拿新决策，再进循环
-        renderHxSteps(round, pid);
-        const leftR = HX_CTX_BUDGET - hxCtxOf(round, pid);
+        renderSteps();
+        const leftR = P.ctxBudget - hxCtxOf(round, pid);
         const dCapR = hxLiveSite(p) ? Math.max(300, Math.min(1800, leftR - 800)) : 1800;
-        const rmsg = hxContinueMsg(goal, steps, phase, '用户手动续跑（' + resumeWhy + '）。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + (HX_MAX - step) + ' 步）。', dCapR);
+        const rmsg = hxContinueMsg(goal, steps, phase, '用户手动续跑（' + resumeWhy + '）。聚合台已把已完成步骤压缩如下，请在阶段 ' + phase + ' 继续拆解（本阶段仍有 ' + (P.maxSteps - step) + ' 步）。', dCapR);
         const rs = steps[steps.length - 1];
         if (rs && rs.k === 'resume') rs.fed = rmsg.length;
         if (!await ask(rmsg, '手动续跑 · 压缩续跑')) return;
@@ -1013,139 +1137,50 @@
         if (!aiB && restrictOf(pid)) { steps.push({ k: 'stop', text: '站点受限（检测到禁言/封禁横幅），循环自动停止；解禁前不再自动发送。' }); break; }
         await refreshSse(0);
         r.text = hxStripWidget(r.text);
-        const fm0 = hxFinalMarker(r.text);
-        let d = fm0 ? { thought: '', final: fm0 } : parseDecision(r.text);
-        let salvagedCut = '';
-        // 违约 = 解析不出 JSON，或 JSON 里既没有 tool 也没有 final（免费大脑常见的半成品输出）
-        if (!d || (d.final === undefined && !d.tool)) {
-          // 沉降复抓：排除流式被提前收尾的「假稳定」，半截 JSON 不算违约（仅网页路径）
+        let cls = hxClassifyReply(r.text, { strip: false });
+        // 沉降复抓：排除流式被提前收尾的「假稳定」，半截 JSON/半句话不算违约（仅网页路径）
+        if (cls.via === 'plain' || cls.kind === 'invalid') {
           const settled = (aiB || trustReply()) ? r.text : await hxSettle(p, r.text);
           if (settled !== r.text) {
             r.text = settled; r.html = mdToHtml(settled);
-            updateReplyCard(round, pid);
+            refreshCard();
             await refreshSse(800);
-            const fm = hxFinalMarker(r.text);
-            d = fm ? { thought: '', final: fm } : parseDecision(r.text);
-          }
-          if (!d || (d.final === undefined && !d.tool)) {
-            const salvaged = hxToolAttempt(r.text) ? hxSalvageFinal(r.text) : '';
-            if (salvaged) { d = { thought: '', final: salvaged }; salvagedCut = hxCutKind(r.text) || 'json'; }
+            cls = hxClassifyReply(r.text, { strip: false });
           }
         }
-        if (!d || (d.final === undefined && !d.tool)) {
-          if (!hxToolAttempt(r.text) && String(r.text || '').trim()) {
-            if (!trustReply() && (hxStillWorking(r.text) || hxCutKind(r.text))) {
-              const waited = await hxWaitOut(r.text);
-              if (waited !== r.text) { r.text = waited; r.html = mdToHtml(waited); updateReplyCard(round, pid); await refreshSse(800); }
-            }
-            let ftxt = hxCleanFinal(hxDropPromptEcho(hxStripWidget(hxAnswerBody(String(r.text || '').trim(), r.html, pid)), goal));
-            if (!trustReply() && hxStillWorking(ftxt)) {
-              steps.push({ k: 'plain', text: '站点还在思考或搜索，这次不判格式。' });
-              r.text = ftxt;
-              r.html = mdToHtml(ftxt);
-              updateReplyCard(round, pid);
-              break;
-            }
-            const cut = hxCutKind(ftxt);
-            if (cut && cutTries < 1 && !trustReply()) {
-              renderHxSteps(round, pid);
-              if (await cutRepair(ftxt, cut)) continue;
-            }
-            const miss = hxFormatMiss(ftxt, goal);
-            if (miss && fmtTries < 1) {
-              fmtTries++;
-              steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
-              renderHxSteps(round, pid);
-              blankBody();
-              if (await ask(hxReaskMsg(goal, ftxt), '按原问题重问')) continue;
-            }
-            if (miss) {
-              steps.push({ k: 'plain', text: '格式仍未通过（' + miss + '），未放行终答' });
-              r.text = '这条回答没有通过格式校验，未作为终答放行。';
-              r.html = '<p>' + esc(r.text) + '</p>';
-              updateReplyCard(round, pid);
-              break;
-            }
-            const ga = await runHxGuards({ finalText: ftxt, round, pid, steps, phase, repairs, imgs: roundImgs, ask, blankBody });
-            if (ga) {
-              if (ga.repairs != null) repairs = ga.repairs;
-              if (ga.action === 'continue') continue;
-              break;
-            }
-            const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
-            const shown = await hxDeepseekPresent(ftxt2, pid);
-            if (shown.think && !r.thinkText) r.thinkText = shown.think;
-            // 协议 v2：直接 Markdown 终答是合法输出，不再强套 JSON 包装
-            steps.push({ k: 'final', thought: '', text: shown.text, ...rmeta() });
-            r.text = shown.text;
-            r.answerText = shown.answer || shown.text;
-            r.html = mdToHtml(shown.text) + (shown.jump ? '<p><span class="ds-open" role="button" tabindex="0">在 DeepSeek 中查看</span></p>' : '');
-            updateReplyCard(round, pid);
-            break;
+        if (cls.kind === 'final' && cls.via === 'plain') {
+          if (!trustReply() && (hxStillWorking(r.text) || hxCutKind(r.text))) {
+            const waited = await hxWaitOut(r.text);
+            if (waited !== r.text) { r.text = waited; r.html = mdToHtml(waited); refreshCard(); await refreshSse(800); }
           }
+          const fa = await acceptFinal(r.text, {});
+          if (fa.repairs != null) repairs = fa.repairs;
+          if (fa.action === 'continue') continue;
+          break;
+        }
+        if (cls.kind === 'final') {
+          const fa = await acceptFinal(cls.final, { thought: cls.thought || '', say: decisionSay(r.text), salvagedCut: cls.salvageCut || '' });
+          if (fa.repairs != null) repairs = fa.repairs;
+          if (fa.action === 'continue') continue;
+          break;
+        }
+        if (cls.kind === 'invalid') {
           // 半截工具 JSON：交给 protocolRepair，提醒用尽再按普通回复展示
-          const g = await runHxGuards({ protocolInvalid: true, round, pid, r, steps, phase, repairs, imgs: roundImgs, ask, blankBody });
+          const g = await runHxGuards({ protocolInvalid: true, round, pid, r, steps, phase, repairs, imgs: roundImgs, ask, blankBody, repairMax: P.repairMax, render: renderSteps, persist });
           if (g) {
             if (g.repairs != null) repairs = g.repairs;
             if (g.action === 'continue') continue;
-            if (g.action === 'plain') steps.push({ k: 'plain', text: '连续 ' + HX_POLICY.repair + ' 次提醒后仍未遵循 Harness 协议（无有效决策 JSON），按普通回复展示。' });
+            if (g.action === 'plain') steps.push({ k: 'plain', text: '连续 ' + P.repairMax + ' 次提醒后仍未遵循 Harness 协议（无有效决策 JSON），按普通回复展示。' });
             break;
           }
-          steps.push({ k: 'plain', text: '连续 ' + HX_POLICY.repair + ' 次提醒后仍未遵循 Harness 协议（无有效决策 JSON），按普通回复展示。' });
+          steps.push({ k: 'plain', text: '连续 ' + P.repairMax + ' 次提醒后仍未遵循 Harness 协议（无有效决策 JSON），按普通回复展示。' });
           break;
         }
-        if (d.final !== undefined) {
-          let ftxt = hxCleanFinal(String(d.final));
-          // 批准语义违约交给已注册守卫（approvalRepair）
-          const g = await runHxGuards({ finalText: ftxt, round, pid, steps, phase, repairs, imgs: roundImgs, ask, blankBody });
-          if (g) {
-            if (g.repairs != null) repairs = g.repairs;
-            if (g.action === 'continue') continue;
-            break;
-          }
-          const prior = hxRepairPrior(steps);
-          if (prior && hxFinalDropsAnswer(ftxt, prior)) ftxt = hxSalvageFinal(prior) || prior;
-          ftxt = hxCleanFinal(hxDropPromptEcho(hxStripWidget(hxAnswerBody(ftxt, r.html, pid)), goal));
-          if (!trustReply() && hxStillWorking(ftxt)) {
-            steps.push({ k: 'plain', text: '站点还在思考或搜索，这次不判格式。' });
-            r.text = ftxt;
-            r.html = mdToHtml(ftxt);
-            updateReplyCard(round, pid);
-            break;
-          }
-          const cut = salvagedCut || hxCutKind(ftxt);
-          if (cut && cutTries < 1 && !trustReply()) {
-            if (await cutRepair(ftxt, cut)) continue;
-          }
-          const miss = hxFormatMiss(ftxt, goal);
-          if (miss && fmtTries < 1) {
-            fmtTries++;
-            steps.push({ k: 'repair', prior: ftxt.slice(0, 8000), text: '格式不符，按原问题再问一次' });
-            renderHxSteps(round, pid);
-            blankBody();
-            if (await ask(hxReaskMsg(goal, ftxt), '按原问题重问')) continue;
-          }
-          if (miss) {
-            steps.push({ k: 'plain', text: '格式仍未通过（' + miss + '），未放行终答' });
-            r.text = '这条回答没有通过格式校验，未作为终答放行。';
-            r.html = '<p>' + esc(r.text) + '</p>';
-            updateReplyCard(round, pid);
-            break;
-          }
-          const ftxt2 = hxKeptAnswer(ftxt, steps, goal);
-          const shown = await hxDeepseekPresent(ftxt2, pid);
-          if (shown.think && !r.thinkText) r.thinkText = shown.think;
-          steps.push({ k: 'final', thought: d.thought || '', say: decisionSay(r.text), text: shown.text, ...rmeta() });
-          r.text = shown.text;
-          r.answerText = shown.answer || shown.text;
-          r.html = mdToHtml(shown.text) + (shown.jump ? '<p><span class="ds-open" role="button" tabindex="0">在 DeepSeek 中查看</span></p>' : '');
-          updateReplyCard(round, pid);
-          break;
-        }
+        const d = { tool: cls.tool, args: cls.args || {}, thought: cls.thought || '' };
         const rawLen = (r.text || '').length;
         const live = hxLiveSite(p);
         // 上下文预算主控制交给守卫（ctxFinal）：收尾 → 仍不收敛则 cap 退出
-        const gc = await runHxGuards({ ctxCheck: true, live, round, pid, steps, phase, goal, rawLen, ask, blankBody });
+        const gc = await runHxGuards({ ctxCheck: true, live, round, pid, steps, phase, goal, rawLen, ask, blankBody, ctxBudget: P.ctxBudget, ctxMin: P.ctxMin, repairMax: P.repairMax, render: renderSteps, persist });
         if (gc) {
           if (gc.action === 'cap') { steps.push({ k: 'cap', text: gc.capText }); break; }
           if (gc.action === 'continue') continue;
@@ -1157,24 +1192,25 @@
         // 正文收敛为思考一句话，命令与观察交给步骤轨，避免大段 JSON 糊在回复卡里
         r.text = d.thought ? String(d.thought) : '（Harness 决策命令见下方步骤轨）';
         r.html = '<p>' + esc(r.text) + '</p>';
-        updateReplyCard(round, pid);
-        await runHxTool({ round, pid, steps, s, tool, key, phase, step, act, p });
-        renderHxSteps(round, pid); persistHistory();
-        const sm = await runHxStage({ round, pid, steps, goal, live, aiB, s, phase, step, used, total, phaseCap, stopped: hxStopped.has(round.id), ask });
+        refreshCard();
+        await runHxTool({ round, pid, steps, s, tool, key, phase, step, act, p, render: renderSteps, persist, view: V, gatedMax: P.gatedMax, autoOpts: P.autoOpts, scroll: V.scroll, silentToast: V.silentToast });
+        renderSteps(); persist();
+        const sm = await runHxStage({ round, pid, steps, goal, live, aiB, s, phase, step, used, total, phaseCap, stopped: hxStopped.has(round.id), ask, maxSteps: P.maxSteps, ctxBudget: P.ctxBudget, repairMax: P.repairMax, isAgent: P.isAgent, render: renderSteps, persist });
         if (sm) {
           if (sm.phase != null) phase = sm.phase;
           if (sm.step != null) step = sm.step;
           if (sm.action === 'continue') continue;
           break;
         }
-        // 观察回灌：真实站点按剩余预算动态截断；中间件可追加/改写观察消息
-        const pv = live ? truncStr(s.obs ? s.obs.preview : '', hxObsCap(HX_CTX_BUDGET - hxCtxOf(round, pid))) : (s.obs ? s.obs.preview : '');
+        // 观察回灌：真实站点按剩余预算动态截断；Agent 工作台使用显式观察截断；中间件可追加/改写观察消息
+        const preview = s.obs ? s.obs.preview : '';
+        const pv = P.obsCap != null ? truncStr(preview, P.obsCap) : (live ? truncStr(preview, hxObsCap(P.ctxBudget - hxCtxOf(round, pid))) : preview);
         const obsMsg = await buildHxObservation({ round, pid, state: obsState, step: s, used, tool: d.tool, live, pv,
           msg: '[[OBSERVATION]] step=' + used + ' tool=' + (d.tool || '?') + ' ok=' + !!(s.obs && s.obs.ok) + '\n' + pv });
         s.fed = obsMsg.length;
         if (!await ask(obsMsg, '步骤 ' + used + ' · 观察回灌')) break;
       }
-      if (hxStopped.has(round.id) && (!steps.length || steps[steps.length - 1].k !== 'stop')) steps.push({ k: 'stop', text: '用户停止循环，已执行步骤保留在上方；可「继续循环」从断点续跑。' });
+      if (hxStopped.has(round.id) && (!steps.length || steps[steps.length - 1].k !== 'stop')) steps.push({ k: 'stop', text: P.isAgent ? '用户停止循环。' : '用户停止循环，已执行步骤保留在上方；可「继续循环」从断点续跑。' });
     } finally {
       hxActive.delete(key);
       hxPermResolve.delete(key);
@@ -1182,7 +1218,7 @@
       const end = last && last.k === 'final' ? '终答' : last && last.k === 'cap' ? '达到上限' : last && last.k === 'stop' ? '已停止' : last && last.k === 'error' ? '失败' : last && last.k === 'plain' ? '未遵循协议' : '结束';
       // 终态映射：final=ok、error=bad；cap/stop/plain 是中性结束（end），不再挂琥珀「待批准」
       act(last && last.k === 'final' ? 'ok' : last && last.k === 'error' ? 'bad' : 'end', used + ' 步 / ' + phase + ' 阶段 · ' + end);
-      renderHxSteps(round, pid); persistHistory(); updateReplyCard(round, pid);
+      renderSteps(); persist(); refreshCard();
     }
   }
   function hxWait(round) {

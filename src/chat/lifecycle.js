@@ -126,7 +126,16 @@
         store.set('restrict', restrict);
         toast(p.name + ' 检测到限制横幅（' + res.hit + '）' + (res.until ? '，至 ' + new Date(res.until).toLocaleString('zh-CN') : '') + '：已暂停该站发送', 'err');
         banForensics(pid, res.hit, res.until).catch(() => {});   // FR-2a：命中即固化当时 24h 调用画像
-        if (agRun && agRun.status === 'running' && agRun.brain === pid) agStopFlag = true;
+        if (agRun && agRun.status === 'running' && agRun.brain === pid) {
+          agStopFlag = true;
+          if (typeof agRuntime !== 'undefined' && agRuntime) {
+            hxStopped.add(agRuntime.round.id);
+            agRuntime.round.aborted = true;
+            const key = agRuntime.round.id + ':' + agRuntime.brain;
+            const r = hxPermResolve.get(key);
+            if (r) { hxPermResolve.delete(key); r(false); }
+          }
+        }
       } else cur.clean = 0;
     } else if (cur) {
       cur.clean = (cur.clean || 0) + 1;

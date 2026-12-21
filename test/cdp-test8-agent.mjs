@@ -164,7 +164,7 @@ await setSteps(1);
 await startRun('巡检工作区目录结构并总结技术栈');
 check('步数上限触发', await waitSettled());
 run = await lastRun();
-check('capped 状态且仅 1 步', run.status === 'capped' && run.steps.length === 1, run.status + '/' + run.steps.length);
+check('capped 状态且仅 1 个工具步 + cap 显式步骤', run.status === 'capped' && run.steps.filter((s) => s.tool).length === 1 && (run.steps[run.steps.length - 1] || {}).k === 'cap', run.status + '/' + run.steps.length);
 await setSteps(6);
 await startRun('巡检工作区目录结构并总结技术栈');
 await waitFor(`(()=>{const r=window.PolyChatDebug.getAgentRuns()[0];return !!r && r.status==='running'})()`, 15000);
