@@ -136,10 +136,70 @@
   }
   setInterval(() => { [...joined].forEach((pid) => { scanRestrictPid(pid); }); }, 5000);
 
+  /* P0 旁路观测：从主进程 netCapture 取本轮（ts >= sinceTs、匹配 wcId）已完成且解析好的 SSE 正文；
+     未接入 / 未附加 / 超时返回 null，由 DOM 文本兜底（SSE 主，DOM 备）。 */
+  async function fetchSseReply(pid, sinceTs, wcId, waitMs) {
+    try {
+      const nc = window.polychat && window.polychat.netCapture;
+      if (!nc || typeof nc.stats !== 'function' || typeof nc.list !== 'function' || typeof nc.get !== 'function') return null;
+      const st = await nc.stats();
+      const att = st && Array.isArray(st.attached) ? st.attached : [];
+      if (!att.some((a) => a && a.pid === pid && (!wcId || a.wcId === wcId))) return null;
+      const deadline = Date.now() + Math.max(0, waitMs == null ? 2500 : waitMs);
+      for (;;) {
+        const metas = await nc.list({ pid, limit: 50 });
+        const hits = (metas || []).filter((m) => m && m.sse && m.finished && m.textLen > 0 && m.ts >= sinceTs && (!wcId || m.wcId === wcId));
+        const hit = hits[hits.length - 1];
+        if (hit) {
+          const full = await nc.get(hit.id);
+          if (full && full.sse && full.finished && full.text) return full;
+        }
+        if (Date.now() >= deadline) break;
+        await sleep(Math.min(250, Math.max(50, deadline - Date.now())));
+      }
+    } catch (_) {}
+    return null;
+  }
+  async function resolveProviderReply(pid, sinceTs, wcId, domText, signal, waitMs) {
+    const dom = String(domText || '');
+    const sig = signal || 'dom_stable';
+    const cutOf = (t) => (typeof hxCutKind === 'function' ? hxCutKind(t) : '');
+    const sse = await fetchSseReply(pid, sinceTs, wcId, waitMs);
+    if (sse && sse.text) {
+      const text = String(sse.text).trim();
+      if (text) {
+        return {
+          source: 'sse',
+          finishSignal: 'sse_finished',
+          complete: sig !== 'timeout' && !!sse.finished && !sse.truncated,
+          cutKind: cutOf(text),
+          text, answerText: text, thinkText: String(sse.think || '')
+        };
+      }
+    }
+    const cut = cutOf(dom);
+    return {
+      source: 'dom',
+      finishSignal: sig,
+      complete: sig !== 'timeout' && !cut,
+      cutKind: cut,
+      text: dom, answerText: dom, thinkText: ''
+    };
+  }
+
   async function runProvider(p, round, payload, timeoutMs, siteRt) {
     const rt = siteRt || RT[p.id];
     const transient = !!(round.transient || siteRt);
     const r = round.replies[p.id];
+    // 统一回复契约（P0）：每轮 provider 回复重置，完成时写入 source/finishSignal/complete/cutKind/answerText
+    r.source = '';
+    r.finishSignal = '';
+    r.complete = false;
+    r.cutKind = '';
+    r.answerText = '';
+    r.thinkText = '';
+    r.sseSince = 0;
+    r.sseWcId = 0;
     // 供给轮在飞时占用站点：人工 UI 轮最多等 30s 让出；仍占用则报错而不是硬撞（同站两路注入会串话）
     if (!round.supply && typeof waitSupplySiteFree === 'function') {
       await waitSupplySiteFree(p.id, 30000);
@@ -149,10 +209,22 @@
       }
     }
     rt.busy = true; if (!transient) patchCard(p.id);
-    const finish = (status, text, error) => {
+    const finish = (status, text, error, meta) => {
       r.status = status;
       if (text !== undefined) r.text = text;
       r.error = error;
+      const m = meta || {};
+      if (m.source) r.source = m.source;
+      if (m.finishSignal) r.finishSignal = m.finishSignal;
+      if (m.complete !== undefined) r.complete = !!m.complete;
+      if (m.cutKind !== undefined) r.cutKind = String(m.cutKind || '');
+      if (m.answerText !== undefined) r.answerText = String(m.answerText || '');
+      else if (status === 'done' && r.answerText === '') r.answerText = String(r.text || '');
+      if (m.thinkText !== undefined) r.thinkText = String(m.thinkText || '');
+      if (status === 'done') {
+        if (!r.source) r.source = 'dom';
+        if (!r.finishSignal) r.finishSignal = 'dom_stable';
+      }
       r.live = null;
       rt.busy = false; if (!transient) patchCard(p.id);
       // Harness 循环期间协议原文不上屏：由 hxDrive 收敛为思考/终答后统一渲染，避免卡片高度来回跳
@@ -182,6 +254,7 @@
       // 等待输入框就绪（登录跳转/账号切换后整页重载，直接报「加载受限」会误伤）
       const pre = await waitSendReady(rt, p);
 
+      const sseSince = Date.now();
       const sendRes = await execGuest(rt.wv,
         '(' + guestSend.toString() + ')(' + JSON.stringify(cfgOf(p)) + ',' + JSON.stringify(payload) + ')', 30000);
       if (!sendRes || !sendRes.ok) throw new Error(sendRes && sendRes.error === 'NO_COMPOSER' ? '找不到输入框：请在「调校」中更新选择器' : '注入失败');
@@ -196,6 +269,28 @@
       const baseStop = !!pre.stopVisible;
       let lastText = '', lastHtml = '', stable = 0, lastDelta = '';
       let firstPoll = true;
+      const sseWcId = (() => { try { return rt.wv && typeof rt.wv.getWebContentsId === 'function' ? (rt.wv.getWebContentsId() || 0) : 0; } catch (_) { return 0; } })();
+      // 供 Harness 在 DOM 提前收尾/沉降后回查本轮已完成 SSE，避免把搜索过程或截断 DOM 当终答
+      r.sseSince = sseSince;
+      r.sseWcId = sseWcId;
+      // 完成收口：优先采用本轮 SSE 旁路完整正文（含 source/finishSignal/complete/cutKind），未命中时保留 DOM 结果兜底
+      const finishDone = async (domText, signal, opts) => {
+        const o = opts || {};
+        const suffix = o.suffix || '';
+        const meta = await resolveProviderReply(p.id, sseSince, sseWcId, domText, signal, o.waitMs);
+        rt.lastText = domText;
+        const finalText = meta.text + suffix;
+        if (meta.source === 'sse' && typeof mdToHtml === 'function') r.html = mdToHtml(finalText);
+        else r.html = await inlineHtml(p, lastHtml, rt);
+        finish('done', finalText, undefined, {
+          source: meta.source,
+          finishSignal: meta.finishSignal,
+          complete: meta.complete,
+          cutKind: meta.cutKind,
+          thinkText: meta.thinkText,
+          answerText: meta.answerText + suffix
+        });
+      };
       while (Date.now() - t0 < timeoutMs) {
         if (round.aborted) throw new Error('请求已取消');
         // 首轮尽快探测，之后 500ms 一轮：长回复期间能更早看到增量文本与站点进度
@@ -235,16 +330,17 @@
           }
         }
         const idleReady = s.composerEmpty && s.sendState !== 'disabled';
-        // 完成：有新内容 + 文本连续 3 次稳定 + 无有效停止信号 + 空闲信号未否决
-        if (changed && lastText && !stopVeto && !idleVeto && !cursorVeto && stable >= 3) {
-          rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml, rt);
-          finish('done', lastText);
+        // 长文/结构未闭合时不按 1.5s 就收尾：给流式续写留出沉降时间，避免前端半截正文被当成完成
+        const openText = !!(typeof hxCutKind === 'function' && hxCutKind(lastText));
+        const needStable = openText ? 10 : (String(lastText || '').length > 2600 ? 6 : 3);
+        // 完成：有新内容 + 文本连续稳定 + 无有效停止信号 + 空闲信号未否决
+        if (changed && lastText && !stopVeto && !idleVeto && !cursorVeto && stable >= needStable) {
+          await finishDone(lastText, 'dom_stable');
           return;
         }
         // 兜底：停止按钮残留可见，但文本已长时间稳定且输入区空闲 → 视为完成
-        if (changed && lastText && stopVeto && !idleVeto && !cursorVeto && stable >= 8 && idleReady) {
-          rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml, rt);
-          finish('done', lastText);
+        if (changed && lastText && stopVeto && !idleVeto && !cursorVeto && stable >= Math.max(8, needStable) && idleReady) {
+          await finishDone(lastText, 'stop');
           return;
         }
         // 25s 仍无新内容且输入框没清空 → 发送未生效
@@ -252,7 +348,7 @@
           throw new Error('发送未生效：站点可能改版或需要人机验证，请打开站点窗口手动发送后点「抓取」');
         }
       }
-      if (lastText) { rt.lastText = lastText; r.html = await inlineHtml(p, lastHtml, rt); finish('done', lastText + '\n\n[等待超时，以上为已生成部分]'); }
+      if (lastText) await finishDone(lastText, 'timeout', { suffix: '\n\n[等待超时，以上为已生成部分]', waitMs: 0 });
       else throw new Error('等待回复超时');
     } catch (e) {
       finish('failed', r.text || '', e.message || String(e));
@@ -404,7 +500,6 @@
     if (!hxOn && mem.line) payload.text = mem.line + '\n\n' + payload.text;
     if (hxOn && !aiCfg) {
       payload.text = hxProtocol(payload.text, '', mem.line, HX_MAX, HX_PHASES);
-      payload.ctxSrc = '';
     }
     const round = {
       id: 'r' + (roundSeq++), ts: now(), at: Date.now(), prompt: prompt || '(仅附件)',
@@ -441,9 +536,18 @@
       return async () => {
         const prep = await prepareSiteSend(pid);
         let sendPayload = payload;
-        if (prep.reseed && !round.hx && prevRound) {
+        // Harness 多站并行：每站优先采纳自己上一轮的终答作上下文（不把 A 站结论硬塞给 B 站）
+        if (round.hx && !aiCfg && prevRound && $('#ctxToggle').checked) {
+          const per = buildPayload(prompt, atts, prevRound, pid);
+          sendPayload = Object.assign({}, per, { text: hxProtocol(per.text, '', mem.line, HX_MAX, HX_PHASES) });
+          round.hxCtx[pid] = sendPayload.text.length;
+        }
+        if (prep.reseed && prevRound) {
           if ($('#ctxToggle').checked) {
             sendPayload = buildReseedPayload(prompt, atts, prevRound, pid);
+            // Harness 网页协议同样补发上一轮问答：补发文本重新包进协议，并同步上下文账目基准
+            if (round.hx && !aiCfg) sendPayload = Object.assign({}, sendPayload, { text: hxProtocol(sendPayload.text, '', mem.line, HX_MAX, HX_PHASES) });
+            if (round.hx) round.hxCtx[pid] = sendPayload.text.length;
             toast(p.name + ' 网页侧已是新会话：本轮已补发上一轮问答', 'ok');
           } else toast(p.name + ' 网页侧已是新会话，但「共享上下文」已关闭，本轮不带历史', 'warn');
         }
@@ -531,7 +635,7 @@
     updateReplyCard(round, pid);
     const prev = history[history.indexOf(round) - 1];
     const attsFull = (round.atts || []).map((a) => ({ ...a, text: a.text }));
-    const payload = buildPayload(round.prompt === '(仅附件)' ? '' : round.prompt, attsFull, round.hx ? null : prev);
+    const payload = buildPayload(round.prompt === '(仅附件)' ? '' : round.prompt, attsFull, prev);
     const retryMem = round.memLine || (memAutoOn() ? (await memorySemanticLine(round.prompt)).line : '');
     if (!round.hx && retryMem) payload.text = retryMem + '\n\n' + payload.text;
     if (pid === 'brain') {
@@ -779,6 +883,9 @@
     $('#clearScrim').hidden = true;
     const resetSites = $('#clearSitesChk').checked;
     const stash = history.slice();
+    const clearSid = activeSid;
+    const bindStash = (activeSession().bindings || []).slice();
+    let bindChanged = false;
     history = [];
     activeSession().rounds = history;
     cardRefsClear();
@@ -786,6 +893,19 @@
     persistHistory();
     restoreHero();
     if (resetSites) {
+      // 站点被切到新会话后，指向旧网页会话的绑定已失效：只清掉本轮实际被重置站点的旧关联，未重置站点保持原关联
+      const resetPids = [...joined].filter((pid) => {
+        const p = PROVIDERS.find((x) => x.id === pid);
+        return !!(p && RT[pid] && RT[pid].wv);
+      });
+      const cur = activeSession();
+      const oldList = cur.bindings || [];
+      const keep = oldList.filter((b) => !(b && resetPids.indexOf(b.pid) >= 0));
+      if (keep.length !== oldList.length) {
+        cur.bindings = keep;
+        bindChanged = true;
+        persistHistory(); paintSessionBar(); paintBind(); paintAgBind();
+      }
       [...joined].forEach((pid, i) => {
         const p = PROVIDERS.find((x) => x.id === pid);
         if (p && RT[pid].wv) setTimeout(() => newSession(p, true), i * 350);
@@ -793,6 +913,13 @@
     }
     store.set('clearSites', resetSites);
     toast(resetSites ? '已清空聚合记录，并让已勾选站点开启新会话' : '已清空聚合记录；站点自身会话仍保留旧上下文', 'warn',
-      { label: '撤销', fn: () => { history = stash; activeSession().rounds = history; restoreHistory(); persistHistory(); toast('已恢复聚合记录（站点会话不受影响）', 'ok'); } });
+      { label: '撤销', fn: () => {
+        history = stash; activeSession().rounds = history; restoreHistory();
+        if (bindChanged && activeSid === clearSid) {
+          activeSession().bindings = bindStash;
+          paintSessionBar(); paintBind(); paintAgBind();
+        }
+        persistHistory(); toast('已恢复聚合记录（站点会话不受影响）', 'ok');
+      } });
   });
 

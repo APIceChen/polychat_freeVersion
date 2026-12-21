@@ -156,10 +156,13 @@ async function guestSend(cfg, payload) {
 // 选择器命中的常是正文块。同一条回复里的图、表格在兄弟节点上。沿父节点收到气泡为止，
 // 父级文本突然变长（整段会话）或撞上用户气泡就停。shortcut: 最多 4 层，站点气泡类名不在表里时只靠长度停。
 function replyRoot(node) {
+  // 父级出现用户气泡/其它消息即视为已到气泡边界；否则短会话里长回复会被判「父级不长」而爬到整段会话
+  const USER_SEL = '.msg.user, .msg.human, [class*="user-message"], [class*="human-message"], [data-message-author-role="user"], .segment-user, [class*="msg-user"], [class*="user-msg"], [data-role="user"]';
   let el = node;
   for (let i = 0; i < 4 && el && el.parentElement; i++) {
     const p = el.parentElement;
     if (p === document.body || p === document.documentElement) break;
+    try { if (p.querySelector(USER_SEL)) break; } catch (_) {}
     const mark = ((p.getAttribute('data-testid') || '') + ' ' + (p.getAttribute('data-message-author-role') || '') + ' ' + String(p.className || ''));
     if (/send_message|user-message|human-message|ds-think-content/.test(mark)) break;
     const pText = p.innerText || '';

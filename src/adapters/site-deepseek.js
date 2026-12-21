@@ -38,8 +38,15 @@ registerReplyRenderAdapter('deepseek', {
 });
 
 function deepseekRead() {
-  const main = document.querySelector('.ds-assistant-message-main-content');
-  const msg = (main && (main.closest('.ds-message') || main.parentElement)) || document.body;
+  const mains = Array.from(document.querySelectorAll('.ds-assistant-message-main-content'));
+  const main = mains[mains.length - 1] || null;
+  let msg = (main && (main.closest('.ds-message') || main.parentElement)) || document.body;
+  // 容器里有多条助手消息时（.ds-message 命中整段会话），向上收窄到只包住当前这条回答的回合
+  if (main && msg.querySelectorAll('.ds-assistant-message-main-content').length > 1) {
+    let cur = main;
+    while (cur.parentElement && cur.parentElement !== document.body && cur.parentElement.querySelectorAll('.ds-assistant-message-main-content').length <= 1) cur = cur.parentElement;
+    msg = cur;
+  }
   const seen = new Set();
   const links = [];
   msg.querySelectorAll('a[href^="http"]').forEach((a) => {
@@ -50,6 +57,7 @@ function deepseekRead() {
     const t = (a.innerText || '').replace(/\s+/g, ' ').trim();
     if (t) links.push({ t: t.slice(0, 80), href });
   });
-  const think = [...msg.querySelectorAll('.ds-think-content')].map((el) => (el.innerText || '').trim()).filter(Boolean).join('\n\n');
+  const thinks = Array.from(msg.querySelectorAll('.ds-think-content'));
+  const think = thinks.length ? (thinks[thinks.length - 1].innerText || '').trim() : '';
   return { think, links, url: location.href };
 }

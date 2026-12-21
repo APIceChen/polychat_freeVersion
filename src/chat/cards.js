@@ -282,12 +282,19 @@
     updateCtxSource();
     toast(defaultPrimary ? '默认采用 ' + (p ? p.name : pid) + ' 的回复作为主回复' : '已取消默认采用', 'ok');
   }
-  // 下一轮上下文采纳来源：本轮主回复 > 全局默认采用 > 仅携带上一轮问题
-  function ctxSourceOf(round) {
+  // 下一轮上下文采纳来源：本轮主回复 > 全局默认采用 > Harness 自动采纳终答（多站时每站优先取自己的） > 仅携带上一轮问题
+  function ctxSourceOf(round, preferPid) {
     if (!round) return '';
     if (round.primary && round.replies[round.primary] && round.replies[round.primary].status === 'done' && round.replies[round.primary].text) return round.primary;
     const d = defaultPrimary && round.replies[defaultPrimary];
     if (d && d.status === 'done' && d.text) return defaultPrimary;
+    // Harness 轮未手动指定主回复时，默认采纳该轮已完成的终答，避免下一轮只带问题不带结论
+    if (round.hx) {
+      const ok = (k) => { const r = round.replies && round.replies[k]; return r && r.status === 'done' && r.text; };
+      if (preferPid && ok(preferPid)) return preferPid;
+      const pid = Object.keys(round.replies || {}).find(ok);
+      if (pid) return pid;
+    }
     return '';
   }
   function updateCtxSource() {
@@ -298,7 +305,9 @@
     const src = ctxSourceOf(prev);
     if (src) {
       const p = provOf(src);
-      el.textContent = '下一轮采纳 ' + (p ? p.name : src) + (prev.primary ? ' 主回复' : '（默认）');
+      const hxDone = prev && prev.hx ? Object.keys(prev.replies || {}).filter((k) => { const r = prev.replies[k]; return r && r.status === 'done' && r.text; }) : [];
+      const manyHx = !prev.primary && src !== defaultPrimary && hxDone.length > 1;
+      el.textContent = manyHx ? '下一轮采纳各站 Harness 终答' : ('下一轮采纳 ' + (p ? p.name : src) + (prev.primary ? ' 主回复' : (prev.hx && src !== defaultPrimary ? ' Harness 终答' : '（默认）')));
       el.dataset.state = 'on';
     } else {
       el.textContent = prev ? '未选定主回复 · 仅携带上一轮问题' : '首轮 · 无上下文';

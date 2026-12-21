@@ -541,7 +541,7 @@
   }));
 
   /* ---------------- 发送 ---------------- */
-  function buildPayload(prompt, atts, prevRound) {
+  function buildPayload(prompt, atts, prevRound, forPid) {
     let text = prompt;
     const inline = atts.filter((a) => a.kind === 'text');
     if (inline.length) {
@@ -551,11 +551,13 @@
     if ($('#ctxToggle').checked && prevRound) {
       // 只采纳一条主回复作为上一轮回答，避免多模型对照参考稀释站点回复权重；
       // 未选定主回复时仅携带上一轮问题，保持会话连续而不引入他站内容
-      const src = ctxSourceOf(prevRound);
+      const src = ctxSourceOf(prevRound, forPid);
       if (src) {
         ctxSrc = src;
-        const t0 = prevRound.replies[src].text;
-        const t = t0.length > 1600 ? t0.slice(0, 1600) + '…(截断)' : t0;
+        const rep = prevRound.replies[src];
+        const t0 = String(rep.answerText || rep.text || '');
+        const cap = prevRound.hx ? 4000 : 1600;
+        const t = t0.length > cap ? t0.slice(0, cap) + '…(截断)' : t0;
         text = '【上下文 · 上一轮已采纳的回答】\n' + t + '\n\n【我的问题】\n' + text;
       } else {
         text = '【上下文 · 上一轮我的问题】\n' + prevRound.prompt + '\n\n【我的问题】\n' + text;
@@ -572,11 +574,14 @@
     if (inline.length) text += '\n\n' + inline.map((a) => '【附件文件：' + a.name + '】\n```\n' + a.text + '\n```').join('\n\n');
     const rep = prevRound.replies || {};
     const own = rep[pid];
-    let src = own && own.status === 'done' && own.text ? pid : (ctxSourceOf(prevRound) || '');
+    let src = own && own.status === 'done' && own.text ? pid : (ctxSourceOf(prevRound, pid) || '');
     if (!src) src = Object.keys(rep).find((k) => rep[k] && rep[k].status === 'done' && rep[k].text) || '';
     let body = '上一轮我的问题：\n' + prevRound.prompt;
-    const ans = src ? rep[src].text : '';
-    if (ans) body += '\n\n上一轮回答（' + ((provOf(src) || {}).name || src) + '）：\n' + (ans.length > 1600 ? ans.slice(0, 1600) + '…(截断)' : ans);
+    const ans = src ? String(rep[src].answerText || rep[src].text || '') : '';
+    if (ans) {
+      const cap = prevRound.hx ? 4000 : 1600;
+      body += '\n\n上一轮回答（' + ((provOf(src) || {}).name || src) + '）：\n' + (ans.length > cap ? ans.slice(0, cap) + '…(截断)' : ans);
+    }
     text = '【上下文 · 上一轮问答（网页侧已新开会话，这里补发以便衔接）】\n' + body + '\n\n【我的问题】\n' + text;
     const pasteFiles = atts.filter((a) => a.kind !== 'text').map((a) => ({ name: a.name, type: a.type, dataUrl: a.dataUrl }));
     return { text, files: pasteFiles, ctxSrc: src };

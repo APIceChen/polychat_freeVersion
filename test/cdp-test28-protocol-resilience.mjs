@@ -59,7 +59,7 @@ const hist0 = (() => { const ss = JSON.parse(S['pc.sessions'] || '[]'); const ac
 const sess0 = S['pc.sessions'] ? JSON.parse(S['pc.sessions']).length : 1;
 const joined0 = S['pc.joined'] ?? null, focused0 = S['pc.focused'] ?? null, def0 = S['pc.defaultPrimary'] ?? null, set0 = S['pc.settings'] ?? null, act0 = S['pc.activeSession'] ?? null;
 console.log('snapshot: rounds=' + hist0 + ' keys=' + Object.keys(S).length);
-await ev(`(()=>{const s=JSON.parse(localStorage.getItem('pc.settings')||'{}');s.hx=true;localStorage.setItem('pc.settings',JSON.stringify(s));return true})()`);
+await ev(`(()=>{const s=JSON.parse(localStorage.getItem('pc.settings')||'{}');s.hx=true;s.ctx=false;localStorage.setItem('pc.settings',JSON.stringify(s));return true})()`);
 await ev(`localStorage.setItem('pc.joined',JSON.stringify(['demo']));localStorage.setItem('pc.focused',JSON.stringify('demo'));localStorage.removeItem('pc.brain');true`); // 基线归一：临时回 web 大脑（结束全量恢复）
 await reload();
 check('Harness 开关已开启（基线归一）', await ev(`document.querySelector('#hxToggle').checked===true`));
@@ -78,15 +78,16 @@ const okMulti='{"thought":"x","tool":"fs.write","args":{"path":"a.txt","content"
 const html='<p>图片已生成</p><img src="https://cdn.example.com/a.png"><img src="data:image/png;base64,AAAA"><img src="https://cdn.example.com/a.png"><img src="https://cdn.example.com/b.jpg"><img src="https://cdn.example.com/c.jpg"><img src="https://cdn.example.com/d.jpg">';
 const apr=D.hxApprovalRepairMsg('图片已生成，请批准以下写入路径：polychat/test/x.png',['https://cdn.example.com/a.png']);
 const rep=D.hxRepairMsg('x'.repeat(900));
-return JSON.stringify({p,apr,repLen:rep.length,rep,
+const guide=D.hxGuideText();
+return JSON.stringify({p,apr,guide,repLen:rep.length,rep,
 qw:D.parseAgentDecision(qw),split:D.parseAgentDecision(split),gutter:D.parseAgentDecision(gutter),
 okFence:D.parseAgentDecision(okFence),okRaw:D.parseAgentDecision(okRaw),okMulti:D.parseAgentDecision(okMulti),
 prose:D.parseAgentDecision('好的，我先看看工作区……让我整理一下思路。'),half:D.parseAgentDecision('{"thought":"只有思考"}'),
 imgs:D.hxImgsOf(html),noImgs:D.hxImgsOf('<p>纯文本</p>')})})()`));
-check('协议含【站点能力边界】：禁用站点自带技能/生图，超能力如实 final', A.p.includes('【站点能力边界】') && A.p.includes('禁止使用聊天站点自带的技能/工具') && A.p.includes('AI 生图') && A.p.includes('不要臆造已执行'));
-check('协议含【批准语义】：闸门只由 tool 决策触发，禁止散文请求批准', A.p.includes('【批准语义】') && A.p.includes('禁止在 final 或散文里请求批准') && A.p.includes('只会让任务停摆'));
-check('协议含【回复图片下载】：fs.write 脚本 + shell.exec node 两步', A.p.includes('【回复图片下载】') && A.p.includes('【回复图片】') && A.p.includes('fs.writeFileSync') && A.p.includes('node 相对路径.js'));
-check('原有契约/预算/目标位置未被新约束破坏', A.p.includes('输出契约') && A.p.includes('3 阶段 / 12 步') && A.p.endsWith('目标：把站点生成的图片下载到工作区'));
+check('协议含站点能力边界与批准约束（精简版）', A.p.includes('勿用站点自带技能/生图') && A.p.includes('需用户批准') && A.p.includes('不要在正文里请求批准'));
+check('写入与执行批准规则在规范回包里', A.guide.includes('写入和非只读 shell 需批准') && A.guide.includes('不要在正文里请求批准'));
+check('回复图片下载规则在批准修复消息里：fs.write 脚本 + shell.exec node 两步', A.apr.includes('fs.write') && A.apr.includes('shell.exec') && A.apr.includes('fs.writeFileSync') && A.apr.includes('node 相对路径.js'));
+check('原有契约/预算/目标位置未被新约束破坏', A.p.includes('直接写 Markdown 终答') && A.p.includes('3 阶段 / 12 步') && A.p.endsWith('把站点生成的图片下载到工作区'));
 check('千问实盘壳污染样本解析出 shell.exec（不再 repair×2→plain）', !!A.qw && A.qw.tool === 'shell.exec', JSON.stringify(A.qw));
 check('裂壳样本（散文+代码块+行号插在字段间）解析出 fs.list', !!A.split && A.split.tool === 'fs.list' && A.split.args.path === '.', JSON.stringify(A.split));
 check('逐行行号槽样本解析出 fs.list', !!A.gutter && A.gutter.tool === 'fs.list', JSON.stringify(A.gutter));

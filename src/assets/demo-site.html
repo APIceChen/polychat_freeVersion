@@ -81,7 +81,7 @@
     // 协议修复沿用同一目标与回合；阶段续跑进入新阶段；只有新目标才整体重置
     if (repair) agentRepairs++;
     else if (cont) { agentPhase++; agentTurn = 0; }
-    else if (!obs) { agentTurn = 0; agentPhase = 1; agentRepairs = 0; agentGoal = (text.match(/目标：([\s\S]*)$/) || [])[1] || ''; }
+    else if (!obs) { agentTurn = 0; agentPhase = 1; agentRepairs = 0; agentGoal = (text.match(/(?:目标|问题)：([\s\S]*)$/) || [])[1] || ''; }
     agentTurn++;
     const goal = agentGoal;
     const j = (o) => {
@@ -96,7 +96,22 @@
     const wantDecompose = /拆解|decompose-demo/.test(goal);
     const wantLoop = /永不收尾|loop-demo/.test(goal);
     const wantGutter = /裂壳|gutter-demo/.test(goal);
+    const wantProse = /自然语言直答|prose-demo/.test(goal);
+    const wantCut = /截断演练|cut-demo/.test(goal);
     const wantApproval = /批准散文|approval-demo/.test(goal);
+    // 截断演练：首轮给出停在半句话的长文，收到补全提醒后用 [[FINAL]] 明文终答重新完整输出
+    if (wantCut) {
+      if (!agentRepairs) {
+        const partial = '截断演练：' + '这是一段用于验证前端流式截断的较长正文，'.repeat(30) + '最后一行停在半句话的持';
+        return { text: partial, html: '<p>' + partial + '</p>' };
+      }
+      return { text: '[[FINAL]]\n# 截断演练终答\n前端截断已通过补全提醒重新完整输出（CUT72）。', html: '<h1>截断演练终答</h1><p>前端截断已通过补全提醒重新完整输出（CUT72）。</p>' };
+    }
+    // 自然语言直答演练：首轮不按协议（纯 Markdown），收到协议提醒后改用 JSON 终答
+    if (wantProse) {
+      if (!agentRepairs) return { text: '自然语言直答演练：首轮直接给出普通 Markdown，未包成决策 JSON（PROSE72）。', html: '<p>自然语言直答演练：首轮直接给出普通 Markdown，未包成决策 JSON（PROSE72）。</p>' };
+      return j({ thought: '收到协议提醒，改为 JSON 终答。', final: '自然语言直答演练完成：首轮纯 Markdown 被判协议违约 → 聚合台发约束提醒 → 改用 JSON 终答（PROSE72）。' });
+    }
     // 永不收尾演练：每轮都给只读决策，用来验证阶段续跑与总步数封顶
     if (wantLoop) return j({ thought: '继续巡检工作区（永不收尾演练，第 ' + agentTurn + ' 轮 / 阶段 ' + agentPhase + '）。', tool: 'fs.list', args: { path: '.' } });
     // 代码块壳污染演练（#34 千问实盘）：json 前缀 + 「编辑」按钮文案 + 行号槽混进决策 JSON，验证聚合台噪声清洗回退

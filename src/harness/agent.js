@@ -527,15 +527,20 @@
         if (brainLive) await paceWait(brain);
         const reply = await agentAsk(brain, msg, timeoutMs);
         if (agStopFlag) { agRun.status = 'stopped'; break; }
-        const d = parseDecision(reply);
+        const fm = hxFinalMarker(reply);
+        let d = fm ? { thought: '', final: fm } : parseDecision(reply);
+        if (!d && !hxToolAttempt(reply) && String(reply || '').trim()) {
+          const plain = hxCleanFinal(hxDropPromptEcho(hxStripWidget(reply), goal));
+          if (plain) d = { thought: '', final: plain };
+        }
         if (!d) {
           agRun.steps.push({ k: 'error', text: '未能解析决策 JSON。原始回复：\n' + truncStr(reply, 400) });
           renderAgTimeline();
-          msg = '[[OBSERVATION]] step=' + step + ' ok=false\n{"error":"输出不符合协议：请只输出一个 JSON 代码块（tool 或 final），路径反斜杠需转义为 \\\\ 或改用正斜杠 /"}';
+          msg = '[[OBSERVATION]] step=' + step + ' ok=false\n{"error":"输出不符合协议：回答请直接写 Markdown 终答（可首行 [[FINAL]]）；调用工具请只输出一个 JSON 代码块（tool），路径反斜杠需转义为 \\\\ 或改用正斜杠 /"}';
           continue;
         }
         if (d.final !== undefined) {
-          agRun.steps.push({ k: 'final', thought: d.thought || '', text: String(d.final) });
+          agRun.steps.push({ k: 'final', thought: d.thought || '', text: hxCleanFinal(String(d.final)) });
           agRun.status = 'done'; renderAgTimeline(); break;
         }
         const tool = AG_TOOLS[d.tool];

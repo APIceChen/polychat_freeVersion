@@ -11,6 +11,7 @@ try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.war
 const PKG = require('./package.json');
 const { createLocalServices } = require('./local-services.js');
 const { createFileStore } = require('./file-store.js');
+const { createNetCapture } = require('./net-capture.js');
 const { OAUTH_PROVIDERS, oauthReadToken, oauthMapUser, githubApi, oauthAccountId, oauthCloudProvider, oauthCloudPlan } = require('./src/services/oauth-id.js');
 const { backupGenerateKey, backupPack, backupUnpack, backupToApi, backupFromApi } = require('./src/services/backup-crypt.js');
 const APP_ICON = path.join(__dirname, 'src', 'assets', 'brand-icon.ico');
@@ -19,6 +20,7 @@ const CLEAN_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
 let win = null;
+const netCapture = createNetCapture();
 
 // 开发版专属能力（开发视图、原始 HTML、热刷新）只在源码运行启用；安装包（用户版）默认全部关闭。
 // 还需同时满足：已登录（非游客）且当前处于开发版视图。内部验证用户版形态可用 POLYCHAT_EDITION=user。
@@ -837,6 +839,8 @@ function createWindow() {
       });
       return;
     }
+    try { netCapture.attach(guest); } catch (_) {}
+    guest.on('destroyed', () => netCapture.detach(guest));
     guest.setWindowOpenHandler(({ url }) => {
       const child = new BrowserWindow({
         width: 980,
@@ -2269,9 +2273,16 @@ app.whenReady().then(async () => {
   ipcMain.handle('open-devtools-guest', (event, id) => {
     const { webContents } = require('electron');
     const wc = webContents.fromId(id);
-    if (wc) wc.openDevTools({ mode: 'detach' });
+    if (wc) {
+      try { if (wc.debugger.isAttached()) wc.debugger.detach(); } catch (_) {}
+      wc.openDevTools({ mode: 'detach' });
+    }
     return true;
   });
+  ipcMain.handle('netcapture-list', (e, opts) => netCapture.list(opts || {}));
+  ipcMain.handle('netcapture-get', (e, id) => netCapture.get(id));
+  ipcMain.handle('netcapture-clear', (e, pid) => netCapture.clear(pid));
+  ipcMain.handle('netcapture-stats', () => netCapture.stats());
 
   /* ---- 持久化档案 IPC ---- */
   // 测试隔离：POLYCHAT_TEST_NO_VAULT=1 时不从加密档案回填，避免 CDP 还原被 vault 覆盖

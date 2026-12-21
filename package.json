@@ -49,6 +49,7 @@
       "local-services.js",
       "client-token-sync.js",
       "file-store.js",
+      "net-capture.js",
       "package.json",
       "src/**/*",
       "node_modules/**/*",

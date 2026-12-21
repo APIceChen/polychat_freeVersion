@@ -17,6 +17,12 @@
       replies: Object.fromEntries(Object.entries(r.replies || {}).map(([pid, x]) => [pid, {
         status: x.status === 'streaming' || x.status === 'queued' ? 'failed' : x.status,
         text: (x.text || '').slice(0, 20000),
+        answerText: x.answerText !== undefined ? String(x.answerText).slice(0, 20000) : undefined,
+        source: x.source || undefined,
+        finishSignal: x.finishSignal || undefined,
+        complete: x.complete !== undefined ? !!x.complete : undefined,
+        cutKind: x.cutKind !== undefined ? String(x.cutKind) : undefined,
+        thinkText: x.thinkText ? String(x.thinkText).slice(0, 20000) : undefined,
         html: i >= all.length - 12 ? (x.html || '').slice(0, 40000) : '',
         error: x.error
       }]))

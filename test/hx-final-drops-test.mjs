@@ -10,7 +10,7 @@ if (start < 0 || end < 0) {
   process.exit(1);
 }
 const { hxRepairPrior, hxFinalDropsAnswer } = new Function(src.slice(start, end) + '\nreturn { hxRepairPrior, hxFinalDropsAnswer };')();
-const { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking };')();
+const { hxToolAttempt, hxCleanFinal, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking, hxFinalMarker, hxCutKind, hxCutRepairMsg } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxCleanFinal, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking, hxFinalMarker, hxCutKind, hxCutRepairMsg };')();
 
 const long = '发布仓库只放安装包。源码在另一个仓库。'.repeat(8);
 let n = 0;
@@ -34,7 +34,8 @@ ok(hxToolAttempt('{"thought":"先看","tool":"fs.list","args":{"path":"."'), 'br
 ok(!hxToolAttempt('```mermaid\nflowchart TD\nA[图像] --> B[编码器]\n```'), 'mermaid fence is the answer');
 ok(!hxToolAttempt('| 维度 | LLM |\n| --- | --- |\n| 目标 | token |'), 'pipe table is the answer');
 ok(hxToolAttempt('```json\n{"thought":"先看","tool":"fs.list","args":{"path":"."}}\n```'), 'json fence is a tool attempt');
-ok(src.includes('管道表') && src.includes('```mermaid') && src.includes('"final":"给用户的终答纯文本"'), 'protocol asks for markdown and still documents JSON final');
+ok(!hxToolAttempt('示例片段：{"tool":"fs.list"} 只是正文里的说明。'), 'inline JSON snippet in prose is not an attempt');
+ok(src.includes('直接写 Markdown 终答') && src.includes('不要套进 JSON') && src.includes('"tool":"fs.list"'), 'protocol asks for direct markdown final and compact tool JSON');
 const goal = '请对比 JEPA 和 LLM，并给一张流程图';
 ok(hxFormatMiss('JEPA 预测表征。LLM 预测 token。', goal) === 'table', 'comparison without a pipe table is a format miss');
 ok(hxFormatMiss('| 路线 | 目标 |\n| --- | --- |\n| JEPA | 表征 |', '请做对比表') === '', 'a pipe table satisfies the table rule');
@@ -42,6 +43,9 @@ ok(hxFormatMiss('Mermaid 对比图代码\n预览\n查看代码', goal) === 'widg
 ok(hxReaskMsg(goal).includes(goal) && hxReaskMsg(goal).includes('请继续回答'), 'reask keeps the original question');
 ok(hxReaskMsg(goal, 'JEPA 不预测 token').includes('已有内容：JEPA 不预测 token'), 'reask carries what was already said');
 ok(hxStillWorking('已思考（用时 6 秒）搜索到 43 个网页'), 'searching text is not a finished answer');
+ok(!hxStillWorking('已思考（用时 2 秒）用户想知道 LLM 算不算 AGI 搜索到 27 个网页' + '这是已经写完的正文。'.repeat(20)), 'progress prefix plus substantial answer is not still-working');
+ok(!hxStillWorking('搜索到 3 个网页\n\n# 标题\n\n' + '完整回答内容。'.repeat(12)), 'progress then markdown answer is not still-working');
+ok(!hxStillWorking('已思考（用时 2 秒）搜索到 27 个网页\n[[FINAL]]\n完整正文'), 'FINAL marker inside text is not still-working');
 ok(!hxStillWorking('{"final":"# 标题\\n正文"}'), 'a final JSON is finished');
 ok(!hxOnQuestion('好的，我按标准 Markdown 重新生成。', goal), 'a reply about the retry is not the answer');
 ok(hxOnQuestion('JEPA 不预测 token，LLM 逐 token 生成。', goal), 'a reply that still discusses the question stays');
@@ -64,6 +68,8 @@ const kept = normalizeDecision({ thought: '一句话', tool: 'final', args: { ma
 ok(kept.thought === '一句话' && kept.final.includes('| --- |'), 'markdown in args stays in final');
 const broken = '{"thought":"核对完了","final":"# 同期头部模型对比\\n\\n| 模型 | 厂商 |\\n| --- | --- |\\n| Grok 4.7 | xAI |';
 ok(hxSalvageFinal(broken).includes('同期头部模型对比') && hxSalvageFinal(broken).includes('| --- |'), 'a truncated final JSON still yields the markdown');
+const markedFinal = '{"thought":"ok","final":"[[FINAL]]\\n# 标题\\n\\n' + '正文内容。'.repeat(6) + '"}';
+ok(hxSalvageFinal(markedFinal).startsWith('# 标题'), 'salvaged final drops a leaked FINAL marker');
 ok(hxSalvageFinal('{"thought":"上一条是完整答复","final":""}') === '', 'an empty final is not salvaged');
 ok(!src.includes('final 留空'), 'repair no longer tells the model to blank a finished answer');
 const ds = '搜索 2 个关键词，参考 12 篇资料\njson复制下载\n{"thought":"ok","final":"# 同期头部模型对比\\n\\n| 模型 | 厂商 |\\n| --- | --- |"}';
@@ -78,5 +84,18 @@ ok(hxStripWidget('免费今天 10:35\n## 标题').includes('标题') && !hxStrip
 const cited = hxCite('局限于单一任务[reference:0]。', [{ t: 'Contents - ANI', href: 'https://ar5iv.labs.arxiv.org/html/2605.16844' }]);
 ok(cited === '局限于单一任务[Contents - ANI](https://ar5iv.labs.arxiv.org/html/2605.16844)。', 'DeepSeek reference index becomes a markdown link');
 ok(hxCite('没有编号。', []) === '没有编号。', 'text without a reference index stays');
+ok(hxFinalMarker('[[FINAL]]\n# 标题\n\n正文。') === '# 标题\n\n正文。', 'FINAL marker yields plain markdown final');
+ok(hxFinalMarker('```markdown\n[[FINAL]]\n正文\n```') === '正文', 'fenced FINAL marker yields cleaned markdown');
+ok(hxCleanFinal('[[FINAL]]\n# 标题\n正文') === '# 标题\n正文', 'clean final strips leaked marker');
+ok(hxCleanFinal('```markdown\n[[FINAL]]\n正文\n```') === '正文', 'clean final unwraps markdown fence and marker');
+ok(hxCleanFinal('{"final":"[[FINAL]]\\n正文"}') === '{"final":"[[FINAL]]\\n正文"}', 'clean final does not touch non-marker JSON');
+ok(hxCutKind('{"thought":"x","final":"写到一半') === 'json', 'unclosed decision JSON is cut');
+ok(hxCutKind('```js\nconst a = 1;') === 'fence', 'unclosed code fence is cut');
+ok(hxCutKind('正文写到一半：') === 'punct', 'trailing colon is cut');
+ok(hxCutKind('前文。\n' + '这是一段很长的正文内容用于验证半句截断。'.repeat(30) + '最后停在持续') === 'prose', 'long prose stopping mid-sentence is cut');
+ok(hxCutKind('# 标题\n完整正文。') === '', 'complete markdown is not cut');
+ok(hxCutKind('| A | B |\n| --- | --- |\n| 1 | 2 |') === '', 'complete pipe table is not cut');
+ok(hxCutRepairMsg('问题', '写到一半', 'prose').includes('直接写 Markdown 正文') && hxCutRepairMsg('问题', '写到一半', 'prose').includes('不要套进 JSON') && !hxCutRepairMsg('问题', '写到一半', 'prose').includes('[[FINAL]]'), 'cut repair asks for complete plain markdown without marker hints');
+ok(hxStripWidget('搜索 4 个关键词，参考 21 篇资料{"thought":"x"}').indexOf('搜索 4') < 0, 'glued doubao search header is stripped before JSON');
 
 console.log('hx-final-drops ' + n + ' ok');
