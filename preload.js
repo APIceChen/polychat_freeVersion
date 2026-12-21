@@ -86,6 +86,13 @@ contextBridge.exposeInMainWorld('polychat', {
     link: (id) => ipcRenderer.invoke('file-link', id),
     read: (p) => ipcRenderer.invoke('file-read', p)
   },
+  // 站点响应旁路捕获（原型，只在主进程内存环形缓冲）
+  netCapture: {
+    list: (opts) => ipcRenderer.invoke('netcapture-list', opts || {}),
+    get: (id) => ipcRenderer.invoke('netcapture-get', id),
+    clear: (pid) => ipcRenderer.invoke('netcapture-clear', pid),
+    stats: () => ipcRenderer.invoke('netcapture-stats')
+  },
   // 本机路径定位（Harness 终答/观察里的文件路径点击）——只读，不提供写入
   localPath: {
     info: (p) => ipcRenderer.invoke('path-info', p),

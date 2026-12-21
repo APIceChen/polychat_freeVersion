@@ -1,12 +1,12 @@
 # 聚言 PolyChat 文档
 
-按任务选入口。这里描述 **2026-12-17（北京时间）本地源码**：`main` 的 `0b9ad1b` 加工作区改动。安装包同样显示 `1.0.1`，并不代表包含标签之后的功能。
+按任务选入口。这里描述 **2026-12-17（北京时间）的 `1.0.2`**。安装包和下载说明在 [polychat_releaseVersion](https://github.com/APIceChen/polychat_releaseVersion)。已安装的 1.0.1 可在关于页更新到本版。
 
 | 要做什么 | 从哪里开始 |
 | --- | --- |
 | 第一次使用、连接模型、管理记忆 | [使用手册](usage/README.md) → [聚合对话](usage/01-polychat.md#基本使用) · [本地模型](usage/04-local-models.md) · [记忆库](usage/06-memory.md) |
 | 理解实现、排错、跑回归 | [开发指南](development/README.md) → [接口契约](development/integrate-openai-endpoint.md) · [大脑与工具](development/harness-brain-backend.md) · [治理](development/governance-panel.md) · [测试分级](development/testing.md) |
-| 判断某项功能是否已发布 | [全版本 Changelog](../CHANGELOG.md) → [Unreleased](releases/unreleased.md) · [1.0.1](releases/1.0.1.md) · [1.0.0](releases/1.0.0.md) |
+| 判断某项功能是否已发布 | [全版本 Changelog](../CHANGELOG.md) → [Unreleased](releases/unreleased.md) · [1.0.2](releases/1.0.2.md) · [1.0.1](releases/1.0.1.md) · [1.0.0](releases/1.0.0.md) |
 | 新增页面、查旧资料 | [维护规范与模板](maintenance.md) · [历史与本地资料清单](#历史与本地资料清单) |
 
 只想试用时，先只选「演示站点」，不要接入真实站点或外部客户端。真实网页会收到提问及附加上下文；使用自己配置的模型服务时，请先确认目标地址。

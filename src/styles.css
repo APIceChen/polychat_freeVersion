@@ -620,6 +620,22 @@ html[data-theme="light"] .rcard-body { color: var(--text); }
 }
 .cb-head button:hover { color: var(--teal); border-color: rgba(94, 234, 212, .45); }
 .tablewrap { margin: 0 0 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.md-flows { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 0 12px; max-width: 100%; }
+.md-flow {
+  display: flex; flex-direction: column; align-items: center; max-width: 100%;
+  padding: 12px 16px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2);
+}
+.md-flow-title { display: block; font-size: 12px; font-weight: 700; margin-bottom: 8px; color: var(--text); }
+.md-flow-node {
+  display: block; max-width: 100%; box-sizing: border-box;
+  padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--text); font-size: 12.5px; line-height: 1.45; text-align: center;
+}
+.md-flow-arrow { display: block; width: 0; height: 16px; margin: 1px 0; position: relative; border-left: 1.5px solid var(--faint); }
+.md-flow-arrow::after {
+  content: ""; position: absolute; left: -4px; bottom: -1px;
+  border: 4px solid transparent; border-top-color: var(--faint);
+}
 .rich table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .rich th, .rich td { border-bottom: 1px solid var(--line-soft); padding: 7px 11px; text-align: left; }
 .rich th { background: var(--overlay); color: var(--text); font-weight: 700; white-space: nowrap; }
@@ -677,6 +693,10 @@ html[data-theme="light"] .rcard-body { color: var(--text); }
   top: auto; bottom: calc(100% + 3px); border-bottom-color: transparent; border-top-color: var(--tip-bg);
 }
 /* 站点过程行（搜索/阅读 N 个资料）压成低调 chip，正文仍从回答开始 */
+.ds-open {
+  display: inline-flex; border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
+  border-radius: 999px; padding: 2px 10px; font-size: 12px; cursor: pointer;
+}
 .reply-process {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
   margin: 0 0 8px; padding: 2px 9px; border: 1px solid var(--line-soft); border-radius: 999px;
@@ -687,6 +707,7 @@ html[data-theme="light"] .rcard-body { color: var(--text); }
   content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%;
   background: var(--teal); opacity: .7;
 }
+.rich svg { max-width: 100%; height: auto; display: block; margin: 6px 0; }
 .rich img {
   max-width: 100%; max-height: min(300px, 40vh); width: auto; height: auto;
   display: block; border-radius: 9px; border: 1px solid var(--line); margin: 6px 0; background: var(--surface-2);
@@ -1158,10 +1179,16 @@ body.opencode-active .bind-dock { display: none !important; }
 .svc-cfg input:focus, .svc-cfg select:focus { outline: none; border-color: var(--indigo); }
 .svc-cfg-hint { margin: 0; font-size: 10.5px; line-height: 1.55; color: var(--faint); min-height: 16px; }
 .svc-cfg-actions { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+/* 全应用只留这一枚浮动提示。各处 ::after 气泡会被父级 overflow 裁切，也不跟窗口对齐。 */
+[data-tip]::before, [data-tip]::after { content: none !important; display: none !important; }
 .svc-tip {
-  position: fixed; z-index: 90; max-width: 280px; padding: 6px 9px; border-radius: 8px;
-  background: var(--surface); border: 1px solid var(--line); color: var(--text);
-  font-size: 10.5px; line-height: 1.5; white-space: pre-line;
+  position: fixed; z-index: 90;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 6px 10px; border-radius: 8px;
+  background: var(--tip-bg); border: 1px solid var(--tip-line); color: var(--tip-fg);
+  font-size: 12px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere;
   box-shadow: 0 8px 26px rgba(0, 0, 0, .45); pointer-events: none;
 }
 .svc-tip[hidden] { display: none; }

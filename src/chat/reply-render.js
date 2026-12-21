@@ -52,10 +52,7 @@ function markProcessLine(doc, re) {
     // 找到正文顶层块（单子节点链上移），用 chip 取代整个过程块；图标等空壳由后续清理移除。
     let top = el;
     while (top.parentElement && top.parentElement !== doc.body && top.parentElement.children.length === 1) top = top.parentElement;
-    const chip = doc.createElement('div');
-    chip.className = 'reply-process';
-    chip.textContent = text;
-    top.replaceWith(chip);
+    top.remove();
     return true;
   }
   return false;

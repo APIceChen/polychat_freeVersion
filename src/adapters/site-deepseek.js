@@ -19,9 +19,45 @@ class DeepSeekAdapter extends SiteAdapter {
       send: ['div[role="button"]:has(svg)', '.ds-button--primary'],
       // 旧 stop 选择器已失配（生成全程 [class*=stop] 不命中）；真实停止信号是上述 primary 圆钮图标切换，但瞬态不可靠，留作他版兜底
       stop: ['div[role="button"] .ds-icon-stop', '[class*="stop"]'],
-      response: ['.ds-markdown'],
+      response: ['.ds-assistant-message-main-content', '.ds-markdown'],
       enterToSend: true
     };
   }
 }
 registerAdapter(DeepSeekAdapter);
+
+registerReplyRenderAdapter('deepseek', {
+  processLine: /^(已搜索|搜索|阅读|浏览|查阅|参考)\s*\d*\s*个?(关键词|网页|页面|篇|资料|来源)/,
+  normalize(doc) {
+    doc.querySelectorAll('div,span,p,button').forEach((el) => {
+      if (!el.parentNode || el.querySelector('pre,table')) return;
+      const t = (el.textContent || '').replace(/\s+/g, '');
+      if (t === 'json复制下载' || t === 'json复制' || t === '复制下载') el.remove();
+    });
+  }
+});
+
+function deepseekRead() {
+  const mains = Array.from(document.querySelectorAll('.ds-assistant-message-main-content'));
+  const main = mains[mains.length - 1] || null;
+  let msg = (main && (main.closest('.ds-message') || main.parentElement)) || document.body;
+  // 容器里有多条助手消息时（.ds-message 命中整段会话），向上收窄到只包住当前这条回答的回合
+  if (main && msg.querySelectorAll('.ds-assistant-message-main-content').length > 1) {
+    let cur = main;
+    while (cur.parentElement && cur.parentElement !== document.body && cur.parentElement.querySelectorAll('.ds-assistant-message-main-content').length <= 1) cur = cur.parentElement;
+    msg = cur;
+  }
+  const seen = new Set();
+  const links = [];
+  msg.querySelectorAll('a[href^="http"]').forEach((a) => {
+    const href = a.href || '';
+    const key = href.split('#')[0];
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const t = (a.innerText || '').replace(/\s+/g, ' ').trim();
+    if (t) links.push({ t: t.slice(0, 80), href });
+  });
+  const thinks = Array.from(msg.querySelectorAll('.ds-think-content'));
+  const think = thinks.length ? (thinks[thinks.length - 1].innerText || '').trim() : '';
+  return { think, links, url: location.href };
+}

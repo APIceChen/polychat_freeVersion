@@ -18,15 +18,45 @@
   /* ---------------- 富文本：净化 / 渲染 / 导出 ---------------- */
   const RT_ALLOW = new Set(('P BR H1 H2 H3 H4 H5 H6 UL OL LI BLOCKQUOTE PRE CODE EM STRONG B I U S DEL INS A TABLE THEAD TBODY TFOOT TR TH TD HR IMG SPAN DIV SUP SUB DETAILS SUMMARY KBD MARK FIGURE FIGCAPTION DL DT DD SECTION ARTICLE SMALL ABBR CITE Q VAR SAMP TIME WBR CAPTION COLGROUP COL ' +
     'MATH MI MO MN MROW MSUP MSUB MFRAC MSQRT MTEXT MUNDER MOVER MTABLE MTR MTD MSPACE SEMANTICS ANNOTATION').split(' '));
-  const RT_DROP = new Set(('SCRIPT STYLE IFRAME OBJECT EMBED FORM INPUT BUTTON SELECT TEXTAREA SVG PATH LINK META BASE NOSCRIPT TEMPLATE SLOT CANVAS VIDEO AUDIO SOURCE TRACK MAP AREA DIALOG').split(' '));
+  const RT_DROP = new Set(('SCRIPT STYLE IFRAME OBJECT EMBED FORM INPUT BUTTON SELECT TEXTAREA LINK META BASE NOSCRIPT TEMPLATE SLOT CANVAS VIDEO AUDIO SOURCE TRACK MAP AREA DIALOG').split(' '));
+  const SVG_TAG = new Set('SVG G PATH RECT CIRCLE ELLIPSE LINE POLYLINE POLYGON TEXT TSPAN DEFS MARKER TITLE'.split(' '));
+  const SVG_ATTR = /^(viewbox|width|height|d|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|cx|cy|r|rx|ry|x|y|x1|y1|x2|y2|points|transform|text-anchor|font-size|opacity|fill-opacity|stroke-opacity|xmlns)$/;
   function sanitizeHtml(html, pid) {
     if (!html) return '';
     let doc;
     try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (_) { return ''; }
+    // 隐藏页（查看代码）和编译后的 SVG/CSS 是各站图表组件的共性垃圾，先剥掉再净化。
+    doc.body.querySelectorAll('[hidden]').forEach((el) => el.remove());
+    Array.from(doc.body.querySelectorAll('[style]')).forEach((el) => {
+      if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.getAttribute('style') || '')) el.remove();
+    });
+    if (typeof isSvgDumpText === 'function') {
+      const dumps = Array.from(doc.body.querySelectorAll('pre,code,div,span,p')).filter((el) => isSvgDumpText(el.textContent || ''));
+      dumps.forEach((el) => {
+        if (!el.parentNode) return;
+        if (dumps.some((other) => other !== el && el.contains(other))) return;
+        el.remove();
+      });
+    }
+    doc.body.querySelectorAll('img').forEach((img) => {
+      const sig = ((img.getAttribute('class') || '') + ' ' + (img.getAttribute('alt') || '') + ' ' + (img.getAttribute('src') || '')).toLowerCase();
+      if (/avatar|portrait|用户头像|助手头像/.test(sig)) img.remove();
+    });
+    doc.body.querySelectorAll('div,span,p').forEach((el) => {
+      if (!el.parentNode || el.querySelector('table,pre,img,ul,ol')) return;
+      const t = (el.textContent || '').replace(/\s+/g, '');
+      if (t === '免费' || /^免费今天\d{1,2}[:：]\d{2}$/.test(t) || /^今天\d{1,2}[:：]\d{2}$/.test(t)) el.remove();
+    });
     const clean = (el) => {
       if (!el || !el.parentNode) return;
       const tag = el.tagName;
       if (RT_DROP.has(tag)) { el.remove(); return; }
+      if (el.closest && el.closest('svg')) {
+        if (!SVG_TAG.has(tag)) { el.remove(); return; }
+        Array.from(el.attributes).forEach((at) => { if (!SVG_ATTR.test(at.name.toLowerCase())) el.removeAttribute(at.name); });
+        Array.from(el.children).forEach(clean);
+        return;
+      }
       if (!RT_ALLOW.has(tag)) {
         // 展开未知/不安全的包裹层后，必须继续净化被搬出的子元素；
         // 否则 <picture> 里的 <img style="max-height:100%"> 会绕过属性白名单与宿主图片限高。
@@ -84,7 +114,7 @@
     });
     // 站点残留控件净化：代码块头部的语言标签 + 复制/下载 等站方 chrome 不属于回复内容，
     // 留下会变成堆叠的裸文本（截图案：python / 复制 / 下载）。按钮已在 RT_DROP 移除，这里清其余残壳。
-    const CHROME = /^(复制|下载|拷贝|复制代码|下载代码|copy|download|copy code)$/i;
+    const CHROME = /^(复制|下载|拷贝|复制代码|下载代码|预览|查看代码|查看源码|copy|download|copy code)$/i;
     const LANG = /^(python|py|javascript|js|typescript|ts|jsx|tsx|java|c|cpp|c\+\+|c#|csharp|go|golang|rust|rs|ruby|rb|php|swift|kotlin|kt|scala|shell|bash|sh|zsh|powershell|ps1|sql|html|css|scss|less|json|yaml|yml|xml|markdown|md|tex|latex|r|matlab|lua|perl|dart|elixir|ex|haskell|hs|clojure|clj|erlang|erl|f#|fsharp|vb|vbnet|asm|dockerfile|makefile|cmake|ini|toml|diff|patch|text|plaintext|plain|code|代码|纯文本)$/i;
     const isChromeStrip = (el) => {
       if (el.querySelector('pre,code,table,img,p,ul,ol,blockquote,h1,h2,h3,h4,h5,h6')) return false;
@@ -134,7 +164,7 @@
     }
     Array.from(doc.body.querySelectorAll('div,span')).forEach((el) => {
       // 引用/兜底 chip 无文字也保留（图标即内容）
-      if (/^(pc-ref|pc-ref-ico|pc-ref-n|img-fallback|img-fallback-ico)$/.test(String(el.className))) return;
+      if (/^(pc-ref|pc-ref-ico|pc-ref-n|img-fallback|img-fallback-ico|md-flow-arrow)$/.test(String(el.className))) return;
       if (!el.textContent.trim() && !el.querySelector('img,br,hr')) el.remove();
     });
     return doc.body.innerHTML;
@@ -306,11 +336,67 @@
   }
   /* ---- Markdown -> HTML：Harness / Agent 终答是免费大脑返回的纯文本 Markdown，
      不走站点 HTML 抓取，必须自己渲染成富文本（标题/表格/代码块/列表），否则 ## 与 | 表格原样糊在卡里 ---- */
+  // shortcut: 只画每段一条链的 flowchart/graph；有分叉就退回代码块，再上 mermaid.js
+  function mermaidFenceHtml(src) {
+    const escT = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const lines = String(src || '').split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('%%'));
+    const groups = [];
+    let cur = null;
+    const open = (title) => { cur = { title: title || '', nodes: new Map(), edges: [] }; groups.push(cur); };
+    open('');
+    const labelOf = (id, bracket) => (bracket && bracket.trim()) || id;
+    for (const ln of lines) {
+      if (/^(flowchart|graph|direction)\b/i.test(ln)) continue;
+      const sg = ln.match(/^subgraph\s+(.+)$/i);
+      if (sg) {
+        let title = sg[1].trim();
+        const br = title.match(/\[([^\]]+)\]/);
+        title = br ? br[1].trim() : title.replace(/^[A-Za-z_][\w]*\s*/, '').trim();
+        open(title);
+        continue;
+      }
+      if (/^end$/i.test(ln)) { open(''); continue; }
+      if ((ln.match(/--+>|-\.->|==>/g) || []).length !== 1) return '';
+      const edge = ln.match(/^([A-Za-z_][\w]*)(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})?\s*(?:--+>|-\.->|==>)\s*([A-Za-z_][\w]*)(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})?\s*$/);
+      if (!edge) return '';
+      cur.nodes.set(edge[1], labelOf(edge[1], edge[2] || edge[3] || edge[4]));
+      cur.nodes.set(edge[5], labelOf(edge[5], edge[6] || edge[7] || edge[8]));
+      cur.edges.push([edge[1], edge[5]]);
+    }
+    const real = groups.filter((g) => g.edges.length);
+    if (!real.length) return '';
+    const chains = [];
+    for (const g of real) {
+      const incoming = new Map();
+      const outgoing = new Map();
+      for (const [a, b] of g.edges) {
+        if (outgoing.has(a) || incoming.has(b)) return '';
+        outgoing.set(a, b);
+        incoming.set(b, a);
+      }
+      const starts = [...g.nodes.keys()].filter((id) => !incoming.has(id));
+      if (starts.length !== 1) return '';
+      const order = [];
+      const seen = new Set();
+      let id = starts[0];
+      while (id && !seen.has(id)) {
+        seen.add(id);
+        order.push(g.nodes.get(id) || id);
+        id = outgoing.get(id);
+      }
+      if (seen.size !== g.nodes.size) return '';
+      const body = order.map((label) => '<span class="md-flow-node">' + escT(label) + '</span>').join('<span class="md-flow-arrow"></span>');
+      const title = g.title ? '<span class="md-flow-title">' + escT(g.title) + '</span>' : '';
+      chains.push('<span class="md-flow">' + title + body + '</span>');
+    }
+    return '<div><span class="md-flows">' + chains.join('') + '</span></div>';
+  }
   function mdToHtml(src) {
     const raw = String(src == null ? '' : src);
     const blocks = [];
     const stash = (lang, code) => {
-      blocks.push('<pre><code' + (lang ? ' class="language-' + esc(lang) + '"' : '') + '>' + esc(code.replace(/\s+$/, '')) + '</code></pre>');
+      const flow = String(lang || '').toLowerCase() === 'mermaid' ? mermaidFenceHtml(code) : '';
+      blocks.push(flow || ('<pre><code' + (lang ? ' class="language-' + esc(lang) + '"' : '') + '>' + esc(code.replace(/\s+$/, '')) + '</code></pre>'));
       return '\u0000' + (blocks.length - 1) + '\u0000';
     };
     // 先摘出围栏代码块（含未闭合围栏），其余整体转义后再做行级/行内解析，保证注入安全
@@ -334,6 +420,8 @@
       const bm = ln.match(/^\u0000(\d+)\u0000$/);
       if (bm) { flush(); out.push(blocks[+bm[1]]); continue; }
       if (/^\s*$/.test(ln)) { flush(); continue; }
+      if (/^(?:已搜索|搜索|阅读|浏览|查阅)\s*\d+\s*个(?:关键词|网页|页面|篇|资料)/.test(ln) && ln.trim().length < 60) { flush(); continue; }
+      if (/免费\s*今天\s*\d{1,2}:\d{2}/.test(ln) && ln.trim().length < 40) { flush(); continue; }
       const h = ln.match(/^(#{1,6})\s+(.*)$/);
       if (h) { flush(); const l = h[1].length; out.push('<h' + l + '>' + inline(h[2]) + '</h' + l + '>'); continue; }
       if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { flush(); out.push('<hr>'); continue; }
@@ -436,6 +524,24 @@
       default: return kids();
     }
   }
+  /* 抓取结果统一收成标准 Markdown：站点预览组件的「预览 / 查看代码 / 豆包口号」不是正文。 */
+  function standardReply(html, text, pid) {
+    let md = '';
+    try { md = replyMarkdown({ html: html || '', text: text || '' }, pid); } catch (_) {}
+    if (!md) md = String(text || '');
+    const lines = md.split(/\n/);
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (/^(预览|查看代码|查看源码)$/.test(t)) continue;
+      if (t === '豆包' && /^你的 AI 助手/.test((lines[i + 1] || '').trim())) { i++; continue; }
+      if (/^你的 AI 助手，助力每日工作学习$/.test(t)) continue;
+      if (/^(?:已搜索|搜索|阅读|浏览|查阅)\s*\d+\s*个(?:关键词|网页|页面|篇|资料)/.test(t) && t.length < 60) continue;
+      if (/免费\s*今天\s*\d{1,2}:\d{2}/.test(t) && t.length < 40) continue;
+      out.push(lines[i]);
+    }
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
   function replyMarkdown(r, pid) {
     if (r.html) {
       try {
@@ -458,25 +564,9 @@
     }
     const fb = e.target.closest && e.target.closest('.img-fallback');
     if (fb) { if (fb.dataset.src) window.polychat.openExternal(fb.dataset.src); return; }
+    const ds = e.target.closest && e.target.closest('.ds-open');
+    if (ds) { switchTab('deepseek'); return; }
     const a = e.target.closest && e.target.closest('a[data-external]');
     if (a) { e.preventDefault(); window.polychat.openExternal(a.getAttribute('href')); }
-  });
-  // chip Tooltip 边缘 clamp：水平方向收进卡片正文矩形，垂直方向空间不足时向上翻转
-  $('#thread').addEventListener('mouseover', (e) => {
-    const el = e.target.closest && e.target.closest('.pc-ref, .img-fallback');
-    if (!el) return;
-    const body = el.closest('.rcard-body') || el.parentElement;
-    if (!body) return;
-    const er = el.getBoundingClientRect(), br = body.getBoundingClientRect();
-    const cs = getComputedStyle(el, '::after');
-    const tw = (parseFloat(cs.width) || 0) + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) + 4;
-    const th = (parseFloat(cs.height) || 0) + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + 4;
-    const center = er.left + er.width / 2, half = tw / 2 + 6;
-    let dx = 0;
-    if (center - half < br.left) dx = br.left + half - center;
-    else if (center + half > br.right) dx = br.right - half - center;
-    el.style.setProperty('--tip-dx', dx.toFixed(1) + 'px');
-    const up = er.bottom + 7 + th > window.innerHeight - 4 && er.top - 7 - th > 4;
-    if (up) el.setAttribute('data-tip-up', ''); else el.removeAttribute('data-tip-up');
   });
 

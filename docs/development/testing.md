@@ -11,6 +11,11 @@
 | 文件与服务配置 | `npm run test:file`、`node test/client-token-sync-test.mjs`、`node test/local-services-config-test.mjs` | 临时工作区与虚拟用户目录。核对文件登记/读取、客户端配置的备份/更新、Ollama 启动环境中的 `OLLAMA_CONTEXT_LENGTH`。配置测试可能探测本机端口。 |
 | 服务进程 | `node test/local-services-test.mjs` | 会起停本机假进程；先确定 18999–19003 全部空闲。不要指向已用端口。 |
 | 渲染与工具对话 | `test/cdp-test58-reply-render-adapter.mjs`、`npm run test:harness` 对应 23、26、28 | 仅在隔离实例用 `demo`。核对回复结构、阶段与修复、上下文和滚动、批准写入与撤销。Harness 工作区也必须独立。 |
+| 统一规则单测 | `node test/hx-classify-test.mjs` | 纯 Node：`hxClassifyReply` 统一判定 final（标记/JSON/半截抢救/普通 Markdown）/tool/invalid，聚合 Harness 与 Agent 工作台共用。 |
+| 真实 WebLLM 实测 | `POLYCHAT_LIVE_WEBLLM=1 node test/cdp-test74-harness-webllm-live.mjs` | 显式 opt-in，不进默认回归；需带 `--remote-debugging-port` 且已登录目标站点的开发实例（`CDP_PORT`、`LIVE_SITES`、`LIVE_CASES` 可调）。先快照 `pc.*`，每个用例在站点开新对话；覆盖直答管道表、工具引导（fs.list/fs.read）、DeepSeek 搜索表格与 Agent 工作台真实 WebLLM 驱动。结束后还原 `pc.*` 并 reload 校验；站点侧新建对话记录需人工清理。 |
+| Harness 上下文 | `node test/cdp-test72-harness-context.mjs` | 独立 profile 与端口 9350，仅 `demo`：自动采纳上一轮终答、元信息与采纳来源、网页侧新会话补发、关联记忆注入、截断上限、纯 Markdown 直接终答（协议 v2）、半截长文补全提醒与 `[[FINAL]]` 重答、共享上下文优先脱思考正文、P0 统一回复契约（source/finishSignal/complete/cutKind/answerText）及历史持久化。 |
+| SSE 旁路解析 | `node test/net-capture-test.mjs` | 纯 Node，无实例：豆包/DeepSeek SSE 事件流解析、CP1252 乱码还原、完成状态标记。 |
+| 清空聚合与关联 | `node test/cdp-test73-clear-bindings.mjs` | 仅 `demo` + 合成 Kimi 绑定：清空并重置站点时解除被重置站点旧关联、保留未重置站点关联、撤销恢复关联、不重置时保留旧关联、切换会话不再被旧绑定导航回旧会话。 |
 | 记忆与向量 | 34、52、53；`npm run test:vector` 对应 43、36、37、39、41、44、45、40、42 | 先分开验证关键词、权限、UI 生命周期、查询与写入时机。模拟嵌入可检查混合检索链路，不能证明真实模型质量。完整清单另见[向量历史记录](../agent_addon/07-vector-testing.md)。 |
 | 供给与本机接口 | `test/cdp-test67-supply-executor.mjs` 至 `test/cdp-test71-local-services.mjs` | 67：消息、缓存、SSE、并发、取消、cid 和 trace；68：OpenAI 工具决策与回传；69：无状态 MCP 和旧握手；70：隐藏会话与可见聊天隔离；71：服务面板与 Ollama 配置。不能一概按纯前端测试处理。 |
 
@@ -40,7 +45,7 @@ Windows x64，Node 24.24.0，项目 Electron 45.6.1，基线 `0b9ad1b` 加工作
 
 ## FileStore 打包核对
 
-**已证实的是文件规则漏选，未复现新包启动失败。** 本次不修改打包配置，也不生成安装包。
+1.0.2 的 `build.files` 已列入根目录 `file-store.js`。下面三条是纳入之前的核对：当时规则漏选，没有改配置，也没有因此生成安装包。
 
 1. 当前 `main.js` 顶层加载 `./file-store.js`。`package.json` 的 `build.files` 明列根脚本、`package.json`、`src/**/*` 和 `node_modules/**/*` 等；后两项不匹配根目录文件。Windows 未声明补充文件、额外资源或构建钩子。`asarUnpack` 只处理已收集的 LanceDB 和 Arrow 文件，不会补收根模块。
 2. 对当前 Windows 配置调用已安装的 `app-builder-lib` 26.18.0 `getMainFileMatchers()` 与 `createFilter()`：`main.js`、`preload.js`、`local-services.js`、`client-token-sync.js`、`package.json`、`src/index.html` 均匹配，`file-store.js` 不匹配。配置含正向模式，不触发空列表或纯排除模式下的默认全收集。入口中的 `require()` 不会自动扩展此列表。

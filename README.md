@@ -8,10 +8,10 @@
 | --- | --- |
 | 先试一次对话、接入本地模型 | [使用手册](docs/usage/README.md) · [聚合对话](docs/usage/01-polychat.md#基本使用) · [记忆库](docs/usage/06-memory.md) |
 | 了解代码、接口和回归边界 | [开发指南](docs/development/README.md) · [测试分级](docs/development/testing.md) |
-| 查版本差异 | [完整 Changelog](CHANGELOG.md) · [Unreleased](docs/releases/unreleased.md) · [1.0.1](docs/releases/1.0.1.md) · [1.0.0](docs/releases/1.0.0.md) |
+| 查版本差异 | [完整 Changelog](CHANGELOG.md) · [Unreleased](docs/releases/unreleased.md) · [1.0.2](docs/releases/1.0.2.md) · [1.0.1](docs/releases/1.0.1.md) · [1.0.0](docs/releases/1.0.0.md) |
 | 找旧资料或补文档 | [文档总导航](docs/README.md) · [维护规范与模板](docs/maintenance.md) |
 
-当前文档描述本地源码，含 **未发布** 的功能；包版本仍是 `1.0.1`。安装版的范围以分版说明为准。
+当前文档对应 `1.0.2`。安装包和下载说明在 [polychat_releaseVersion](https://github.com/APIceChen/polychat_releaseVersion)。已安装的 1.0.1 可在关于页更新到本版。
 
 ## 项目结构
 

@@ -38,21 +38,34 @@
       '" data-tip="' + esc(title) + '" aria-label="' + esc(title) + '">' + icon + '</button>';
   }
   function svcTipHide() { const t = $('#svcTip'); if (t) t.hidden = true; }
+  function svcTipText(el) {
+    if (!el) return '';
+    return el.getAttribute('data-tip') || el.getAttribute('title') || el.dataset.pcTitle || '';
+  }
   function svcTipShow(el) {
     const tip = $('#svcTip');
-    const text = el && el.getAttribute('data-tip');
+    const text = svcTipText(el);
     if (!tip || !text) return;
+    if (!el.getAttribute('data-tip') && el.hasAttribute('title')) {
+      el.dataset.pcTitle = el.getAttribute('title');
+      el.removeAttribute('title');
+    }
     tip.textContent = text;
     tip.hidden = false;
     const r = el.getBoundingClientRect();
+    const margin = 8;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
     let left = r.left + r.width / 2 - tw / 2;
-    left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
-    let top = r.top - th - 8;
-    if (top < 8) top = r.bottom + 8;
-    top = Math.max(8, Math.min(window.innerHeight - th - 8, top));
+    left = Math.max(margin, Math.min(window.innerWidth - tw - margin, left));
+    let top = r.top - th - margin;
+    if (top < margin) top = r.bottom + margin;
+    top = Math.max(margin, Math.min(window.innerHeight - th - margin, top));
     tip.style.left = Math.round(left) + 'px';
     tip.style.top = Math.round(top) + 'px';
+  }
+  function svcTipRestore(el) {
+    if (el && el.dataset.pcTitle != null && !el.hasAttribute('title')) el.setAttribute('title', el.dataset.pcTitle);
+    if (el) delete el.dataset.pcTitle;
   }
 
   function svcApiReady() {
@@ -335,16 +348,17 @@
     });
     if ($('#svcTip')) {
       let cur = null;
-      const hide = () => { cur = null; svcTipHide(); };
+      const hide = () => { svcTipRestore(cur); cur = null; svcTipHide(); };
+      const host = (e) => e.target.closest && e.target.closest('[data-tip], [title]');
       document.addEventListener('mouseover', (e) => {
-        const el = e.target.closest && e.target.closest('[data-tip]');
-        if (el) { if (el !== cur) { cur = el; svcTipShow(el); } }
+        const el = host(e);
+        if (el && svcTipText(el)) { if (el !== cur) { svcTipRestore(cur); cur = el; svcTipShow(el); } }
         else if (cur && (!e.relatedTarget || !cur.contains(e.relatedTarget))) hide();
       });
       document.addEventListener('mouseout', (e) => {
         if (!cur) return;
         const to = e.relatedTarget;
-        if (to && (cur.contains(to) || (to.closest && to.closest('[data-tip]')))) return;
+        if (to && (cur.contains(to) || (to.closest && to.closest('[data-tip], [title]')))) return;
         hide();
       });
       // 只在鼠标悬停时显示：弹层自动聚焦输入框时不应弹出提示遮挡标题。

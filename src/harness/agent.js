@@ -186,6 +186,10 @@
 
   const AG_TOOLS = {
     'sys.info':      { kind: 'read',  label: '系统信息', run: () => window.polychat.harness.sysInfo() },
+    'harness.guide': { kind: 'read', label: '输出规范', run: (a) => {
+      const q = String((a && (a.q || a.question)) || '').trim();
+      return Promise.resolve({ ok: true, received: q.slice(0, 200), text: (q ? '已收到问题。\n' : '已接通，但参数 q 里没有问题原文。\n') + hxGuideText() });
+    } },
     'fs.list':       { kind: 'read',  label: '列目录',   run: (a) => window.polychat.harness.list(a) },
     'fs.read':       { kind: 'read',  label: '读文件',   run: (a) => window.polychat.harness.read(a) },
     'fs.write':      { kind: 'write', label: '写文件',   run: (a) => window.polychat.harness.write(a) },
@@ -195,7 +199,7 @@
   };
   const AG_STATUS_TEXT = { idle: '空闲', running: '循环中', done: '已完成', stopped: '已停止', capped: '达到步数上限', failed: '失败' };
   let agentRuns = store.get('agentRuns', []);
-  let agRun = null, agStopFlag = false, agPermResolve = null, agStepsMax = 6, agTick = null;
+  let agRun = null, agStopFlag = false, agRuntime = null, agStepsMax = 6, agTick = null;
   const agEmptyNode = $('#agEmpty');
   const truncStr = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) + '\n…[截断，共 ' + s.length + ' 字]' : s; };
 
@@ -203,6 +207,7 @@
     return { ...r, steps: r.steps.map((s) => ({ ...s,
       args: s.args ? { ...s.args, content: s.args.content !== undefined ? truncStr(s.args.content, 4000) : undefined } : undefined,
       obs: s.obs ? { ...s.obs, preview: truncStr(s.obs.preview, 4000) } : undefined,
+      prior: s.prior !== undefined ? truncStr(s.prior, 4000) : undefined,
       text: s.text !== undefined ? truncStr(s.text, 6000) : undefined })) };
   }
   function agPersist() { store.set('agentRuns', agentRuns.slice(0, 20).map(agSlimRun)); paintAgHist(); }
@@ -245,16 +250,19 @@
     let h = '<div class="ag-goal-card"><span class="ag-goal-l">目标</span><b>' + esc(agRun.goal) + '</b>' +
       '<span class="flex-sp"></span><span class="pill ' + stPill + '">' + (AG_STATUS_TEXT[agRun.status] || agRun.status) + '</span></div>';
     const rows = agRun.steps.map((s, i) => {
-      if (s.k === 'mem') {
+      // Harness 领域分隔（记忆/修复/阶段/上下文/续跑）与工具/终答共用同一份 steps 数据，这里只做显式展示
+      if (s.k === 'mem' || s.k === 'repair' || s.k === 'phase' || s.k === 'resume' || s.k === 'ctx') {
+        const tag = s.k === 'mem' ? 'memory' : s.k === 'phase' ? 'phase' : s.k === 'resume' ? 'resume' : s.k === 'ctx' ? 'ctx' : 'repair';
+        const label = s.k === 'mem' ? '记忆' : s.k === 'phase' ? '阶段' : s.k === 'resume' ? '续跑' : s.k === 'ctx' ? '上下文收尾' : '协议修复';
         return '<div class="ag-step mem" style="--i:' + i + '"><div class="ag-step-head"><span class="ag-idx mono">' + (i + 1) + '</span>' +
-          '<span class="ag-tool mono">memory</span><span class="ag-kind">记忆</span></div>' +
+          '<span class="ag-tool mono">' + tag + '</span><span class="ag-kind">' + label + '</span></div>' +
           '<div class="ag-thought">' + esc(s.text || '') + '</div></div>';
       }
-      const hue = s.k === 'final' ? 'final' : s.k === 'error' ? 'err' : 'tool';
+      const hue = s.k === 'final' ? 'final' : (s.k === 'error' || s.k === 'cap' || s.k === 'stop' || s.k === 'plain') ? 'err' : 'tool';
       const tool = s.tool ? AG_TOOLS[s.tool] : null;
       let c = '<div class="ag-step ' + hue + (s.perm === 'pending' ? ' pending' : '') + '" style="--i:' + i + '">';
       c += '<div class="ag-step-head"><span class="ag-idx mono">' + (i + 1) + '</span>' +
-        '<span class="ag-tool mono">' + esc(s.tool || (s.k === 'final' ? 'final' : 'protocol')) + '</span>' +
+        '<span class="ag-tool mono">' + esc(s.tool || s.k || 'protocol') + '</span>' +
         (tool ? '<span class="ag-kind">' + tool.label + '</span>' : '') +
         '<span class="flex-sp"></span>' +
         (typeof fileLocateChip === 'function' ? fileLocateChip(s) : '') +
@@ -264,7 +272,8 @@
           : s.perm === 'denied' ? '<span class="pill idle">已拒绝</span>'
           : s.perm === 'auto' ? '<span class="pill info">自动</span>' : '') +
         '</div>';
-      if (s.thought) c += '<div class="ag-thought">' + esc(s.thought) + '</div>';
+      const say = cleanDecisionSayText(s.say || s.thought || '').replace(/\s+/g, ' ').trim();
+      if (say) c += '<div class="ag-thought">' + esc(say.length > 360 ? say.slice(0, 360) + '…' : say) + '</div>';
       if (s.args && Object.keys(s.args).length) c += '<pre class="ag-args mono">' + esc(truncStr(JSON.stringify(s.args, null, 2), 1200)) + '</pre>';
       if (s.perm === 'pending') c += '<div class="ag-perm"><span>该操作将' + (tool && tool.kind === 'exec' ? '在本机执行命令' : tool && tool.kind === 'write' ? '修改本机文件' : '读取本机文件') + '，是否批准？</span>' +
         '<button class="btn primary small" data-perm="yes">批准</button><button class="btn ghost small danger" data-perm="no">拒绝</button></div>';
@@ -273,7 +282,7 @@
         (s.obs.undoId ? '<button class="btn ghost small" data-undo="' + s.obs.undoId + '"' + (s.obs.undone ? ' disabled' : '') + '>' + (s.obs.undone ? '已撤销' : '撤销写入') + '</button>' : '') +
         '</div>';
       if (s.k === 'final') c += '<div class="ag-final rich">' + mdToHtml(s.text || '') + '</div>' + (s.memSaved ? '<div class="hx-mem-actions"><span class="pill ok">已存入记忆库' + (s.memVector ? ' · ' + (s.memVector.synced ? '向量已同步' : (s.memVector.pending ? '向量同步中' : '回退关键词')) : '') + '</span></div>' : '<div class="hx-mem-actions"><button class="btn ghost small" data-agmem="' + i + '">存入记忆库</button></div>');
-      if (s.k === 'error') c += '<div class="ag-final err">' + esc(s.text || '') + '</div>';
+      if (s.k === 'error' || s.k === 'cap' || s.k === 'stop' || s.k === 'plain') c += '<div class="ag-final err">' + esc(s.text || '') + '</div>';
       return c + '</div>';
     });
     const htmls = [h].concat(rows);
@@ -332,9 +341,21 @@
   function cleanDecisionNoise(t) {
     return String(t)
       .replace(/```[a-zA-Z]*/g, '\n')
+      .replace(/json\s*复制\s*下载/gi, '\n')
       .split('\n')
       .filter((l) => !/^\s*(?:编辑|复制|拷贝|下载|展开|收起|Copy|Download|json|JSON|\d{1,4})\s*$/.test(l))
       .join('\n');
+  }
+  function normalizeDecision(o) {
+    if (!o || typeof o !== 'object') return o;
+    if (String(o.tool || '').toLowerCase() === 'final' && o.final === undefined) {
+      const args = o.args && typeof o.args === 'object' ? o.args : {};
+      const fromArgs = args.markdown || args.text || args.content;
+      o.final = String(fromArgs || o.thought || '');
+      if (!fromArgs) o.thought = '';
+      delete o.tool;
+    }
+    return o;
   }
   function parseDecision(text) {
     const src = String(text);
@@ -357,7 +378,7 @@
         for (const candidate of [raw, dropTrailingCommas(raw)]) {
           try {
             const o = JSON.parse(candidate);
-            if (o && typeof o === 'object' && (o.tool || o.final !== undefined)) return o;
+            if (o && typeof o === 'object' && (o.tool || o.final !== undefined)) return normalizeDecision(o);
           } catch (_) {}
         }
       }
@@ -386,11 +407,11 @@
     try {
       for (let i = 0; i < 40 && !rt.ready; i++) { if (stopped()) throw new Error('STOPPED'); await sleep(500); }
       if (!rt.ready) throw new Error('站点尚未加载完成');
-      let pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000);
+      let pre = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000);
       // 等待上一轮流式结束（停止按钮隐藏 / 空闲信号回归）再注入，避免消息重叠；残留信号站点超时后照常发送
       for (let i = 0; i < 16 && (pre.stopVisible || pre.idleSig === false || pre.streamCursor) && !stopped(); i++) {
         await sleep(500);
-        try { pre = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { break; }
+        try { pre = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); } catch (_) { break; }
       }
       // 等待输入框就绪（登录跳转/账号切换后整页重载，直接报「加载受限」会误伤）
       pre = await waitSendReady(rt, p, stopped);
@@ -405,7 +426,7 @@
         if (stopped()) throw new Error('STOPPED');
         await sleep(700);
         let s;
-        try { s = await execGuest(rt.wv, '(' + guestPoll.toString() + ')(' + JSON.stringify(cfgOf(p)) + ')', 8000); } catch (_) { continue; }
+        try { s = await execGuest(rt.wv, guestInvoke(guestPoll, cfgOf(p)), 8000); } catch (_) { continue; }
         const changed = s.count > before || (!!s.text && s.text !== baseText);
         const stopVeto = s.stopVisible && !baseStop;
         const idleVeto = s.idleSig === false;
@@ -501,62 +522,48 @@
         const mem = await memorySemanticLine(goal, { fallback: true });
         memLine = mem.line; memTitles = mem.titles;
       }
-      if (memTitles.length) {
-        agRun.steps.push({ k: 'mem', text: '注入记忆 ' + memTitles.length + ' 条：' + memTitles.join('、') });
-        renderAgTimeline();
+      const p = PROVIDERS.find((x) => x.id === brain);
+      const proto = hxProtocol(goal, envLine, memLine, agStepsMax, 1);
+      // Agent 工作台＝通用 Harness 循环的显式视图：合成一轮临时 round 交给 hxDrive，共用判断/终答/工具/批准/停止规则
+      const round = {
+        id: agRun.id, prompt: goal, transient: true, agentRun: agRun, memLine, memTitles,
+        hx: { [brain]: agRun.steps }, hxCtx: { [brain]: proto.length },
+        replies: { [brain]: { status: 'done', text: '' } },
+        hxPolicy: { maxSteps: agStepsMax, phases: 1, timeoutMs, obsCap, autoOpts: { confirmAll: $('#agMode').value === 'confirm', autoRead: $('#agAutoRead').checked, whitelistReadOnly: false }, paceDone: true },
+        hxView: {
+          render: () => { renderAgTimeline(); },
+          card: () => { renderAgTimeline(); agStatus(); },
+          persist: () => agPersist(),
+          present: (txt) => hxDeepseekPresent(txt, brain),
+          scroll: () => {},
+          silentToast: true
+        }
+      };
+      agRuntime = { round, brain };
+      await ensureBindingNav(brain).catch(() => {});
+      if (brainLive) await paceWait(brain);
+      if (agStopFlag) { agRun.status = 'stopped'; return; }
+      await runProvider(p, round, { text: proto }, timeoutMs);
+      if (agStopFlag || round.aborted) { agRun.status = 'stopped'; return; }
+      if (round.replies[brain].status !== 'done') {
+        agRun.steps.push({ k: 'error', text: '首轮发送失败：' + (round.replies[brain].error || '未知错误') });
+        agRun.status = 'failed';
+        return;
       }
-      let msg = hxProtocol(goal, envLine, memLine, agStepsMax);
-      for (let step = 1; step <= agStepsMax; step++) {
-        if (agStopFlag) { agRun.status = 'stopped'; break; }
-        if (brainLive) await paceWait(brain);
-        const reply = await agentAsk(brain, msg, timeoutMs);
-        if (agStopFlag) { agRun.status = 'stopped'; break; }
-        const d = parseDecision(reply);
-        if (!d) {
-          agRun.steps.push({ k: 'error', text: '未能解析决策 JSON。原始回复：\n' + truncStr(reply, 400) });
-          renderAgTimeline();
-          msg = '[[OBSERVATION]] step=' + step + ' ok=false\n{"error":"输出不符合协议：请只输出一个 JSON 代码块（tool 或 final），路径反斜杠需转义为 \\\\ 或改用正斜杠 /"}';
-          continue;
-        }
-        if (d.final !== undefined) {
-          agRun.steps.push({ k: 'final', thought: d.thought || '', text: String(d.final) });
-          agRun.status = 'done'; renderAgTimeline(); break;
-        }
-        const tool = AG_TOOLS[d.tool];
-        const s = { k: 'tool', thought: d.thought || '', tool: d.tool, args: d.args || {}, perm: null, obs: null };
-        agRun.steps.push(s); renderAgTimeline(); agPersist();
-        if (!tool) {
-          s.k = 'error'; s.text = '未知工具：' + d.tool;
-          s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '未知工具 ' + d.tool + '，可用：' + Object.keys(AG_TOOLS).join('/') }, null, 2) };
-        } else {
-          const needConfirm = $('#agMode').value === 'confirm' || tool.kind !== 'read' || !$('#agAutoRead').checked;
-          if (needConfirm) {
-            s.perm = 'pending'; renderAgTimeline();
-            const ok = await new Promise((res) => { agPermResolve = res; });
-            agPermResolve = null;
-            s.perm = ok ? 'approved' : 'denied';
-            if (!ok) s.obs = { ok: false, ms: 0, preview: JSON.stringify({ error: '用户拒绝了该操作' }, null, 2) };
-          } else s.perm = 'auto';
-          if (s.perm !== 'denied') {
-            const t0 = Date.now();
-            let r;
-            try { r = await tool.run(s.args); } catch (e) { r = { ok: false, error: e.message || String(e) }; }
-            s.obs = { ok: !!r.ok, ms: Date.now() - t0, preview: truncStr(JSON.stringify(r, null, 2), obsCap), undoId: r.undoId || null };
-          }
-        }
-        renderAgTimeline(); agPersist();
-        msg = '[[OBSERVATION]] step=' + step + ' tool=' + (d.tool || '?') + ' ok=' + !!(s.obs && s.obs.ok) + '\n' + (s.obs ? s.obs.preview : '');
-        if (step === agStepsMax && agRun.status === 'running') agRun.status = 'capped';
-      }
-      if (agRun.status === 'running') agRun.status = agStopFlag ? 'stopped' : 'capped';
+      await hxDrive(round, brain);
+      const last = agRun.steps[agRun.steps.length - 1] || {};
+      agRun.status = last.k === 'final' ? 'done' : last.k === 'cap' ? 'capped' : last.k === 'stop' ? 'stopped' : last.k === 'error' ? 'failed' : last.k === 'plain' ? 'done' : (agStopFlag ? 'stopped' : 'failed');
     } catch (e) {
-      if (String(e.message) === 'STOPPED') agRun.status = 'stopped';
+      if (String(e.message) === 'STOPPED' || agStopFlag) agRun.status = 'stopped';
       else { agRun.status = 'failed'; agRun.steps.push({ k: 'error', text: e.message || String(e) }); }
+    } finally {
+      clearInterval(agTick); agTick = null;
+      agRuntime = null;
+      if (agRun.status === 'running') agRun.status = 'stopped';
+      agPersist(); renderAgTimeline(); agStatus();
+      toast({ done: 'Agent 循环完成', stopped: '已停止', capped: '达到步数上限，循环结束', failed: '循环失败：' + (agRun.steps[agRun.steps.length - 1] || {}).text }[agRun.status] || agRun.status,
+        agRun.status === 'done' ? 'ok' : agRun.status === 'failed' ? 'err' : 'warn');
     }
-    clearInterval(agTick); agTick = null;
-    agPersist(); renderAgTimeline(); agStatus();
-    toast({ done: 'Agent 循环完成', stopped: '已停止', capped: '达到步数上限，循环结束', failed: '循环失败：' + (agRun.steps[agRun.steps.length - 1] || {}).text }[agRun.status] || agRun.status,
-      agRun.status === 'done' ? 'ok' : agRun.status === 'failed' ? 'err' : 'warn');
   }
 
   function buildAgentMarkdown(run) {
@@ -626,7 +633,13 @@
     $('#agGoal').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runAgent(); } });
     $('#agStop').addEventListener('click', () => {
       agStopFlag = true;
-      if (agPermResolve) { const r = agPermResolve; agPermResolve = null; r(false); }
+      if (agRuntime) {
+        hxStopped.add(agRuntime.round.id);
+        agRuntime.round.aborted = true;
+        const key = agRuntime.round.id + ':' + agRuntime.brain;
+        const r = hxPermResolve.get(key);
+        if (r) { hxPermResolve.delete(key); r(false); }
+      }
       toast('已请求停止，当前步骤结束后退出循环', 'warn');
     });
     $('#agImport').addEventListener('click', bridgeLatestPrimary);
@@ -670,7 +683,11 @@
     });
     $('#agTimeline').addEventListener('click', async (e) => {
       const pb = e.target.closest('[data-perm]');
-      if (pb && agPermResolve) { const r = agPermResolve; agPermResolve = null; r(pb.dataset.perm === 'yes'); return; }
+      if (pb && agRuntime) {
+        const key = agRuntime.round.id + ':' + agRuntime.brain;
+        const r = hxPermResolve.get(key);
+        if (r) { hxPermResolve.delete(key); r(pb.dataset.perm === 'yes'); return; }
+      }
       const mb = e.target.closest('[data-agmem]');
       if (mb && agRun) {
         const st = agRun.steps[Number(mb.dataset.agmem)];

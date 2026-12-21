@@ -23,6 +23,7 @@ class DoubaoAdapter extends SiteAdapter {
       // message_content 只含正文块。思考预览与正文为同级兄弟节点、无稳定选择器可分，预览行保留（已知局限）。
       // 2026-12-11 实测：message_content 同时命中 send_message（justify-end），未限定时供给把用户气泡当回复；
       // 统一限定在 receive_message 内。
+      // 只声明正文落点。头像、隐藏源码、SVG 样式堆在共用 slimReplyClone，不要在这里逐站再写一遍。
       response: ['[data-testid="receive_message"] [data-testid="message_content"]', '[data-testid="receive_message"] [data-testid="receive_message_text"]', '[data-testid="receive_message"] .flow-markdown-body', '[class*="receive"] [class*="markdown"]'],
       enterToSend: true
     };

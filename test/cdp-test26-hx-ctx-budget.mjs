@@ -85,7 +85,7 @@ check('旧轮次无 fed/in 按观察预览+开销估算（宁可高估）', A.ct
 check('摘要 cap 收缩生效（300 上限）且默认仍千字内', A.dig300.length <= 325 && A.digDef.length < 700, 'dig300=' + A.dig300.length + ' digDef=' + A.digDef.length);
 check('续跑消息随 digestCap 收缩且契约不变', A.con300.length < A.conDef.length && A.con300.startsWith('[[CONTINUE]]') && A.con300.endsWith('目标：巡检工作区并确认技术栈'));
 check('上下文收尾消息：前缀 + 压缩摘要 + 目标在末尾', A.fin.startsWith('[[CTX-FINAL]]') && A.fin.includes('已完成步骤摘要') && A.fin.endsWith('目标：巡检工作区并确认技术栈'));
-check('协议含经济性约束与 CTX-FINAL 说明，阶段预算/目标位置不变', A.p.includes('避免重复读取同一文件') && A.p.includes('[[CTX-FINAL]]') && A.p.includes('3 阶段 / 12 步') && A.p.endsWith('目标：巡检工作区并确认技术栈'));
+check('协议精简版含直接终答契约，阶段预算/目标位置不变', A.p.includes('直接写 Markdown 终答') && A.p.includes('[[CONTINUE]]') && A.p.includes('3 阶段 / 12 步') && A.p.endsWith('巡检工作区并确认技术栈'));
 check('演示站点判定为非真实站点（enforcement 跳过）', A.liveDemo === false);
 
 // ---------- B. demo 端到端：账目落地 + 步序不受 enforcement 影响 ----------
@@ -134,9 +134,9 @@ head:(document.querySelector('.round:last-child .hx-head .hx-sub')||{}).textCont
 check('工具步 12 / cap 收尾 / demo 无上下文收尾分隔（enforcement 跳过）', B.tools === 12 && B.last === 'cap' && B.ctxSteps === 0, JSON.stringify({ tools: B.tools, last: B.last, ctxSteps: B.ctxSteps }));
 check('每个工具步都记录回复长 in 与喂入账目 fed（9 步回灌 + 3 步并入摘要/未回灌记 0）', B.fedRecorded === 12 && B.fedTools === 9 && B.inTools === 12, JSON.stringify({ recorded: B.fedRecorded, fed: B.fedTools, in: B.inTools }));
 check('阶段续跑消息也计入喂入账目', B.fedPhases === 2, String(B.fedPhases));
-check('协议基准长度已记录（>1000 字）且累计账目 > 基准', B.base > 1000 && B.ctx > B.base, JSON.stringify({ base: B.base, ctx: B.ctx }));
+check('精简协议基准长度已记录（300–1000 字）且累计账目 > 基准', B.base > 300 && B.base < 1000 && B.ctx > B.base, JSON.stringify({ base: B.base, ctx: B.ctx }));
 check('头部显示上下文用量 x/24k 字', /上下文 \d+(\.\d+)?k\/24k 字/.test(B.head) && B.head.includes('12/12 步'), B.head);
-check('账目持久化到会话存档（fed/in/基准）', await ev(`(()=>{const ss=JSON.parse(localStorage.getItem('pc.sessions'));const s=ss.find(x=>x.id===localStorage.getItem('pc.activeSession').replace(/"/g,''));const r=s.rounds[s.rounds.length-1];return r.hx.demo[0].fed>0&&r.hx.demo[0].in>0&&(r.hxCtx||{}).demo>1000})()`));
+check('账目持久化到会话存档（fed/in/基准）', await ev(`(()=>{const ss=JSON.parse(localStorage.getItem('pc.sessions'));const s=ss.find(x=>x.id===localStorage.getItem('pc.activeSession').replace(/"/g,''));const r=s.rounds[s.rounds.length-1];return r.hx.demo[0].fed>0&&r.hx.demo[0].in>0&&(r.hxCtx||{}).demo>300})()`));
 await shotSteps('113-hx-ctx-account');
 
 // ---------- C. 手动续跑硬上限：resumes>=2 隐藏续跑按钮（渲染层） ----------
