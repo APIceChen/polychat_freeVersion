@@ -277,6 +277,21 @@
     if (o.whitelistReadOnly === false) return true;
     return !hxAutoAllowed(tool, args);
   }
+  /* 视图适配器：聚合回复卡默认实现；Agent 工作台 / MultiAgent 通过 round.hxView 覆盖并声明 activity/stopText */
+  function hxViewOf(round, pid) {
+    const v = (round && round.hxView) || {};
+    return Object.assign({
+      kind: 'card',
+      activity: true,
+      stopText: '用户停止循环，已执行步骤保留在上方；可「继续循环」从断点续跑。',
+      render: () => renderHxSteps(round, pid),
+      card: () => updateReplyCard(round, pid),
+      persist: () => persistHistory(),
+      present: (txt) => hxDeepseekPresent(txt, pid),
+      scroll: () => { try { scrollThread(true); } catch (_) {} },
+      silentToast: false
+    }, v);
+  }
   /* 每次 Harness 运行统一从策略解析预算：默认使用全局 HX_POLICY，Agent 工作台通过 round.hxPolicy 显式覆盖 */
   function hxPolicyOf(round) {
     const p = (round && round.hxPolicy) || {};
@@ -293,7 +308,7 @@
       timeoutMs: p.timeoutMs != null ? Number(p.timeoutMs) : null,
       autoOpts: p.autoOpts || { whitelistReadOnly: true },
       paceDone: !!p.paceDone,
-      isAgent: !!(round && round.agentRun)
+      isAgent: !!(round && (round.agentRun || round.multiAgent))
     };
   }
   // 真实站点判定：演示站点 / file:// 是内部回归夹具，上下文 enforcement 与沉降复抓都跳过，保证脚本化大脑步序确定
@@ -789,7 +804,11 @@
           renderHxSteps(round, pid);
           return;
         }
-        if (b.dataset.hxresume) { hxDrive(round, pid, true); return; }
+        if (b.dataset.hxresume) {
+          if (typeof HxRunner !== 'undefined') HxRunner.driveRound(round, pid, true);
+          else hxDrive(round, pid, true);
+          return;
+        }
         if (b.dataset.hxstop) { hxStopped.add(round.id); toast('已停止本轮 Harness 循环', 'warn'); renderHxSteps(round, pid); return; }
         if (b.dataset.hxmem != null) {
           const st = steps[Number(b.dataset.hxmem)];
@@ -926,14 +945,7 @@
     const steps = round.hx[pid] = round.hx[pid] || [];
     const P = hxPolicyOf(round);
     // 展示/持久化适配：聚合回复卡与 Agent 工作台共用同一循环内核，只替换这组显式回调
-    const V = Object.assign({
-      render: () => renderHxSteps(round, pid),
-      card: () => updateReplyCard(round, pid),
-      persist: () => persistHistory(),
-      present: (txt) => hxDeepseekPresent(txt, pid),
-      scroll: () => { try { scrollThread(true); } catch (_) {} },
-      silentToast: false
-    }, round.hxView || {});
+    const V = hxViewOf(round, pid);
     const renderSteps = () => V.render();
     const refreshCard = () => V.card();
     const persist = () => V.persist();
@@ -992,7 +1004,7 @@
     hxActive.add(key);
     hxStopped.delete(round.id);
     round.aborted = false;
-    const act = P.isAgent ? (() => {}) : (state, detail) => setActivity('hx:' + key, { icon: ICONS.agent, label: 'Harness 循环', detail: p.name + ' · ' + detail, state, target: { tab: 'aggregate', rid: round.id, pid } });
+    const act = V.activity === false ? (() => {}) : (state, detail) => setActivity('hx:' + key, { icon: ICONS.agent, label: 'Harness 循环', detail: p.name + ' · ' + detail, state, target: { tab: 'aggregate', rid: round.id, pid } });
     const goal = String(round.prompt || '').replace(/^\(仅附件\)$/, '') || '（见首轮协议消息）';
     const timeoutMs = P.timeoutMs || parseInt($('#timeoutSel').value, 10) * 1000;
     // 计数器从已存步骤推导，重入（重试 / 续跑）时不会重置阶段；resume 分隔条每条追加一阶段预算
@@ -1210,7 +1222,7 @@
         s.fed = obsMsg.length;
         if (!await ask(obsMsg, '步骤 ' + used + ' · 观察回灌')) break;
       }
-      if (hxStopped.has(round.id) && (!steps.length || steps[steps.length - 1].k !== 'stop')) steps.push({ k: 'stop', text: P.isAgent ? '用户停止循环。' : '用户停止循环，已执行步骤保留在上方；可「继续循环」从断点续跑。' });
+      if (hxStopped.has(round.id) && (!steps.length || steps[steps.length - 1].k !== 'stop')) steps.push({ k: 'stop', text: V.stopText });
     } finally {
       hxActive.delete(key);
       hxPermResolve.delete(key);
@@ -1222,5 +1234,6 @@
     }
   }
   function hxWait(round) {
+    if (typeof HxRunner !== 'undefined') return HxRunner.wait(round);
     return Promise.all(Object.keys(round.replies).map((pid) => hxDrive(round, pid)));
   }

@@ -1275,7 +1275,116 @@ body.opencode-active .bind-dock { display: none !important; }
 /* ============ Agent 工作台（Harness 循环） ============ */
 .tab[data-tab="agent"] { --hue: var(--teal); }
 .tab[data-tab="agent"] svg { color: var(--teal); }
+.tab[data-tab="multi"] { --hue: var(--indigo); }
+.tab[data-tab="multi"] svg { color: var(--indigo); }
 .agent-view.active { display: grid; grid-template-columns: 288px minmax(0, 1fr); }
+.ma-agents { margin-top: 0; margin-bottom: 0; max-height: 232px; }
+.ma-note { margin: 10px 0 0; font-size: 11px; line-height: 1.65; color: var(--faint); }
+.ma-tools { margin-top: 9px; display: flex; flex-direction: column; gap: 5px; }
+.ma-tool {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 6px 9px;
+  border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-2);
+  font-size: 11.5px; color: var(--dim);
+}
+.ma-tool .mono { color: var(--teal); font-weight: 700; }
+.ma-tool-ok { color: var(--ok); font-size: 11px; }
+.ma-tool-bad { color: var(--danger); font-size: 11px; }
+.ma-handoff {
+  margin-top: 9px; padding: 8px 11px; border-left: 2px solid var(--teal); border-radius: 0 8px 8px 0;
+  background: rgba(94, 234, 212, .06); font-size: 12px; line-height: 1.65; color: var(--dim);
+  white-space: pre-wrap; word-break: break-word;
+}
+.ma-handoff b { display: block; font-size: 10px; letter-spacing: 1.5px; color: var(--teal); margin-bottom: 3px; }
+.ma-artifacts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.ma-artifact {
+  font-size: 10.5px; color: var(--indigo); background: rgba(109, 139, 255, .08);
+  border: 1px solid rgba(109, 139, 255, .28); border-radius: 999px; padding: 1px 8px;
+}
+/* ---- MultiAgent 配置轨：成员角色 / 协作方式 / 运行参数分区 ---- */
+.ma-rail { gap: 12px; }
+.ma-rail-sec { padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }
+.ma-rail-sec:last-of-type { border-bottom: none; padding-bottom: 0; }
+.ma-rail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+.ma-rail-head h4 { margin-bottom: 0; }
+.ma-flow { display: flex; gap: 6px; margin-bottom: 10px; }
+.ma-flow-btn { width: 36px; height: 32px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--surface-2); color: var(--dim); }
+.ma-flow-btn:hover { border-color: #35426a; background: var(--overlay); color: var(--text); }
+.ma-flow-btn.on { color: var(--indigo); border-color: rgba(109, 139, 255, .45); background: rgba(109, 139, 255, .12); }
+.ma-flow-btn::after { left: 0; transform: translate(0, 3px); white-space: normal; width: max-content; max-width: 236px; line-height: 1.5; }
+.ma-flow-btn:hover::after, .ma-flow-btn:focus-visible::after { transform: translate(0, 0); }
+.ma-flow-btn::before { left: 13px; margin-left: -4px; }
+.ma-hint { margin: 8px 0 0; font-size: 11px; line-height: 1.65; color: var(--faint); }
+.ma-parallel-sw { margin: 4px 0 0; position: relative; }
+.ma-parallel-sw[data-tip]::after {
+  content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 6px); width: max-content; max-width: 232px;
+  white-space: normal; background: var(--tip-bg); border: 1px solid var(--tip-line); color: var(--tip-fg);
+  font-size: 10.5px; line-height: 1.45; padding: 4px 8px; border-radius: 7px; pointer-events: none;
+  opacity: 0; z-index: 70; box-shadow: 0 6px 18px rgba(0, 0, 0, .45); transform: translateY(3px);
+  transition: opacity .13s, transform .13s;
+}
+.ma-parallel-sw[data-tip]::before {
+  content: ""; position: absolute; left: 11px; bottom: calc(100% + 2px); margin-left: -4px;
+  border: 4px solid transparent; border-top-color: var(--tip-bg); pointer-events: none; opacity: 0; z-index: 70; transition: opacity .13s;
+}
+.ma-parallel-sw[data-tip]:hover::after { opacity: 1; transform: none; }
+.ma-parallel-sw[data-tip]:hover::before { opacity: 1; }
+.ma-parallel-sw[hidden], #maOrchWrap[hidden] { display: none; }
+.ma-rail-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.ma-rail-note { font-size: 10px; color: var(--faint); }
+.ma-member { gap: 4px; padding: 4px 6px; cursor: default; }
+.ma-member-main { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; cursor: pointer; }
+.ma-open-site { width: 22px; height: 22px; border-radius: 6px; color: var(--faint); }
+.ma-open-site:hover { color: var(--indigo); }
+.ma-open-site::after { left: auto; right: 0; transform: translate(0, 3px); font-size: 10.5px; padding: 3px 7px; }
+.ma-open-site:hover::after, .ma-open-site:focus-visible::after { transform: translate(0, 0); }
+.ma-open-site::before { left: auto; right: 7px; margin-left: 0; }
+.ma-role-chip {
+  flex: none; font-size: 9.5px; line-height: 1.5; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid var(--line-soft); color: var(--faint); white-space: nowrap;
+}
+.ma-role-chip.orch { color: var(--indigo); border-color: rgba(109, 139, 255, .42); background: rgba(109, 139, 255, .09); }
+.ma-role-chip.spec { color: var(--teal); border-color: rgba(94, 234, 212, .34); background: rgba(94, 234, 212, .06); }
+.ma-role-chip.relay { color: var(--dim); }
+.ma-rt-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); position: relative; cursor: default; }
+.ma-rt-dot::after {
+  content: attr(data-tip); position: absolute; right: calc(100% + 6px); top: 50%; transform: translate(3px, -50%);
+  background: var(--tip-bg); border: 1px solid var(--tip-line); color: var(--tip-fg); font-size: 10.5px; line-height: 1.4;
+  padding: 3px 7px; border-radius: 7px; white-space: nowrap; pointer-events: none; opacity: 0; z-index: 70;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45); transition: opacity .13s, transform .13s;
+}
+.ma-rt-dot:hover::after { opacity: 1; transform: translate(0, -50%); }
+.ma-rt-dot.s-ready, .ma-rt-dot.s-busy { background: var(--ok); box-shadow: 0 0 6px rgba(52, 211, 153, .55); }
+.ma-rt-dot.s-login { background: var(--warn); }
+.ma-rt-dot.s-loading { background: var(--indigo); }
+.ma-rt-dot.s-error { background: var(--danger); }
+.ma-agents { max-height: 224px; }
+.multi-view .ag-goal-card { flex-wrap: wrap; }
+.multi-view .ag-goal-card b { flex: 1 1 240px; }
+#maGoal {
+  flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 11px 14px; color: var(--text); font-family: inherit; font-size: 13.5px; line-height: 1.6;
+  resize: none; outline: none; max-height: 140px; transition: border-color .2s, box-shadow .2s;
+}
+#maGoal::placeholder { color: var(--faint); }
+#maGoal:focus { border-color: rgba(94, 234, 212, .55); box-shadow: 0 0 0 3px rgba(94, 234, 212, .1); }
+.ma-waiting { flex: 1; min-width: 0; height: 42px; display: flex; align-items: center; gap: 9px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--dim); font-size: 12.5px; }
+.ma-waiting[hidden] { display: none; }
+.ma-waiting .spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--teal); animation: spin .8s linear infinite; }
+.ma-wait-title { flex: none; font-weight: 600; color: var(--text); }
+.ma-wait-goal { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.ma-composer.ma-running #maGoal, .ma-composer.ma-running #maRunBtn { display: none; }
+.ma-composer .ma-stop-btn, .ma-composer .ma-run-btn { flex: none; width: 42px; height: 42px; border-radius: 12px; }
+.ma-composer .ma-stop-btn { border: 1px solid var(--line); background: var(--surface); color: var(--dim); }
+.ma-composer .ma-stop-btn:hover:not(:disabled) { color: var(--danger); border-color: rgba(248, 113, 113, .5); background: rgba(248, 113, 113, .08); }
+.ma-composer .ma-stop-btn:disabled { opacity: .4; cursor: default; }
+.ma-composer .ma-run-btn { background: var(--grad); color: #0a0d16; box-shadow: 0 3px 14px rgba(109, 139, 255, .35); }
+.ma-composer .ma-run-btn:hover:not(:disabled) { background: var(--grad); color: #0a0d16; border-color: transparent; box-shadow: 0 5px 22px rgba(109, 139, 255, .55); transform: translateY(-1px); }
+.ma-composer .ma-run-btn:active:not(:disabled) { transform: scale(.95); }
+.ma-composer .ma-run-btn:disabled { opacity: .4; cursor: default; box-shadow: none; transform: none; }
+.ag-step.k-proposal { border-left-color: var(--amber); }
+.ag-step.k-vote { border-left-color: var(--indigo); }
+.ag-step.k-plan { border-left-color: var(--teal); }
+.ag-step.k-integrate { border-left-color: var(--magenta); }
 
 /* ---- 左侧运行控制轨 ---- */
 .agent-rail {

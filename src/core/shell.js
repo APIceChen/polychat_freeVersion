@@ -416,16 +416,19 @@
     $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === id));
     $('#aggregateView').classList.toggle('active', id === 'aggregate');
     $('#agentView').classList.toggle('active', id === 'agent');
+    const mv = $('#multiView'); if (mv) mv.classList.toggle('active', id === 'multi');
     const bv = $('#brainView'); if (bv) bv.classList.toggle('active', id === 'brain');
     const ov = $('#opencodeView'); if (ov) ov.classList.toggle('active', id === 'opencode');
     document.body.classList.toggle('opencode-active', id === 'opencode');
     $$('.wv-wrap').forEach((w) => w.classList.toggle('active', w.dataset.pid === id));
     if (id === 'opencode') loadOpenCode(false);
-    if (id !== 'aggregate' && id !== 'agent' && id !== 'brain' && id !== 'opencode' && focusedPid !== id) setFocus(id, true);
+    if (id === 'multi' && typeof maOnShow === 'function') maOnShow();
+    if (id !== 'aggregate' && id !== 'agent' && id !== 'multi' && id !== 'brain' && id !== 'opencode' && focusedPid !== id) setFocus(id, true);
     revealTab(id);
   }
   $('.tab[data-tab="aggregate"]').addEventListener('click', () => switchTab('aggregate'));
   $('.tab[data-tab="agent"]').addEventListener('click', () => switchTab('agent'));
+  const mtab = $('.tab[data-tab="multi"]'); if (mtab) mtab.addEventListener('click', () => switchTab('multi'));
   $('.tab[data-tab="opencode"]').addEventListener('click', () => switchTab('opencode'));
 
   /* ---- 标签条横向滚动：滚轮映射 / 两侧按钮 / 边缘渐隐 / 激活标签自动入视 ---- */

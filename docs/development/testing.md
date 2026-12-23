@@ -13,6 +13,12 @@
 | 渲染与工具对话 | `test/cdp-test58-reply-render-adapter.mjs`、`npm run test:harness` 对应 23、26、28 | 仅在隔离实例用 `demo`。核对回复结构、阶段与修复、上下文和滚动、批准写入与撤销。Harness 工作区也必须独立。 |
 | 统一规则单测 | `node test/hx-classify-test.mjs` | 纯 Node：`hxClassifyReply` 统一判定 final（标记/JSON/半截抢救/普通 Markdown）/tool/invalid，聚合 Harness 与 Agent 工作台共用。 |
 | 真实 WebLLM 实测 | `POLYCHAT_LIVE_WEBLLM=1 node test/cdp-test74-harness-webllm-live.mjs` | 显式 opt-in，不进默认回归；需带 `--remote-debugging-port` 且已登录目标站点的开发实例（`CDP_PORT`、`LIVE_SITES`、`LIVE_CASES` 可调）。先快照 `pc.*`，每个用例在站点开新对话；覆盖直答管道表、工具引导（fs.list/fs.read）、DeepSeek 搜索表格与 Agent 工作台真实 WebLLM 驱动。结束后还原 `pc.*` 并 reload 校验；站点侧新建对话记录需人工清理。 |
+| MultiAgent 接力 | `node test/run-cdp.mjs cdp-test75-multiagent.mjs` | 离线隔离实例，stub `runProvider`：验证 P0 结构化交接/黑板/产物引用与停止、P1 每轮 Harness 只读自动执行与 `fs.write` 时间线批准→撤销、P2 `[[NEXT]]` 路由与 `[[DONE]]` 提前整合；M1 状态内核断言 Run/Task/Artifact/Event、结构化信封、产物版本与生产任务、普通文本降级，不触达真实站点。 |
+| MultiAgent 状态内核 | `node test/multiagent-state-test.mjs` | 纯 Node，无实例：Run/Task/Artifact/Event 创建、任务结算、同一产物版本递增、事件序号只追加、Run 只收尾一次、序列化与失败事件。 |
+| Harness 编排器 | `node test/hx-orchestrator-test.mjs` | 纯 Node：`HxOrchestrator` Task 生命周期、`runFlow` 停止原因、`judgeStop` 与 modelDone/maxTasks/noProgress 守卫、hooks/全局守卫注册。 |
+| MultiAgent 角色编排 | `node test/run-cdp.mjs cdp-test77-multiagent-roles.mjs` | 离线隔离实例，stub `runProvider`：新 UI 流程图标按钮 + Tooltip、Orchestrator/并行控件、清空/停止/运行图标按钮、成员打开站点图标；勾选未就绪站点自动打开站点窗口；手动编排规划→Specialist→整合、角色标签；Specialist 串行最大并发 1、并行最大并发 2；推举 3 提案 + 3 匿名投票（P1/P2/P3）→ P2 当选 → 分工/整合与事件链。 |
+| MultiAgent 实盘 | `POLYCHAT_LIVE_WEBLLM=1 node test/cdp-test76-multiagent-live.mjs` | 显式 opt-in，同 74 前置与还原约束；默认豆包+DeepSeek、2 轮串行接力，验证真实 WebLLM 按结构化小节与角色完成提议和整合交付。站点侧新建对话需人工清理。 |
+| MultiAgent 示例 1-6 实盘 | `POLYCHAT_LIVE_WEBLLM=1 node test/cdp-test78-multiagent-examples-live.mjs` | 显式 opt-in，同 74 前置与还原约束；默认 `LIVE_SITES=yuanbao`，成员不足时补 `demo` 以验证三成员流程（`LIVE_FILL_DEMO=0` 可关闭；`LIVE_CASES`、`LIVE_RETRIES`、`LIVE_TURN_TIMEOUT` 可调）。覆盖串行接力、手动编排串行/并行、推举编排、推举并行、只读工具（自动拒绝写/执行批准）。断言停止原因、任务链、事件、并行时间重叠、只读工具、无登录/次数上限提示；快速失败时自动重试。真实站点游客次数用尽会要求登录，站点侧新建对话需人工清理。 |
 | Harness 上下文 | `node test/cdp-test72-harness-context.mjs` | 独立 profile 与端口 9350，仅 `demo`：自动采纳上一轮终答、元信息与采纳来源、网页侧新会话补发、关联记忆注入、截断上限、纯 Markdown 直接终答（协议 v2）、半截长文补全提醒与 `[[FINAL]]` 重答、共享上下文优先脱思考正文、P0 统一回复契约（source/finishSignal/complete/cutKind/answerText）及历史持久化。 |
 | SSE 旁路解析 | `node test/net-capture-test.mjs` | 纯 Node，无实例：豆包/DeepSeek SSE 事件流解析、CP1252 乱码还原、完成状态标记。 |
 | 清空聚合与关联 | `node test/cdp-test73-clear-bindings.mjs` | 仅 `demo` + 合成 Kimi 绑定：清空并重置站点时解除被重置站点旧关联、保留未重置站点关联、撤销恢复关联、不重置时保留旧关联、切换会话不再被旧绑定导航回旧会话。 |

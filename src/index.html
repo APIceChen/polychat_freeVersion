@@ -81,6 +81,10 @@
       <svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="8" r="2.2" fill="currentColor"/><path d="M8 1.5v2.6M8 11.9v2.6M1.5 8h2.6M11.9 8h2.6M3.4 3.4l1.8 1.8M10.8 10.8l1.8 1.8M12.6 3.4l-1.8 1.8M5.2 10.8l-1.8 1.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       Agent 工作台
     </button>
+    <button class="tab" data-tab="multi" title="MultiAgent：多个独立网页 AI 串行接力、共享中间信息">
+      <svg viewBox="0 0 16 16" width="13" height="13"><circle cx="4" cy="4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="12.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.3 5.1 7.2 11M10.7 5.1 8.8 11M5.7 4h4.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+      MultiAgent
+    </button>
     <button class="tab tab-brain" data-tab="brain" title="本地大脑：直接与 Ollama / OpenAI 兼容模型对话，不需要任何网页站点">
       <span class="tdot" id="brainTabDot"></span>本地大脑
     </button>
@@ -375,6 +379,84 @@
               <svg viewBox="0 0 20 20" width="17" height="17"><path d="M4 10h11M10.5 4.5 16 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span>运行</span>
             </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MultiAgent：多个独立网页 AI 协作、共享中间信息 -->
+      <div class="view agent-view multi-view" id="multiView">
+        <aside class="agent-rail ma-rail">
+          <section class="rail-sec ma-rail-sec">
+            <div class="ma-rail-head">
+              <h4>成员与角色</h4>
+              <span class="rail-count" id="maCount">0</span>
+            </div>
+            <div class="relay-targets ma-agents" id="maAgents"></div>
+            <p class="ma-hint" id="maRoleHint">勾选站点后，可在手动编排中指定一位 Orchestrator。</p>
+          </section>
+
+          <section class="rail-sec ma-rail-sec">
+            <h4>协作方式</h4>
+            <div class="ma-flow" id="maFlow" role="group" aria-label="协作流程">
+              <button type="button" class="ibtn ma-flow-btn on" data-maflow="relay" data-tip="串行接力：成员按站点顺序轮流发言，受最大轮次限制" aria-label="串行接力" aria-pressed="true"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h5.2"/><path d="m6.2 3.5 2 2-2 2"/><path d="M15 12.5H9.8"/><path d="m11.8 10.5-2 2 2 2"/></svg></button>
+              <button type="button" class="ibtn ma-flow-btn" data-maflow="manual" data-tip="手动编排：指定 Orchestrator 规划与整合，其余成员作为 Specialist 执行" aria-label="手动编排" aria-pressed="false"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="5.6" r="2.2"/><path d="M4.2 15c.4-2.6 2.2-4.1 4.8-4.1s4.4 1.5 4.8 4.1"/></svg></button>
+              <button type="button" class="ibtn ma-flow-btn" data-maflow="election" data-tip="推举编排：全员提交方案并匿名投票，得票最高者担任 Orchestrator" aria-label="推举编排" aria-pressed="false"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.8" y="3.2" width="12.4" height="11.6" rx="2"/><path d="m5.8 9.2 2.2 2.2 4.2-4.4"/></svg></button>
+            </div>
+            <label class="rail-l" id="maOrchWrap">Orchestrator
+              <select id="maOrchestrator"></select>
+            </label>
+            <label class="switch rail-sw ma-parallel-sw" id="maParallelWrap" data-tip="手动/推举编排下，Specialist 分别处理分到的子任务后同时执行；同一站点仍保持单并发">
+              <input type="checkbox" id="maParallel"><i></i><span>Specialist 并行执行</span>
+            </label>
+            <p class="ma-hint" id="maFlowHint">串行接力：成员轮流发言；轮数上限见下。</p>
+          </section>
+
+          <section class="rail-sec ma-rail-sec">
+            <h4>运行参数</h4>
+            <div class="rail-grid">
+              <label class="rail-l">最大轮次
+                <select id="maMaxTurns"><option value="2">2 轮</option><option value="4" selected>4 轮</option><option value="6">6 轮</option><option value="8">8 轮</option></select>
+              </label>
+              <label class="rail-l">单步超时
+                <select id="maTimeout"><option value="90">90s</option><option value="180" selected>180s</option><option value="300">300s</option></select>
+              </label>
+            </div>
+            <label class="switch rail-sw"><input type="checkbox" id="maNewSession" checked><i></i><span>开始时各站开启新对话</span></label>
+            <label class="switch rail-sw" title="开启后每位成员轮内走统一 Harness：只读工具自动执行，写入/非只读执行需在时间线内批准"><input type="checkbox" id="maTools"><i></i><span>允许成员调用本机工具</span></label>
+            <div class="rail-grid">
+              <label class="rail-l">每轮工具步数
+                <select id="maToolSteps"><option value="2" selected>2 步</option><option value="4">4 步</option></select>
+              </label>
+            </div>
+          </section>
+
+          <div class="ma-rail-actions">
+            <button type="button" class="ibtn" id="maClear" data-tip="清空本次运行记录与时间线" aria-label="清空本次运行记录"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 5.5h11"/><path d="M6 5.5V4.2a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1.3"/><path d="M4.8 5.5l.7 8.3a1.5 1.5 0 0 0 1.5 1.4h4a1.5 1.5 0 0 0 1.5-1.4l.7-8.3"/><path d="M7.5 8.3v4.2M10.5 8.3v4.2"/></svg></button>
+            <span class="flex-sp"></span>
+            <span class="ma-rail-note">运行 / 停止在输入框右侧</span>
+          </div>
+          <p class="ma-note" id="maModeNote">串行执行：每轮把任务、共享接力记录与交接块交给下一位成员；最后一轮负责整合交付。开启本机工具后，成员轮内复用 Agent Harness 工具闸门。</p>
+        </aside>
+        <div class="agent-main">
+          <div class="agent-status">
+            <span class="ag-dot" id="maDot"></span>
+            <b id="maStateText">空闲</b>
+            <span class="mono ag-meta" id="maMeta">—</span>
+            <span class="flex-sp"></span>
+            <span class="ag-legend"><i class="lg-thought"></i>成员 <i class="lg-tool"></i>执行 <i class="lg-final"></i>最终交付</span>
+          </div>
+          <div class="agent-timeline" id="maTimeline">
+            <div class="agent-empty" id="maEmpty">
+              <h3>MultiAgent：独立网页 AI 协作</h3>
+              <p class="agent-empty-sub">勾选至少两个站点，选择串行接力、手动编排或推举编排。推举模式先让每位成员提交方案并投票产生 Orchestrator；手动/推举编排可按成员分工，Specialist 支持串行或并行执行。</p>
+              <p class="agent-empty-tip">可以先试一个联合任务，例如：两位一起设计并实现一个带测试的 Node.js 命令行待办工具。</p>
+            </div>
+          </div>
+          <div class="agent-composer ma-composer">
+            <div class="ma-waiting" id="maWaiting" hidden><span class="spin"></span><span class="ma-wait-title">任务执行中，等待成员回复…</span><span class="ma-wait-goal" id="maWaitGoal"></span></div>
+            <textarea id="maGoal" rows="2" placeholder="输入联合任务目标，例如：两位一起设计并实现 …（Ctrl+Enter 运行）"></textarea>
+            <button type="button" class="ibtn ma-stop-btn" id="maStop" data-tip="停止当前运行并解除待批准" aria-label="停止运行" disabled><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5"/></svg></button>
+            <button type="button" class="ibtn ma-run-btn" id="maRunBtn" data-tip="运行 MultiAgent (Ctrl+Enter)" aria-label="运行 MultiAgent"><svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 9h11"/><path d="m9.6 4.4 4.6 4.6-4.6 4.6"/></svg></button>
           </div>
         </div>
       </div>
@@ -1294,7 +1376,11 @@
 
 <!-- Harness 循环与 Agent 工作台 -->
 <script src="harness/harness.js"></script>
+<script src="harness/hx-runner.js"></script>
+<script src="harness/hx-orchestrator.js"></script>
 <script src="harness/agent.js"></script>
+<script src="chat/multiagent-state.js"></script>
+<script src="chat/multiagent.js"></script>
 
 <!-- 账号 / 关于 / MCP 桥 / 治理 → 启动入口 -->
 <script src="services/oauth-id.js"></script>

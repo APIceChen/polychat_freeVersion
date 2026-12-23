@@ -524,7 +524,7 @@
       }
       const p = PROVIDERS.find((x) => x.id === brain);
       const proto = hxProtocol(goal, envLine, memLine, agStepsMax, 1);
-      // Agent 工作台＝通用 Harness 循环的显式视图：合成一轮临时 round 交给 hxDrive，共用判断/终答/工具/批准/停止规则
+      // Agent 工作台＝通用 Harness 循环的显式视图：合成一轮临时 round 交给 HxRunner，共用判断/终答/工具/批准/停止规则
       const round = {
         id: agRun.id, prompt: goal, transient: true, agentRun: agRun, memLine, memTitles,
         hx: { [brain]: agRun.steps }, hxCtx: { [brain]: proto.length },
@@ -536,23 +536,31 @@
           persist: () => agPersist(),
           present: (txt) => hxDeepseekPresent(txt, brain),
           scroll: () => {},
-          silentToast: true
+          silentToast: true,
+          activity: false,
+          stopText: '用户停止循环。'
         }
       };
-      agRuntime = { round, brain };
+      const runner = new HxRunner({
+        provider: p, pid: brain, goal,
+        control: {
+          isStopped: () => agStopFlag,
+          onActive: (rd) => { agRuntime = { round: rd, brain }; },
+          onInactive: () => { agRuntime = null; }
+        },
+        hooks: { present: (txt) => hxDeepseekPresent(txt, brain) }
+      });
       await ensureBindingNav(brain).catch(() => {});
-      if (brainLive) await paceWait(brain);
       if (agStopFlag) { agRun.status = 'stopped'; return; }
-      await runProvider(p, round, { text: proto }, timeoutMs);
-      if (agStopFlag || round.aborted) { agRun.status = 'stopped'; return; }
-      if (round.replies[brain].status !== 'done') {
-        agRun.steps.push({ k: 'error', text: '首轮发送失败：' + (round.replies[brain].error || '未知错误') });
+      const res = await runner.runRound(round, { initialText: proto, timeoutMs });
+      if (agStopFlag || res.status === 'stopped') { agRun.status = 'stopped'; return; }
+      if (res.initialFailed) {
+        agRun.steps.push({ k: 'error', text: '首轮发送失败：' + (res.error || '未知错误') });
         agRun.status = 'failed';
         return;
       }
-      await hxDrive(round, brain);
-      const last = agRun.steps[agRun.steps.length - 1] || {};
-      agRun.status = last.k === 'final' ? 'done' : last.k === 'cap' ? 'capped' : last.k === 'stop' ? 'stopped' : last.k === 'error' ? 'failed' : last.k === 'plain' ? 'done' : (agStopFlag ? 'stopped' : 'failed');
+      const lastK = res.loopStatus || (agRun.steps[agRun.steps.length - 1] || {}).k || '';
+      agRun.status = lastK === 'final' ? 'done' : lastK === 'cap' ? 'capped' : lastK === 'stop' ? 'stopped' : lastK === 'error' ? 'failed' : lastK === 'plain' ? 'done' : (agStopFlag ? 'stopped' : 'failed');
     } catch (e) {
       if (String(e.message) === 'STOPPED' || agStopFlag) agRun.status = 'stopped';
       else { agRun.status = 'failed'; agRun.steps.push({ k: 'error', text: e.message || String(e) }); }

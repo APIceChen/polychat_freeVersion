@@ -9,7 +9,7 @@
 1. `src/index.html` 顺序加载 classic scripts，共享词法作用域。`src/core/app.js` 恢复界面，按已选站点接入。`src/adapters.js` 与 `src/adapters/` 负责站点差异；默认演示页是 `src/assets/demo-site.html`。
 2. `src/chat/lifecycle.js` 的 `sendPrompt` 确认站点、后端与 Harness 开关，检索关联记忆，构建本轮输入。`src/chat/sessions.js` 管理本地会话和网页会话绑定；换页补发依赖共享上下文，不是长期记忆。
 3. `src/chat/cards.js` 和 `src/chat/reply-render.js` 负责回复卡、站点样式适配与导出。改渲染要同时核对屏幕与 PNG；改会话切换要核对已绑定、未绑定和网页端手动新开的情况。
-4. [大脑与本机工具](harness-brain-backend.md)区分聚合台 Harness 和 Agent 工作台。`preload.js` 只暴露指定 IPC；主进程 `main.js` 执行工具和写档案。先检查工具的批准路径、工作区、输出截断与取消行为。
+4. [大脑与本机工具](harness-brain-backend.md)区分聚合台 Harness 和 Agent 工作台；[Harness 框架](harness-framework.md)定义单任务 `HxRunner` 与外层 `HxOrchestrator` 分层。`preload.js` 只暴露指定 IPC；主进程 `main.js` 执行工具和写档案。先检查工具的批准路径、工作区、输出截断与取消行为。
 
 ## 外部客户端与桌面如何分工
 

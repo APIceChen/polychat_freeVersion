@@ -561,10 +561,7 @@
           } else toast(p.name + ' 网页侧已是新会话，但「共享上下文」已关闭，本轮不带历史', 'warn');
         }
         // Harness 首轮也静默：协议 JSON 不糊上屏，收敛后由 hxDrive 渲染思考/终答
-        if (quiet) hxQuiet.add(round.id + ':' + pid);
-        await runProvider(p, round, sendPayload, timeoutMs);
-        await afterSiteSend(pid);
-        if (quiet) { hxQuiet.delete(round.id + ':' + pid); if (round.replies[pid].status !== 'done') updateReplyCard(round, pid); }
+        await HxRunner.sendRound(round, p, sendPayload, timeoutMs, { quiet, after: () => afterSiteSend(pid) });
       };
     });
     // 非 Harness 轮：本地大脑显式参与聚合时，与站点并列回答（走 OpenAI 兼容后端，不经网页）
@@ -573,8 +570,8 @@
     else await Promise.all(jobs.map((j) => j()));
     // Harness 轮：回复完成后继续「命令 → 执行 → 回灌 → 终答」循环，期间保持发送锁
     if (round.hx) {
-      if (aiCfg) { const host = brainHost ? 'brain' : siteTargets[0]; if (host) await hxDrive(round, host); }
-      else await hxWait(round);
+      if (aiCfg) { const host = brainHost ? 'brain' : siteTargets[0]; if (host) await HxRunner.driveRound(round, host); }
+      else await HxRunner.wait(round);
     }
     sending = false;
     $('#sendBtn').disabled = false;
@@ -655,7 +652,7 @@
         round.hxCtx[pid] = String(round.prompt || '').length;
         round.replies[pid] = { status: 'done', text: '' };
         updateReplyCard(round, pid); persistHistory();
-        await hxDrive(round, pid);
+        await HxRunner.driveRound(round, pid);
         return;
       }
       await runBrainPlain(round, payload);
@@ -667,10 +664,8 @@
       round.hxCtx = round.hxCtx || {};
       round.hxCtx[pid] = payload.text.length;
     }
-    if (round.hx) hxQuiet.add(round.id + ':' + pid);
-    await runProvider(p, round, payload, parseInt($('#timeoutSel').value, 10) * 1000);
-    if (round.hx) { hxQuiet.delete(round.id + ':' + pid); if (round.replies[pid].status !== 'done') updateReplyCard(round, pid); }
-    if (round.hx) await hxDrive(round, pid);
+    await HxRunner.sendRound(round, p, payload, parseInt($('#timeoutSel').value, 10) * 1000, { quiet: !!round.hx });
+    if (round.hx) await HxRunner.driveRound(round, pid);
   }
 
   async function captureLatest(p) {
