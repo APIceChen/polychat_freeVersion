@@ -567,12 +567,43 @@
     if (/[：:，,、]$/.test(s)) return 'punct';
     const lines = s.split('\n').map((l) => l.trim()).filter(Boolean);
     const last = lines[lines.length - 1] || '';
+    const structured = /(^|\n)\s*(?:#{1,6}\s|```|\||>\s|[-*+]\s|\d+[.)、]\s)/.test(s);
+    const openTail = /(?:的|地|得|和|与|及|或|而|但|并|且|以及|或者|并且|但是|不过|然后|接着|同时|此外|另外|在|于|对|向|从|到|为|把|被|让|使|将|以|通过|使用|基于|根据|包括|包含|例如|比如|如|可|可以|能够|能|会|要|需要|需|应|应当|应该|是|有|没有|开始|继续|停止|尝试|准备|计划|考虑|发现|确认|判断|分析|说明|表示|认为|希望|想要|用于|属于|位于|来自|针对|对于|关于|围绕|按照|遵循|满足|达到|成为|作为|变成|持续)$/.test(last) ||
+      /\b(?:and|or|but|the|a|an|to|of|in|on|for|with|by|from|as|is|are|was|were|be|been|that|which|when|if|then|because|so|can|will|should|would|could)$/i.test(last);
     if (s.length >= 600 && last.length >= 10 &&
       !/[。！？!?…；;」』】）)"'`\]]$/.test(last) &&
       !/^(#{1,6}\s|\||```|>|[-*+]\s|\d+[.)、]\s)/.test(last) &&
       !/https?:\/\/\S+$/.test(last) &&
-      /[\u4e00-\u9fffA-Za-z0-9]$/.test(last)) return 'prose';
+      (openTail || !structured)) return 'prose';
     return '';
+  }
+  /* 截断续写：多Agent直连路径没有协议修复轮，检测到末尾未写完时补发一次续写请求并去重拼接。 */
+  function hxContinuationMsg(partial, kind) {
+    const tail = String(partial || '').replace(/\s+/g, ' ').trim().slice(-160);
+    const why = kind === 'prose' ? '末尾停在半句话' : kind === 'timeout' ? '上一条等待超时' : kind === 'incomplete' ? '上一条被标记为不完整' : '结构未闭合';
+    return '上一条回复在结尾处中断了（' + why + '）。\n' +
+      '请直接紧接着上文继续写剩余内容：不要重复已写部分，不要重新开头，不要解释，不要调用工具。\n' +
+      (tail ? '已写内容末尾：' + tail + '\n' : '') +
+      '请只输出续写部分。';
+  }
+  function hxJoinContinuation(head, tail) {
+    let a = String(head || '').trimEnd();
+    let b = String(tail || '').trim();
+    if (!a) return b;
+    if (!b) return a;
+    if (b.startsWith(a)) return b;
+    const lead = b.match(/^(?:好的[，,。！!]?\s*)?(?:我)?(?:直接)?(?:继续|接着)(?:写完|输出|补全|续写)(?:如下|剩余内容)?[：:]\s*/);
+    if (lead) b = b.slice(lead[0].length).trim();
+    if (!b) return a;
+    if (b.startsWith(a)) return b;
+    const max = Math.min(a.length, b.length, 800);
+    for (let n = max; n >= 12; n--) {
+      if (a.slice(-n) === b.slice(0, n)) { b = b.slice(n).replace(/^\s+/, ''); break; }
+    }
+    if (!b) return a;
+    const sep = a.endsWith('\n') || b.startsWith('\n') ? ''
+      : (/[。！？!?…；;：:）)」』】]$/.test(a) || /^(?:#{1,6}\s|[-*+]\s|\d+[.)、]\s|\|)/.test(b)) ? '\n' : '';
+    return a + sep + b;
   }
   function hxCutRepairMsg(goal, partial, kind) {
     const q = String(goal || '').trim();
@@ -591,6 +622,7 @@
       .replace(/你的\s*AI\s*助手[，,]?\s*助力每日工作学习/g, '')
       .replace(/json\s*复制\s*下载/gi, '')
       .replace(/^[ \t]*(?:已搜索|搜索|阅读|浏览|查阅)\s*\d+\s*个(?:关键词|网页|页面|篇|资料)(?:[，,、]\s*参考\s*\d+\s*篇(?:资料|网页))?/gm, '')
+      .replace(/^[ \t]*(?:已完成分析|分析完成)(?:[，,、\s]*(?:参考|阅读|搜索)了?\s*\d+\s*(?:篇|个)?(?:资料|网页|页面|来源))?[。.]?[ \t]*$/gm, '')
       .replace(/^[ \t]*免费[\s·•]{0,4}今天[\s]{0,4}\d{1,2}[:：]\d{2}.*$/gm, '')
       .replace(/免费[\s·•]{0,4}今天[\s]{0,4}\d{1,2}[:：]\d{2}/g, '')
       .replace(/[ \t]+\n/g, '\n')
@@ -619,7 +651,7 @@
     const s = String(text || '').trim();
     if (!s) return false;
     if (/"final"\s*:/.test(s) || /\|\s*-{3,}/.test(s) || /\[\[FINAL\]\]/.test(s)) return false;
-    const re = /已思考（用时|搜索到\s*\d+\s*个|浏览\s*\d+\s*个页面|正在搜索|搜索结果回来了|我将同时进行多项搜索/g;
+    const re = /已思考（用时|搜索到\s*\d+\s*个|浏览\s*\d+\s*个页面|正在搜索|搜索结果回来了|我将同时进行多项搜索|已完成分析(?:[，,、\s]*(?:参考|阅读|搜索)?了?\s*\d*\s*(?:篇|个)?(?:资料|网页|页面|来源)?)?/g;
     let last = null, m;
     while ((m = re.exec(s))) last = m;
     if (!last) return false;
@@ -707,7 +739,10 @@
     const body = hxCite(clean, info.links || []).trim();
     const think = String(info.think || '').trim();
     // 终答正文只放用户可见答案；站点思考过程单独进入 thinkText，避免聚合卡与站点最终答案错位
-    return { text: body, answer: body, think, jump: true };
+    let answer = body;
+    if (think && answer.includes(think)) answer = answer.replace(think, '').trim();
+    answer = answer.replace(/^(?:已思考(?:（用时[^）]*）|\([^)]*\))?|思考已完成|已完成思考)\s*\n?/, '').trim();
+    return { text: answer, answer, think, jump: true };
   }
   function hxRepairMsg(badText, imgs) {
     return '[[PROTOCOL-REPAIR]] 上一条不是可解析的工具决策。\n' +

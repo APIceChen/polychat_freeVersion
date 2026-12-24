@@ -339,16 +339,18 @@
           }
         }
         const idleReady = s.composerEmpty && s.sendState !== 'disabled';
+        const generatingVeto = !!s.generating;
         // 长文/结构未闭合时不按 1.5s 就收尾：给流式续写留出沉降时间，避免前端半截正文被当成完成
         const openText = !!(typeof hxCutKind === 'function' && hxCutKind(lastText));
-        const needStable = openText ? 10 : (String(lastText || '').length > 2600 ? 6 : 3);
+        const lenNow = String(lastText || '').length;
+        const needStable = openText ? 10 : (lenNow > 2600 ? 6 : (lenNow < 80 ? 5 : 3));
         // 完成：有新内容 + 文本连续稳定 + 无有效停止信号 + 空闲信号未否决
-        if (changed && lastText && !stopVeto && !idleVeto && !cursorVeto && stable >= needStable) {
+        if (changed && lastText && !stopVeto && !idleVeto && !cursorVeto && !generatingVeto && stable >= needStable) {
           await finishDone(lastText, 'dom_stable');
           return;
         }
-        // 兜底：停止按钮残留可见，但文本已长时间稳定且输入区空闲 → 视为完成
-        if (changed && lastText && stopVeto && !idleVeto && !cursorVeto && stable >= Math.max(8, needStable) && idleReady) {
+        // 兜底：停止按钮残留或思考容器未收起，但文本已长时间稳定且输入区空闲 → 视为完成
+        if (changed && lastText && (stopVeto || generatingVeto) && !idleVeto && !cursorVeto && stable >= Math.max(8, needStable) && idleReady) {
           await finishDone(lastText, 'stop');
           return;
         }

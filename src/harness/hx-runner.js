@@ -140,12 +140,13 @@ class HxRunner {
       if (!next) continue;
       if (next === text) same++; else { same = 0; text = next; }
       const open = hxStillWorking(text) || !!hxCutKind(text);
-      const need = (s.generating || open) ? 6 : 3;
-      if (same >= need) break;
+      const need = (s.generating || open || rep.complete === false || rep.cutKind) ? 6 : 3;
+      if (same >= need && !s.generating && !open) break;
+      if (same >= 12) break;
     }
     return text;
   }
-  async _runDirect(prompt, timeoutMs) {
+  async _runDirectOnce(prompt, timeoutMs) {
     const p = this.provider;
     const round = this._newRound(this._nextRoundId(), prompt);
     this._active(round);
@@ -162,15 +163,40 @@ class HxRunner {
       clean = await this._settleDirect(rep, clean);
       clean = this._clean(clean);
       if (!clean) throw new Error(p.name + ' 返回为空');
+      const cut = typeof hxCutKind === 'function' ? hxCutKind(clean) : '';
+      const timedOut = rep.finishSignal === 'timeout';
+      const sseCut = rep.source === 'sse' && rep.complete === false;
       clean = await this._present(clean);
       return {
         ok: true, status: 'done', text: clean, ms: Date.now() - t0,
         source: rep.source || 'dom', finishSignal: rep.finishSignal || '',
-        complete: rep.complete !== false, cutKind: rep.cutKind || ''
+        complete: !timedOut && !cut && !sseCut, cutKind: cut
       };
     } finally {
       this._inactive(round);
     }
+  }
+  async _runDirect(prompt, timeoutMs) {
+    const first = await this._runDirectOnce(prompt, timeoutMs);
+    if (!first || !first.ok || this._stopped() || !hxLiveSite(this.provider)) return first;
+    const why = first.cutKind || (first.complete === false ? 'incomplete' : '');
+    if (!why || !String(first.text || '').trim()) return first;
+    const next = await this._runDirectOnce(hxContinuationMsg(first.text, why), timeoutMs);
+    if (!next || !next.ok) return first;
+    const merged = hxJoinContinuation(first.text, next.text);
+    if (!merged || merged.length <= String(first.text || '').length) return first;
+    const cut = typeof hxCutKind === 'function' ? hxCutKind(merged) : '';
+    return {
+      ...next,
+      text: merged,
+      ms: (first.ms || 0) + (next.ms || 0),
+      source: next.source || first.source,
+      finishSignal: next.finishSignal || first.finishSignal,
+      complete: next.complete !== false && !cut,
+      cutKind: cut,
+      repairKind: why,
+      repairAdded: Math.max(0, merged.length - String(first.text || '').length)
+    };
   }
   async _runTools(prompt, timeoutMs, toolSteps) {
     const p = this.provider;

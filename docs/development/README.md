@@ -1,6 +1,6 @@
 # 开发指南
 
-[文档导航](../README.md) · [使用手册](../usage/README.md) · [测试分级](testing.md) · [维护模板](../maintenance.md) · [未发布改动](../releases/unreleased.md)
+[文档导航](../README.md) · [使用手册](../usage/README.md) · [UI 规范](ui-guidelines.md) · [测试分级](testing.md) · [维护模板](../maintenance.md) · [未发布改动](../releases/unreleased.md)
 
 适用基线：`0b9ad1b` 与本地工作区。下文的文件名相对源码根目录。先看 `package.json` 的 Node 要求、脚本与打包列表，再按[源码启动说明](../../README.md#启动方式源码与安装版分离)运行。开发档案会持久化，不是可随时清空的测试夹具。
 

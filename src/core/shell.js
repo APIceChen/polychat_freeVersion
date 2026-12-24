@@ -361,7 +361,7 @@
         { label: '断开连接', danger: true, fn: () => disconnect(p) }
       ]);
     });
-    $('#tabs').appendChild(tab);
+    ($('#siteTabs') || $('#tabs')).appendChild(tab);
   }
   /* ---------------- OpenCode 外部应用视图 ----------------
      只承载 OpenCode 自己的 Web UI；不跑站点适配器、不参与 joined 聚合。 */
@@ -447,7 +447,7 @@
   }
   tabsEl.addEventListener('scroll', updateTabScroll, { passive: true });
   window.addEventListener('resize', updateTabScroll);
-  new MutationObserver(updateTabScroll).observe(tabsEl, { childList: true });
+  new MutationObserver(updateTabScroll).observe(tabsEl, { childList: true, subtree: true });
   tabsEl.addEventListener('wheel', (e) => {
     if (tabsEl.scrollWidth <= tabsEl.clientWidth) return;
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); tabsEl.scrollLeft += e.deltaY; }

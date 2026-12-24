@@ -9,11 +9,165 @@
   const maState = {
     running: false, status: 'idle', goal: '', agents: [], maxTurns: 4, timeoutMs: 180000, newSession: true,
     tools: false, toolSteps: 2, flow: 'relay', orchestrator: '', parallel: false, elected: '',
-    turns: [], run: null, startedAt: 0, error: '', stopReason: ''
+    turns: [], run: null, startedAt: 0, error: '', stopReason: '', viewingId: '', pathOpen: false, pathCollapsed: false
   };
   let maStopFlag = false, maTick = null;
   const maActive = new Map();
   const maEmptyNode = $('#maEmpty');
+  const MA_HISTORY_MAX = 20;
+  let maHistory = (() => {
+    try {
+      const raw = store.get('maHistory', []);
+      return Array.isArray(raw) ? raw.filter((x) => x && x.id && Array.isArray(x.tasks)).slice(0, MA_HISTORY_MAX) : [];
+    } catch (_) { return []; }
+  })();
+
+  const maClip = (v, n) => String(v == null ? '' : v).slice(0, n);
+  function maSlimSteps(steps) {
+    return (steps || []).slice(0, 40).map((s) => {
+      if (!s || typeof s !== 'object') return null;
+      const o = { k: s.k, tool: s.tool, perm: s.perm, text: s.text != null ? maClip(s.text, 1200) : undefined };
+      if (s.args && typeof s.args === 'object') o.args = { path: s.args.path, content: s.args.content != null ? maClip(s.args.content, 1200) : undefined };
+      if (s.obs && typeof s.obs === 'object') o.obs = { ok: !!s.obs.ok, preview: maClip(s.obs.preview || s.obs.message || '', 1000), undoId: s.obs.undoId || '', error: maClip(s.obs.error || '', 300) };
+      return o;
+    }).filter(Boolean);
+  }
+  function maSlimHistoryRun(run, meta) {
+    const opts = run.options || {};
+    const m = meta || {};
+    return {
+      id: run.id, goal: run.goal || '', agents: (run.agents || []).slice(),
+      maxTurns: run.maxTurns || 4, timeoutMs: run.timeoutMs || 0, newSession: opts.newSession !== false,
+      status: run.status || 'done', createdAt: run.createdAt || 0, startedAt: run.startedAt || 0, endedAt: run.endedAt || Date.now(),
+      error: run.error || '', stopReason: run.stopReason || '',
+      flow: m.flow || run.flow || opts.flow || 'relay',
+      parallel: !!((m.parallel != null ? m.parallel : (run.parallel != null ? run.parallel : opts.parallel))),
+      tools: !!((m.tools != null ? m.tools : (run.tools != null ? run.tools : opts.tools))),
+      toolSteps: m.toolSteps || run.toolSteps || opts.toolSteps || 2,
+      orchestrator: m.orchestrator || run.orchestrator || opts.orchestrator || '',
+      elected: m.elected || run.elected || '',
+      tasks: (run.tasks || []).map((t) => ({
+        taskId: t.taskId, i: t.i || 0, pid: t.pid, name: t.name, hue: t.hue, role: t.role, kind: t.kind || 'turn',
+        final: !!t.final, status: t.status || 'done', text: maClip(t.text, 20000), ts: t.ts || 0,
+        ms: t.ms || 0, source: t.source || '', finishSignal: t.finishSignal || '', complete: t.complete !== false,
+        cutKind: t.cutKind || '', repairKind: t.repairKind || '', repairAdded: t.repairAdded || 0,
+        handoff: maClip(t.handoff || '', 1600),
+        artifacts: (t.artifacts || []).slice(), artifactRefs: (t.artifactRefs || []).slice(),
+        steps: maSlimSteps(t.steps), hints: t.hints || {}
+      })),
+      artifacts: (run.artifacts || []).map((a) => ({ id: a.id, ref: a.ref, version: a.version, producerTaskId: a.producerTaskId, producer: a.producer, status: a.status, basis: a.basis, createdAt: a.createdAt })),
+      events: (run.events || []).slice(-300).map((e) => ({ id: e.id, seq: e.seq, ts: e.ts, taskId: e.taskId, type: e.type, data: e.data || {} })),
+      taskSeq: run.taskSeq || 0, artifactSeq: run.artifactSeq || 0, eventSeq: run.eventSeq || 0
+    };
+  }
+  function maPushHistory(run) {
+    if (!run || !run.id) return;
+    const snap = maSlimHistoryRun(run, {
+      flow: maState.flow, parallel: maState.parallel, tools: maState.tools, toolSteps: maState.toolSteps,
+      elected: maState.elected, orchestrator: maState.orchestrator
+    });
+    if (!snap.goal && !snap.tasks.length) return;
+    maHistory = [snap].concat(maHistory.filter((x) => x && x.id !== snap.id)).slice(0, MA_HISTORY_MAX);
+    store.set('maHistory', maHistory);
+    maState.viewingId = snap.id;
+    maPaintHistory();
+  }
+  function maHistTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const p = (n) => String(n).padStart(2, '0');
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function maPaintHistory() {
+    const list = $('#maHistList');
+    if (!list) return;
+    const cnt = $('#maHistCount');
+    if (cnt) cnt.textContent = maHistory.length + ' 条';
+    const clr = $('#maHistClear');
+    if (clr) clr.disabled = !!maState.running || !maHistory.length;
+    if (!maHistory.length) {
+      list.innerHTML = '<div class="ma-hist-empty">暂无历史运行<br>完成、停止或失败的运行会保存在这里</div>';
+      return;
+    }
+    list.innerHTML = maHistory.map((item) => {
+      const st = item.status || 'done';
+      const pill = { done: 'ok', stopped: 'warn', failed: 'warn' }[st] || 'idle';
+      const flow = MA_FLOW_TEXT[item.flow || 'relay'] || (item.flow || 'relay');
+      const names = maNames(item.agents || []);
+      const n = (item.tasks || []).length;
+      return '<div class="ma-hist-item' + (maState.viewingId === item.id ? ' on' : '') + '" data-mahist="' + esc(item.id) + '" role="button" tabindex="0">' +
+        '<div class="ma-hist-top"><span class="pill ' + pill + '">' + esc(MA_STATUS_TEXT[st] || st) + '</span>' +
+        '<span class="ma-hist-time mono">' + esc(maHistTime(item.endedAt || item.createdAt)) + '</span>' +
+        '<button type="button" class="ma-hist-del" data-mahist-del="' + esc(item.id) + '" title="删除这条历史" aria-label="删除这条历史">×</button></div>' +
+        '<b>' + esc(item.goal || '未命名任务') + '</b>' +
+        '<span class="ma-hist-meta">' + esc(flow + ' · ' + names + ' · ' + n + ' 项') + '</span></div>';
+    }).join('');
+  }
+  function maSyncControls() {
+    const setVal = (id, v) => { const el = $('#' + id); if (el) el.value = String(v); };
+    const setChk = (id, v) => { const el = $('#' + id); if (el) el.checked = !!v; };
+    setVal('maMaxTurns', maState.maxTurns || 4);
+    setVal('maTimeout', Math.round((maState.timeoutMs || 180000) / 1000));
+    setVal('maToolSteps', maState.toolSteps || 2);
+    setChk('maNewSession', maState.newSession);
+    setChk('maTools', maState.tools);
+    setChk('maParallel', maState.parallel);
+  }
+  function maClearView() {
+    maState.turns = []; maState.run = null; maState.status = 'idle'; maState.error = ''; maState.goal = ''; maState.stopReason = '';
+    maState.elected = ''; maState.viewingId = ''; maState.pathOpen = false; maState.pathCollapsed = false;
+    if (maState.flow === 'manual' && maState.agents.indexOf(maState.orchestrator) < 0) maState.orchestrator = maState.agents[0] || '';
+    maPaintAgents();
+    maPaint();
+    maPaintHistory();
+  }
+  function maLoadHistory(id) {
+    if (maState.running) { toast('MultiAgent 正在运行，结束后再查看历史', 'warn'); return; }
+    const snap = maHistory.find((x) => x && x.id === id);
+    if (!snap) return;
+    const valid = new Set(PROVIDERS.filter((p) => !p.virtual).map((p) => p.id));
+    const opts = snap.options || {};
+    maState.viewingId = snap.id;
+    maState.goal = snap.goal || '';
+    maState.agents = (snap.agents || []).filter((pid) => valid.has(pid));
+    maState.maxTurns = snap.maxTurns || 4;
+    maState.timeoutMs = snap.timeoutMs || 180000;
+    maState.newSession = snap.newSession !== false;
+    maState.flow = snap.flow || opts.flow || 'relay';
+    maState.parallel = snap.parallel != null ? !!snap.parallel : !!opts.parallel;
+    maState.tools = snap.tools != null ? !!snap.tools : !!opts.tools;
+    maState.toolSteps = snap.toolSteps || opts.toolSteps || 2;
+    maState.orchestrator = snap.orchestrator || opts.orchestrator || '';
+    maState.elected = snap.elected || '';
+    maState.pathOpen = false; maState.pathCollapsed = false;
+    maState.status = snap.status === 'running' ? 'done' : (snap.status || 'done');
+    maState.stopReason = snap.stopReason || '';
+    maState.error = snap.error || '';
+    maState.run = snap;
+    maState.turns = snap.tasks || [];
+    maState.startedAt = snap.startedAt || snap.createdAt || Date.now();
+    const goalEl = $('#maGoal');
+    if (goalEl) goalEl.value = snap.goal || '';
+    maSyncControls();
+    maPaintAgents();
+    maPaint();
+    maPaintHistory();
+  }
+  function maDeleteHistory(id) {
+    if (maState.running) return;
+    maHistory = maHistory.filter((x) => x && x.id !== id);
+    store.set('maHistory', maHistory);
+    if (maState.viewingId === id) maClearView();
+    else maPaintHistory();
+  }
+  function maClearHistory() {
+    if (maState.running) return;
+    maHistory = [];
+    store.set('maHistory', maHistory);
+    if (maState.viewingId) maState.viewingId = '';
+    maPaintHistory();
+    toast('已清空 MultiAgent 运行历史', 'ok');
+  }
 
   function maStopError() { const e = new Error('STOPPED'); e.stopped = true; return e; }
   function maNames(ids) {
@@ -101,7 +255,7 @@
   }
   function maVotePrompt(goal, voterPid, proposals) {
     const p = maAgentOf(voterPid);
-    const parts = proposals.map((c) => '【方案 ' + c.proposalId + '】\n' + compressText(c.text || '', 1000, true)).join('\n\n');
+    const parts = proposals.map((c) => '【方案 ' + c.proposalId + '】\n' + compressText(c.text || '', 1800, true)).join('\n\n');
     return '[[POLYCHAT-MULTIAGENT]] v1\n' +
       '你是 PolyChat MultiAgent 推举阶段的投票成员：' + p.name + '。\n' +
       '任务目标：\n' + goal + '\n\n' +
@@ -131,7 +285,7 @@
     const o = maAgentOf(orchPid);
     const lines = specialists.map((id) => '- [' + id + '] ' + maAgentOf(id).name).join('\n');
     const propNote = proposals && proposals.length
-      ? '【候选方案摘要】\n' + proposals.map((c) => '- ' + c.name + '（' + c.proposalId + '）：' + compressText(c.text || '', 260, true)).join('\n') + '\n\n'
+      ? '【候选方案摘要】\n' + proposals.map((c) => '- ' + c.name + '（' + c.proposalId + '）：' + compressText(c.text || '', 500, true)).join('\n') + '\n\n'
       : '';
     return '[[POLYCHAT-MULTIAGENT]] v1\n' +
       '你是本次协作的 Orchestrator：' + o.name + '。\n' +
@@ -163,7 +317,7 @@
       '总目标：\n' + goal + '\n\n' +
       'Orchestrator：' + o.name + '\n' +
       '你的分工：\n' + assignment + '\n\n' +
-      '【Orchestrator 计划摘录】\n' + compressText(planText || '', 1100, true) + '\n\n' +
+      '【Orchestrator 计划摘录】\n' + compressText(planText || '', 2400, true) + '\n\n' +
       '请独立完成你的分工，不要等待其他 Specialist。\n' +
       '请按以下 Markdown 小节输出：\n## 结论\n## 产出 / 文件\n## 交接给 Orchestrator\n- 关键结论、产物与待整合事项\n## 阻塞 / 待确认\n';
   }
@@ -173,13 +327,13 @@
       const t = results[id] || {};
       const p = maAgentOf(id);
       const arts = (t.artifacts && t.artifacts.length) ? '\n产物：' + t.artifacts.join('、') : '';
-      const hand = t.handoff ? '\n交接：' + compressText(t.handoff, 500, true) : '';
-      return '【' + p.name + '】\n' + compressText(t.text || '', 1400, true) + hand + arts;
+      const hand = t.handoff ? '\n交接：' + compressText(t.handoff, 1000, true) : '';
+      return '【' + p.name + '】\n' + compressText(t.text || '', 4500, true) + hand + arts;
     }).join('\n\n');
     return '[[POLYCHAT-MULTIAGENT]] v1\n' +
       '你是本次协作的 Orchestrator：' + o.name + '。\n' +
       '任务目标：\n' + goal + '\n\n' +
-      '【总计划摘录】\n' + compressText(planText || '', 1000, true) + '\n\n' +
+      '【总计划摘录】\n' + compressText(planText || '', 2400, true) + '\n\n' +
       '【Specialist 结果】\n' + parts + '\n\n' +
       '请整合全部 Specialist 结果，给出最终交付（可执行方案 / 代码或文件清单 / 验证方式 / 遗留风险）。\n' +
       '请按以下 Markdown 小节输出：\n## 结论\n## 产出 / 文件\n## 验证方式\n## 遗留风险\n';
@@ -195,11 +349,11 @@
     const prev = prior.length ? prior[prior.length - 1] : null;
     const recap = prior.slice(0, -1).map((t, i) => {
       const src = t.handoff || t.text || '';
-      return '第 ' + (i + 1) + ' 轮 · ' + t.name + '（' + t.role + '）：' + compressText(src, 520, true);
+      return '第 ' + (i + 1) + ' 轮 · ' + t.name + '（' + t.role + '）：' + compressText(src, 900, true);
     }).join('\n');
     const latest = prev
-      ? '第 ' + prior.length + ' 轮 · ' + prev.name + '（' + prev.role + '）产出：\n' + compressText(prev.text || '', 1800, true) +
-        (prev.handoff ? '\n\n【上一轮交接给下一位】\n' + compressText(prev.handoff, 900, true) : '')
+      ? '第 ' + prior.length + ' 轮 · ' + prev.name + '（' + prev.role + '）产出：\n' + compressText(prev.text || '', 4000, true) +
+        (prev.handoff ? '\n\n【上一轮交接给下一位】\n' + compressText(prev.handoff, 1600, true) : '')
       : '（首轮，尚无接力记录）';
     const arts = [];
     prior.forEach((t) => (t.artifacts || []).forEach((a) => { if (arts.indexOf(a) < 0 && arts.length < 12) arts.push(a); }));
@@ -244,7 +398,53 @@
     if (typeof connect === 'function') connect(p);
     if (typeof switchTab === 'function') switchTab(pid);
   }
-  function maOnShow() { if (!maState.running) maPaintAgents(); }
+  let maLocateTimer = null;
+  function maLocateTask(idx) {
+    const tl = $('#maTimeline');
+    if (!tl || !(idx >= 0)) return false;
+    const card = tl.querySelector('.ag-step[data-ma-task="' + idx + '"]');
+    if (!card) return false;
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    card.classList.remove('ma-locate-hit');
+    void card.offsetWidth;
+    card.classList.add('ma-locate-hit');
+    clearTimeout(maLocateTimer);
+    maLocateTimer = setTimeout(() => card.classList.remove('ma-locate-hit'), 2200);
+    return true;
+  }
+  function maSyncPathStuck() {
+    const tl = $('#maTimeline');
+    if (!tl) return;
+    const p = tl.querySelector('.ma-path');
+    if (!p) return;
+    const sticky = !maState.pathOpen || !!maState.pathCollapsed;
+    let stuck = false;
+    if (sticky) {
+      const tr = tl.getBoundingClientRect();
+      const pr = p.getBoundingClientRect();
+      stuck = tl.scrollTop > 8 && pr.top <= tr.top + 1.5;
+    }
+    p.classList.toggle('stuck', stuck);
+  }
+  function maOpenTaskSite(pid) {
+    const p = PROVIDERS.find((x) => x.id === pid);
+    if (!p) return;
+    maOpenSite(pid);
+    toast('已跳转到 ' + p.name + ' 对话窗口', 'ok');
+  }
+  function maOnShow() { if (!maState.running) { maPaintAgents(); maPaintHistory(); } }
+  const MA_GUIDE_SAMPLE = '两位成员协作设计并实现一个带测试的 Node.js 命令行待办工具：先澄清需求与数据格式，再分工完成核心实现与测试，最后整合并给出运行方式。';
+  function maOpenHelp(section) {
+    const sc = $('#maHelpScrim');
+    if (!sc) return;
+    const key = section || 'members';
+    sc.hidden = false;
+    $$('#maHelpScrim [data-maguide]').forEach((el) => el.classList.toggle('on', el.dataset.maguide === key));
+    const card = sc.querySelector('.ma-guide-card.on');
+    if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'nearest' });
+  }
+  function maCloseHelp() { const sc = $('#maHelpScrim'); if (sc) sc.hidden = true; }
   function maPaintAgents() {
     const el = $('#maAgents');
     if (!el) return;
@@ -263,12 +463,6 @@
     }).join('');
     const cnt = $('#maCount');
     if (cnt) cnt.textContent = String(maState.agents.length);
-    const hint = $('#maRoleHint');
-    if (hint) {
-      if (maState.flow === 'manual') hint.textContent = '从「Orchestrator」中选择主持成员，其余已选成员自动成为 Specialist。';
-      else if (maState.flow === 'election') hint.textContent = maState.elected ? '推举完成：已选成员成为 Orchestrator，其余为 Specialist。' : '运行后先由所有成员提交方案并互相投票，推举一位 Orchestrator。';
-      else hint.textContent = '勾选未就绪站点会打开站点窗口以便登录；串行接力按站点顺序轮转。';
-    }
   }
   function maPaintFlow() {
     const flow = maState.flow || 'relay';
@@ -308,17 +502,16 @@
     if (pc) pc.disabled = dis || flow === 'relay';
     const mt = $('#maMaxTurns');
     if (mt) mt.disabled = dis || flow !== 'relay';
-    const fh = $('#maFlowHint');
-    if (fh) {
-      if (flow === 'relay') fh.textContent = '串行接力：成员轮流发言；最大轮次生效。';
-      else if (flow === 'manual') fh.textContent = maState.parallel ? '手动编排：Orchestrator 规划后，Specialist 并行执行分到的子任务。' : '手动编排：Orchestrator 规划后，Specialist 按顺序执行分到的子任务。';
-      else fh.textContent = maState.parallel ? '推举编排：先提案投票产生 Orchestrator，再由 Specialist 并行执行分工。' : '推举编排：先提案投票产生 Orchestrator，再由 Specialist 按顺序执行分工。';
-    }
-    const note = $('#maModeNote');
-    if (note) {
-      if (flow === 'relay') note.textContent = '串行执行：每轮把任务、共享接力记录与交接块交给下一位成员；最后一轮负责整合交付。开启本机工具后，成员轮内复用 Agent Harness 工具闸门。';
-      else if (flow === 'manual') note.textContent = '手动编排：指定一位 Orchestrator 负责规划与最终整合；其余成员作为 Specialist 按分工执行，可选择并行或串行。';
-      else note.textContent = '推举编排：所有成员先各自提交方案，再匿名投票选出 Orchestrator；当选者负责规划与整合，其余作为 Specialist 执行分工。';
+    const mtWrap = $('#maMaxTurnsWrap');
+    if (mtWrap) mtWrap.hidden = flow !== 'relay';
+    const paramRow = $('#maParamRow');
+    if (paramRow) paramRow.classList.toggle('single', flow !== 'relay');
+    const tsRow = $('#maToolStepsRow');
+    if (tsRow) tsRow.hidden = !maState.tools;
+    const guideNow = $('#maGuideFlowNow');
+    if (guideNow) {
+      const flowTxt = MA_FLOW_TEXT[flow] || flow;
+      guideNow.textContent = '当前选择：' + flowTxt + (flow === 'relay' ? ' · 最多 ' + maState.maxTurns + ' 轮' : (maState.parallel ? ' · Specialist 并行' : ' · Specialist 串行')) + (maState.tools ? ' · 工具 ' + maState.toolSteps + ' 步' : '');
     }
   }
   function maPaintMeta() {
@@ -366,9 +559,178 @@
     const waitGoal = $('#maWaitGoal');
     if (waitGoal) waitGoal.textContent = dis ? (maState.goal || '') : '';
     $('#maClear').disabled = dis;
+    const histClear = $('#maHistClear');
+    if (histClear) histClear.disabled = dis || !maHistory.length;
     ['maTimeout', 'maNewSession', 'maTools', 'maToolSteps'].forEach((id) => { const el = $('#' + id); if (el) el.disabled = dis; });
     $$('#maAgents input[data-ma]').forEach((el) => { el.disabled = dis; });
     maPaintFlow();
+  }
+  function maPathCapLabel(t) {
+    const src = String((t && t.source) || 'dom').toUpperCase();
+    const complete = !t || t.complete !== false;
+    const cut = (t && t.cutKind) || '';
+    const sig = (t && t.finishSignal) || '';
+    const leak = /^(?:已思考[（(]用时|思考已完成|已完成思考)/.test(String((t && t.text) || '').trim());
+    const repaired = (t && t.repairKind) || '';
+    let text = src;
+    if (!complete) text += ' · 不完整';
+    if (cut) text += ' · ' + cut;
+    if (repaired) text += ' · 已续写';
+    if (leak) text += ' · 含思考前缀';
+    return {
+      warn: !complete || !!cut || leak,
+      text,
+      title: '采集路径：' + src + (sig ? ' · 信号 ' + sig : '') + ' · ' + (complete ? '完整' : '未确认完整') + (cut ? ' · 截断类型 ' + cut : '') + (repaired ? ' · 已自动续写补全（+' + (Number(t.repairAdded) || 0) + ' 字，原 ' + repaired + '）' : '') + (leak ? ' · 正文以思考前缀开头' : '')
+    };
+  }
+  function maTaskCapHtml(t) {
+    const c = maPathCapLabel(t);
+    return '<span class="ma-cap' + (c.warn ? ' warn' : ' ok') + '" title="' + esc(c.title) + '">' + esc(c.text) + '</span>';
+  }
+  function maPathStages() {
+    const tasks = maState.turns || [];
+    const events = (maState.run && maState.run.events) || [];
+    const flow = maState.flow || 'relay';
+    const stages = [];
+    const add = (label, text, cls) => stages.push({ label, text: text || '', cls: cls || '' });
+    if (flow === 'election') {
+      const props = tasks.filter((t) => t.kind === 'proposal').length;
+      const votes = tasks.filter((t) => t.kind === 'vote').length;
+      if (props) add('提案', props + ' 份');
+      if (votes) add('匿名投票', votes + ' 票');
+      const elected = events.slice().reverse().find((e) => e.type === 'orchestrator.elected');
+      if (elected && elected.data && elected.data.winner) {
+        const counts = elected.data.counts || {};
+        const detail = Object.keys(counts).map((pid) => maNames([pid]) + ' ' + counts[pid]).join(' / ');
+        add('当选', maNames([elected.data.winner]) + (elected.data.tieBreak ? '（平分按方案篇幅裁决）' : '') + (detail ? ' · ' + detail : ''), 'key');
+      } else if (maState.elected) {
+        add('当选', maNames([maState.elected]), 'key');
+      }
+    } else if (flow === 'manual') {
+      if (maState.orchestrator) add('主持', maNames([maState.orchestrator]), 'key');
+    } else {
+      add('串行接力', '上限 ' + (maState.maxTurns || 4) + ' 轮');
+    }
+    const doneTurns = tasks.filter((t) => t.status === 'done').length;
+    if (tasks.length && flow === 'relay') add('轮次', doneTurns + '/' + (maState.maxTurns || tasks.length));
+    const plan = tasks.find((t) => t.kind === 'plan');
+    if (plan) {
+      const ready = events.find((e) => e.type === 'plan.ready');
+      const n = ready && ready.data && ready.data.assignments ? Object.keys(ready.data.assignments).length : 0;
+      add('规划', plan.status === 'done' ? (n ? '分工 ' + n + ' 项' : '完成') : (plan.status || '进行中'), plan.status === 'done' ? 'key' : '');
+    }
+    const specs = tasks.filter((t) => t.kind === 'specialist');
+    if (specs.length) {
+      const doneN = specs.filter((t) => t.status === 'done').length;
+      add('Specialist', (maState.parallel ? '并行' : '串行') + ' · ' + doneN + '/' + specs.length);
+    }
+    const integ = tasks.find((t) => t.kind === 'integrate') || tasks.slice().reverse().find((t) => t.final);
+    if (integ) {
+      const c = maPathCapLabel(integ);
+      add('整合交付', maNames([integ.pid]) + ' · ' + c.text, c.warn ? 'warn' : 'key');
+    }
+    const routeNext = events.filter((e) => e.type === 'route.next');
+    if (routeNext.length) add('模型路由', routeNext.map((e) => maNames([e.data && e.data.next])).join(' → '));
+    if (events.some((e) => e.type === 'route.done')) add('提前收尾', '模型 [[DONE]] 被采纳', 'key');
+    if (!maState.running && maState.stopReason) add('收尾原因', MA_STOP_TEXT[maState.stopReason] || maState.stopReason);
+    return stages;
+  }
+  function maPathEventText(e) {
+    const d = (e && e.data) || {};
+    switch (e && e.type) {
+      case 'run.start': return '目标：' + String(d.goal || '').slice(0, 80) + ' · 成员 ' + ((d.agents || []).length);
+      case 'task.start': return (d.name || d.pid || '') + ' · ' + (d.role || d.kind || '');
+      case 'task.done': return (d.taskId || '') + ' · ' + (d.source || 'dom') + ' · ' + (d.ms || 0) + 'ms';
+      case 'task.repaired': return (d.taskId || '') + ' 已自动续写补全 · +' + (d.repairAdded || 0) + ' 字 · ' + (d.repairKind || '');
+      case 'task.incomplete': return (d.taskId || '') + ' 输出可能不完整 · ' + (d.source || 'dom') + (d.cutKind ? ' · ' + d.cutKind : '');
+      case 'task.failed': case 'task.stopped': return (d.taskId || '') + ' · ' + (d.message || '');
+      case 'election.proposal': return (d.name || d.pid || '') + ' 提交 ' + (d.proposalId || '');
+      case 'election.vote': return (d.voter || '') + ' 投给 ' + (d.voteId || '无效');
+      case 'orchestrator.elected': return (d.winner || '') + ' 当选' + (d.tieBreak ? '（平分裁决）' : '') + ' · 票数 ' + JSON.stringify(d.counts || {});
+      case 'plan.ready': return (d.orchestrator || '') + ' 分工 ' + Object.keys(d.assignments || {}).length + ' 项';
+      case 'route.next': return '路由到下一位 ' + (d.next || '');
+      case 'route.done': return '模型提议 [[DONE]]，提前整合';
+      case 'run.done': case 'run.failed': case 'run.stopped': return (d.stopReason || e.type) + (d.error ? ' · ' + d.error : '');
+      default: return '';
+    }
+  }
+  function maPathProgress() {
+    const tasks = maState.turns || [];
+    const live = tasks.filter((t) => t && t.status === 'streaming');
+    if (live.length) {
+      const t0 = live[live.length - 1];
+      const same = tasks.filter((t) => t.kind === t0.kind);
+      const done = same.filter((t) => t.status === 'done').length;
+      const names = live.map((t) => t.name || t.pid).join(' + ');
+      const step = live.length > 1 ? ' ' + live.length + ' 项并行'
+        : (same.length > 1 ? ' ' + Math.min(same.length, done + 1) + '/' + same.length : '');
+      return { label: '当前阶段', text: (t0.role || t0.kind || '执行') + step + ' · ' + names };
+    }
+    if (maState.running) {
+      const stages = maPathStages();
+      const last = stages[stages.length - 1];
+      return { label: '当前阶段', text: last ? ((last.label || '') + (last.text ? ' · ' + last.text : '')) : '准备中' };
+    }
+    if (maState.status === 'failed' || maState.status === 'stopped') {
+      const why = maState.error || MA_STOP_TEXT[maState.stopReason] || '未完成';
+      return { label: maState.status === 'failed' ? '已失败' : '已停止', text: why };
+    }
+    const lastTask = tasks[tasks.length - 1];
+    if (lastTask) {
+      const c = maPathCapLabel(lastTask);
+      const fin = lastTask.kind === 'integrate' || lastTask.final;
+      return { label: fin ? '已完成' : '最后阶段', text: (lastTask.role || '执行') + ' · ' + (lastTask.name || lastTask.pid) + (fin ? ' · ' + c.text : '') };
+    }
+    return { label: '', text: '' };
+  }
+  function maPathHtml() {
+    if (!maState.turns.length && !maState.run) return '';
+    const tasks = maState.turns || [];
+    const events = (maState.run && maState.run.events) || [];
+    const stages = maPathStages();
+    const sse = tasks.filter((t) => t.source === 'sse').length;
+    const dom = tasks.filter((t) => !t.source || t.source === 'dom').length;
+    const warnN = tasks.filter((t) => t.complete === false || t.cutKind).length;
+    const fixN = tasks.filter((t) => t.repairKind).length;
+    const stagesHtml = stages.map((s) => '<span class="ma-path-step ' + esc(s.cls) + '"><b>' + esc(s.label) + '</b>' + (s.text ? esc(s.text) : '') + '</span>').join('<i class="ma-path-arrow">→</i>');
+    const capLine = '采集路径：SSE ' + sse + ' · DOM ' + dom + (warnN ? ' · 不完整 ' + warnN : '') + (fixN ? ' · 续写 ' + fixN : '');
+    const idIndex = {};
+    tasks.forEach((t, i) => { if (t.taskId) idIndex[t.taskId] = i; });
+    const taskRows = tasks.map((t, i) => {
+      const c = maPathCapLabel(t);
+      return '<div class="ma-path-row' + (c.warn ? ' warn' : '') + '" data-mapath-row="' + i + '" role="button" tabindex="0" title="定位到任务卡">' +
+        '<span class="mono">' + (i + 1) + '</span>' +
+        '<span class="ma-path-row-main"><b class="ma-path-row-name">' + esc(t.name) + ' · ' + esc(t.role || '') + '</b>' +
+        '<span class="ma-path-row-meta">' + esc(t.ms ? ((t.ms / 1000).toFixed(1) + 's') : '—') + ' · ' + esc(c.text) + ' · ' + esc(String((t.text || '').length) + ' 字') + '</span></span>' +
+        '<button type="button" class="ma-path-act" data-mapath-locate="' + i + '" title="定位任务卡" aria-label="定位到第 ' + (i + 1) + ' 项任务">定位</button>' +
+        '<button type="button" class="ma-path-act" data-mapath-open="' + esc(t.pid) + '" title="打开站点对话" aria-label="打开 ' + esc(t.name) + ' 对话">对话</button></div>';
+    }).join('');
+    const evRows = events.slice(-40).reverse().map((e) => {
+      const jump = e.data && e.data.taskId && idIndex[e.data.taskId] != null ? idIndex[e.data.taskId] : null;
+      return '<div class="ma-path-ev' + (jump != null ? ' jump' : '') + '"' + (jump != null ? ' data-mapath-jump="' + jump + '" role="button" tabindex="0" title="定位任务卡"' : '') + '>' +
+        '<span class="mono">#' + esc(e.seq || '') + '</span><span class="mono">' + esc(String(e.type || '')) + '</span><span>' + esc(maPathEventText(e)) + '</span></div>';
+    }).join('');
+    const collapsed = !!maState.pathCollapsed;
+    const open = !!maState.pathOpen && !collapsed;
+    const prog = collapsed ? maPathProgress() : null;
+    const capShort = 'SSE ' + sse + ' · DOM ' + dom + (warnN ? ' · 不完整 ' + warnN : '') + (fixN ? ' · 续写 ' + fixN : '');
+    const hasIcons = typeof isvg === 'function' && typeof ICONS !== 'undefined';
+    const collapseIcon = hasIcons ? isvg(collapsed ? ICONS.chevDown : ICONS.chevUp, 13) : (collapsed ? '⌄' : '⌃');
+    const detailIcon = hasIcons ? isvg(ICONS.list, 13) : '≡';
+    const btnCollapse = '<button type="button" class="ibtn ma-path-btn" data-mapathcollapse="1" data-tip="' + (collapsed ? '展开执行路径' : '收起为吸顶摘要') + '" aria-label="' + (collapsed ? '展开执行路径' : '收起执行路径面板') + '" aria-expanded="' + (!collapsed ? 'true' : 'false') + '">' + collapseIcon + '</button>';
+    const btnDetail = collapsed ? '' : '<button type="button" class="ibtn ma-path-btn" data-mapathtoggle="1" data-tip="' + (open ? '收起任务采集详情' : '展开任务采集详情') + '" aria-label="' + (open ? '收起任务采集详情' : '展开任务采集详情') + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + detailIcon + '</button>';
+    return '<div class="ma-path' + (open ? ' open' : '') + (collapsed ? ' collapsed' : '') + '">' +
+      '<div class="ma-path-head"><b>执行路径</b>' +
+      (collapsed && prog && prog.text
+        ? '<span class="ma-path-prog"><i>' + esc(prog.label) + '</i><span>' + esc(prog.text) + '</span></span><span class="ma-path-cap ma-path-cap-mini">' + esc(capShort) + '</span>'
+        : (!collapsed ? '<span class="ma-path-cap">' + esc(capLine) + '</span>' : '')) +
+      '<span class="flex-sp"></span>' + btnCollapse + btnDetail + '</div>' +
+      (collapsed ? '' : '<div class="ma-path-stages">' + (stagesHtml || '<span class="ma-path-idle">等待开始</span>') + '</div>') +
+      (open
+        ? '<div class="ma-path-detail"><div class="ma-path-sec"><h5>任务采集路径<span class="ma-path-hint">点击定位任务卡 · 对话打开站点</span></h5>' + (taskRows || '<span class="ma-path-idle">暂无任务</span>') + '</div>' +
+          '<div class="ma-path-sec"><h5>关键事件（最近 ' + Math.min(40, events.length) + ' 条）</h5>' + (evRows || '<span class="ma-path-idle">暂无事件</span>') + '</div></div>'
+        : '') +
+      '</div>';
   }
   function maPaint() {
     maPaintMeta();
@@ -385,18 +747,20 @@
     let h = '<div class="ag-goal-card"><span class="ag-goal-l">联合目标</span><b>' + esc(maState.goal) + '</b>' +
       '<span class="flex-sp"></span>' + (runMeta ? '<span class="ag-ms mono">' + runMeta + '</span>' : '') +
       '<span class="pill ' + stPill + '">' + (MA_STATUS_TEXT[maState.status] || maState.status) + '</span></div>';
+    h += maPathHtml();
     maState.turns.forEach((t, i) => {
       const stateCls = t.status === 'failed' || t.status === 'stopped' ? 'err' : t.final ? 'final' : '';
       const cls = stateCls + (t.kind && t.kind !== 'turn' ? ' k-' + t.kind : '');
       const badge = t.final && t.status === 'done' ? '<span class="pill ok">' + (String(t.role || '').includes('提前') ? '提前整合' : '最终交付') + '</span>' : '';
-      h += '<div class="ag-step ' + cls + '" style="--i:' + i + '">' +
+      h += '<div class="ag-step ' + cls + '" data-ma-task="' + i + '" data-ma-pid="' + esc(t.pid) + '" style="--i:' + i + '">' +
         '<div class="ag-step-head"><span class="ag-idx mono">' + (i + 1) + '</span>' +
         '<span class="ag-tool mono" style="color:' + (t.hue || 'var(--teal)') + '">' + esc(t.name) + '</span>' +
         '<span class="ag-kind">' + esc(t.role) + '</span><span class="flex-sp"></span>' +
+        '<button type="button" class="ibtn ma-task-open" data-ma-task-open="' + esc(t.pid) + '" data-tip="打开站点对话" aria-label="打开 ' + esc(t.name) + ' 对话">' + (typeof isvg === 'function' && typeof ICONS !== 'undefined' ? isvg(ICONS.external, 13) : '↗') + '</button>' +
         (t.status === 'streaming' ? '<span class="pill warn">生成中…</span>'
           : t.status === 'failed' ? '<span class="pill warn">失败</span>'
           : t.status === 'stopped' ? '<span class="pill idle">已停止</span>'
-          : badge + '<span class="ag-ms mono">' + ((t.ms || 0) / 1000).toFixed(1) + 's · ' + esc(t.source || 'dom') + '</span>') +
+          : badge + maTaskCapHtml(t) + '<span class="ag-ms mono">' + ((t.ms || 0) / 1000).toFixed(1) + 's</span>') +
         '</div>';
       const ss = (t.steps || []).filter((s) => s && (s.tool || ['error', 'cap', 'stop', 'plain'].indexOf(s.k) >= 0));
       if (ss.length) {
@@ -417,6 +781,8 @@
         h += '<div class="ag-final err">' + esc(t.text || t.status) + '</div>';
       } else {
         h += '<div class="ag-final rich">' + mdToHtml(t.text) + '</div>';
+        const capWarn = maPathCapLabel(t);
+        if (capWarn.warn) h += '<div class="ma-cap-warn">采集路径提示：' + esc(capWarn.title) + '。正文可能不完整或混入思考，请查看上方「执行路径」详情。</div>';
         const refs = (t.artifactRefs && t.artifactRefs.length) ? t.artifactRefs : (t.artifacts || []).map((ref) => ({ ref }));
         if (refs.length) h += '<div class="ma-artifacts">' + refs.map((a) => '<span class="ma-artifact mono">' + esc(a.ref || a) + (a.version ? ' · v' + a.version : '') + '</span>').join('') + '</div>';
         if (t.handoff) h += '<div class="ma-handoff"><b>' + (t.kind === 'specialist' ? '交接给 Orchestrator' : '交接给下一位') + '</b>' + esc(String(t.handoff).slice(0, 1200)) + '</div>';
@@ -425,6 +791,7 @@
     });
     tl.innerHTML = h;
     tl.scrollTop = tl.scrollHeight;
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(maSyncPathStuck);
   }
 
   async function maPrepareSite(pid, fresh) {
@@ -506,6 +873,7 @@
       if (!tally.winner) throw new Error('推举未产生有效 Orchestrator');
       maState.elected = tally.winner;
       maState.orchestrator = tally.winner;
+      if (maState.run) maState.run.elected = tally.winner;
       maModel.appendEvent(maState.run, 'orchestrator.elected', {
         winner: tally.winner, counts: tally.counts, tieBreak: tally.tieBreak,
         votes: ballots.map((b) => ({ voter: b.voter, voteId: b.voteId || '' }))
@@ -637,7 +1005,8 @@
     maState.tools = !!toolsOn; maState.toolSteps = toolSteps;
     maState.flow = flow; maState.parallel = parallel;
     maState.orchestrator = flow === 'manual' ? manualOrch : '';
-    maState.elected = ''; maState.stopReason = '';
+    maState.elected = ''; maState.stopReason = ''; maState.viewingId = '';
+    maState.pathOpen = false; maState.pathCollapsed = false;
     maState.run = maModel.createRun({
       goal, agents, maxTurns, timeoutMs,
       options: { newSession: fresh, tools: !!toolsOn, toolSteps, flow, parallel, orchestrator: maState.orchestrator }
@@ -703,6 +1072,7 @@
       if (!stopped) toast('MultiAgent 失败：' + maState.error, 'err');
     } finally {
       clearInterval(maTick); maTick = null; maState.running = false;
+      if (maState.run) maPushHistory(maState.run);
       maPaintAgents(); maPaint();
       if (maState.status === 'done') toast('MultiAgent 完成：' + maState.turns.length + ' 项任务', 'ok');
       else if (maState.status === 'stopped') toast('MultiAgent 已停止', 'warn');
@@ -721,6 +1091,7 @@
     maState.orchestrator = maState.agents[0] || '';
     maPaintAgents();
     maPaint();
+    maPaintHistory();
     $('#maAgents').addEventListener('click', (e) => {
       const ob = e.target.closest('[data-maopen]');
       if (!ob) return;
@@ -771,6 +1142,39 @@
     $('#maGoal').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runMulti(); } });
     $('#maStop').addEventListener('click', maStopNow);
     $('#maTimeline').addEventListener('click', (e) => {
+      const ob = e.target.closest('[data-ma-task-open], [data-mapath-open]');
+      if (ob) {
+        e.preventDefault();
+        maOpenTaskSite(ob.dataset.maTaskOpen || ob.dataset.mapathOpen || '');
+        return;
+      }
+      const loc = e.target.closest('[data-mapath-locate], [data-mapath-row], [data-mapath-jump]');
+      if (loc) {
+        e.preventDefault();
+        const raw = loc.dataset.mapathLocate != null ? loc.dataset.mapathLocate : (loc.dataset.mapathRow != null ? loc.dataset.mapathRow : loc.dataset.mapathJump);
+        maLocateTask(parseInt(raw, 10));
+        return;
+      }
+      const pc = e.target.closest('[data-mapathcollapse]');
+      if (pc) {
+        const tl = $('#maTimeline');
+        const top = tl ? tl.scrollTop : 0;
+        maState.pathCollapsed = !maState.pathCollapsed;
+        maPaint();
+        if (tl) tl.scrollTop = top;
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(maSyncPathStuck);
+        return;
+      }
+      const pt = e.target.closest('[data-mapathtoggle]');
+      if (pt) {
+        const tl = $('#maTimeline');
+        const top = tl ? tl.scrollTop : 0;
+        maState.pathOpen = !maState.pathOpen;
+        maPaint();
+        if (tl) tl.scrollTop = top;
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(maSyncPathStuck);
+        return;
+      }
       const pb = e.target.closest('[data-maperm]');
       if (!pb) return;
       const rid = pb.dataset.maRound || '';
@@ -780,12 +1184,49 @@
       const r = hxPermResolve.get(key);
       if (r) { hxPermResolve.delete(key); r(pb.dataset.maperm === 'yes'); }
     });
+    $('#maTimeline').addEventListener('scroll', maSyncPathStuck, { passive: true });
+    $('#maTimeline').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const loc = e.target.closest('[data-mapath-row], [data-mapath-jump]');
+      if (!loc || e.target.closest('button')) return;
+      e.preventDefault();
+      const raw = loc.dataset.mapathRow != null ? loc.dataset.mapathRow : loc.dataset.mapathJump;
+      maLocateTask(parseInt(raw, 10));
+    });
     $('#maClear').addEventListener('click', () => {
       if (maState.running) return;
-      maState.turns = []; maState.run = null; maState.status = 'idle'; maState.error = ''; maState.goal = ''; maState.stopReason = '';
-      maState.elected = '';
-      if (maState.flow === 'manual' && maState.agents.indexOf(maState.orchestrator) < 0) maState.orchestrator = maState.agents[0] || '';
-      maPaintAgents();
-      maPaint();
+      maClearView();
+    });
+    const histList = $('#maHistList');
+    if (histList) {
+      histList.addEventListener('click', (e) => {
+        const del = e.target.closest('[data-mahist-del]');
+        if (del) { e.stopPropagation(); maDeleteHistory(del.dataset.mahistDel); return; }
+        const item = e.target.closest('[data-mahist]');
+        if (item) maLoadHistory(item.dataset.mahist);
+      });
+      histList.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const item = e.target.closest('[data-mahist]');
+        if (!item || e.target.closest('[data-mahist-del]')) return;
+        e.preventDefault();
+        maLoadHistory(item.dataset.mahist);
+      });
+    }
+    const histClear = $('#maHistClear');
+    if (histClear) histClear.addEventListener('click', maClearHistory);
+    $$('[data-mahelp]').forEach((b) => b.addEventListener('click', () => maOpenHelp(b.dataset.mahelp)));
+    const helpClose = $('#maHelpClose');
+    if (helpClose) helpClose.addEventListener('click', maCloseHelp);
+    const helpOk = $('#maHelpOk');
+    if (helpOk) helpOk.addEventListener('click', maCloseHelp);
+    const helpScrim = $('#maHelpScrim');
+    if (helpScrim) helpScrim.addEventListener('click', (e) => { if (e.target === helpScrim) maCloseHelp(); });
+    const helpFill = $('#maHelpFill');
+    if (helpFill) helpFill.addEventListener('click', () => {
+      maCloseHelp();
+      const g = $('#maGoal');
+      if (g) { g.value = MA_GUIDE_SAMPLE; g.focus(); }
+      toast('已填入示例目标，可修改后运行', 'info');
     });
   })();

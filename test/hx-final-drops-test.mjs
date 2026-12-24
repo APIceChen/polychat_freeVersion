@@ -10,7 +10,7 @@ if (start < 0 || end < 0) {
   process.exit(1);
 }
 const { hxRepairPrior, hxFinalDropsAnswer } = new Function(src.slice(start, end) + '\nreturn { hxRepairPrior, hxFinalDropsAnswer };')();
-const { hxToolAttempt, hxCleanFinal, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking, hxFinalMarker, hxCutKind, hxCutRepairMsg } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxCleanFinal, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking, hxFinalMarker, hxCutKind, hxCutRepairMsg };')();
+const { hxToolAttempt, hxCleanFinal, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking, hxFinalMarker, hxCutKind, hxCutRepairMsg, hxContinuationMsg, hxJoinContinuation } = new Function(src.slice(toolAt, toolEnd) + '\nreturn { hxToolAttempt, hxCleanFinal, hxFormatMiss, hxReaskMsg, hxOnQuestion, hxStripWidget, hxSalvageFinal, hxDropPromptEcho, hxCite, hxStillWorking, hxFinalMarker, hxCutKind, hxCutRepairMsg, hxContinuationMsg, hxJoinContinuation };')();
 
 const long = '发布仓库只放安装包。源码在另一个仓库。'.repeat(8);
 let n = 0;
@@ -43,6 +43,9 @@ ok(hxFormatMiss('Mermaid 对比图代码\n预览\n查看代码', goal) === 'widg
 ok(hxReaskMsg(goal).includes(goal) && hxReaskMsg(goal).includes('请继续回答'), 'reask keeps the original question');
 ok(hxReaskMsg(goal, 'JEPA 不预测 token').includes('已有内容：JEPA 不预测 token'), 'reask carries what was already said');
 ok(hxStillWorking('已思考（用时 6 秒）搜索到 43 个网页'), 'searching text is not a finished answer');
+ok(hxStillWorking('已完成分析，参考了10篇资料'), 'analysis progress line is not a finished answer');
+const qwStripped = hxStripWidget('已完成分析，参考了10篇资料\n## 标题\n正文');
+ok(!qwStripped.includes('已完成分析') && qwStripped.includes('标题') && qwStripped.includes('正文'), 'analysis progress line is stripped from body');
 ok(!hxStillWorking('已思考（用时 2 秒）用户想知道 LLM 算不算 AGI 搜索到 27 个网页' + '这是已经写完的正文。'.repeat(20)), 'progress prefix plus substantial answer is not still-working');
 ok(!hxStillWorking('搜索到 3 个网页\n\n# 标题\n\n' + '完整回答内容。'.repeat(12)), 'progress then markdown answer is not still-working');
 ok(!hxStillWorking('已思考（用时 2 秒）搜索到 27 个网页\n[[FINAL]]\n完整正文'), 'FINAL marker inside text is not still-working');
@@ -93,6 +96,17 @@ ok(hxCutKind('{"thought":"x","final":"写到一半') === 'json', 'unclosed decis
 ok(hxCutKind('```js\nconst a = 1;') === 'fence', 'unclosed code fence is cut');
 ok(hxCutKind('正文写到一半：') === 'punct', 'trailing colon is cut');
 ok(hxCutKind('前文。\n' + '这是一段很长的正文内容用于验证半句截断。'.repeat(30) + '最后停在持续') === 'prose', 'long prose stopping mid-sentence is cut');
+ok(hxCutKind('## 结论\n' + '这是完整正文内容用于验证无标点结尾。'.repeat(30) + '\n可通过 mock 测试验证') === '', 'structured complete prose without final punctuation is not cut');
+ok(hxCutKind('这是长段纯文本内容用于验证无标点结尾。'.repeat(40) + '可通过 mock 测试验证') === 'prose', 'unstructured long prose without final punctuation is still suspect');
+ok(hxCutKind('前文。\n' + '这是一段很长的正文内容用于验证半句截断。'.repeat(30) + '需要补充的') === 'prose', 'unfinished suffix 的 is cut');
+ok(hxJoinContinuation('前文写到一半的', '后半段继续完成。\n## 产出\n- a.md').includes('前文写到一半的后半段继续完成。') && hxJoinContinuation('前文写到一半的', '后半段继续完成。\n## 产出\n- a.md').includes('a.md'), 'continuation appends tail');
+const contOverlap = hxJoinContinuation('abcdefghijklmnopqrstuvwxyz', 'klmnopqrstuvwxyz后续内容');
+ok(contOverlap === 'abcdefghijklmnopqrstuvwxyz后续内容', 'continuation overlap is removed');
+const contRestart = hxJoinContinuation('开头内容。\n结尾内容。', '开头内容。\n结尾内容。\n新增尾部。');
+ok(contRestart === '开头内容。\n结尾内容。\n新增尾部。', 'restarted full answer replaces partial');
+const contLead = hxJoinContinuation('第一段。', '好的，我继续写完如下：\n第二段。');
+ok(contLead === '第一段。\n第二段。', 'continuation lead-in is stripped: ' + JSON.stringify(contLead));
+ok(hxContinuationMsg('前半段', 'prose').includes('不要重复已写部分') && hxContinuationMsg('前半段', 'prose').includes('请只输出续写部分'), 'continuation message asks for tail only');
 ok(hxCutKind('# 标题\n完整正文。') === '', 'complete markdown is not cut');
 ok(hxCutKind('| A | B |\n| --- | --- |\n| 1 | 2 |') === '', 'complete pipe table is not cut');
 ok(hxCutRepairMsg('问题', '写到一半', 'prose').includes('直接写 Markdown 正文') && hxCutRepairMsg('问题', '写到一半', 'prose').includes('不要套进 JSON') && !hxCutRepairMsg('问题', '写到一半', 'prose').includes('[[FINAL]]'), 'cut repair asks for complete plain markdown without marker hints');

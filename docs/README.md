@@ -5,7 +5,8 @@
 | 要做什么 | 从哪里开始 |
 | --- | --- |
 | 第一次使用、连接模型、管理记忆 | [使用手册](usage/README.md) → [聚合对话](usage/01-polychat.md#基本使用) · [本地模型](usage/04-local-models.md) · [记忆库](usage/06-memory.md) |
-| 理解实现、排错、跑回归 | [开发指南](development/README.md) → [接口契约](development/integrate-openai-endpoint.md) · [大脑与工具](development/harness-brain-backend.md) · [治理](development/governance-panel.md) · [测试分级](development/testing.md) |
+| 理解实现、排错、跑回归 | [开发指南](development/README.md) → [UI 规范](development/ui-guidelines.md) · [接口契约](development/integrate-openai-endpoint.md) · [大脑与工具](development/harness-brain-backend.md) · [治理](development/governance-panel.md) · [测试分级](development/testing.md) |
+| 新增或修改界面 | [Electron UI 开发规范](development/ui-guidelines.md) → [开发指南](development/README.md) · [测试分级](development/testing.md) |
 | 判断某项功能是否已发布 | [全版本 Changelog](../CHANGELOG.md) → [Unreleased](releases/unreleased.md) · [1.0.2](releases/1.0.2.md) · [1.0.1](releases/1.0.1.md) · [1.0.0](releases/1.0.0.md) |
 | 新增页面、查旧资料 | [维护规范与模板](maintenance.md) · [历史与本地资料清单](#历史与本地资料清单) |
 

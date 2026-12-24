@@ -22,6 +22,7 @@ class QianwenAdapter extends SiteAdapter {
       // 发送按钮=button[aria-label="发送消息"]（类名不含 send）；合成 Enter 被编辑器忽略 → enterToSend=false 直点按钮。
       send: ['button[aria-label="发送消息"]', 'button[aria-label*="发送"]', '[class*="sendBtn"]', '[class*="send-btn"]', 'button[class*="send"]'],
       stop: ['button[aria-label*="停止"]', '[class*="stop"]', '[class*="pause"]'],
+      thinking: ['[class*="think" i]', '[class*="reasoning" i]', '[class*="thought" i]'],
       response: ['[class*="answerItem"] [class*="markdown"]', '[class*="answer"] [class*="markdown"]', '.tongyi-markdown', '[class*="markdown"]'],
       enterToSend: false
     };

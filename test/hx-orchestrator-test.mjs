@@ -36,6 +36,36 @@ await test('runTask 统一创建、提交 Task 并返回解析结果', async () 
   eq(run.artifacts.length, 1);
 });
 
+await test('runTask 记录不完整输出并追加 task.incomplete 事件', async () => {
+  const run = MAState.createRun({ goal: '截断监测', agents: ['demo'], maxTurns: 2, timeoutMs: 1000, options: {} });
+  const orch = new HxOrchestrator(baseOpts(run, {
+    taskRunner: async () => ({
+      ok: true, text: '半截正文', handoff: '', artifacts: [], hints: {},
+      source: 'dom', finishSignal: 'dom_stable', complete: false, cutKind: 'prose'
+    })
+  }));
+  const out = await orch.runTask('demo', '执行', 1000, {});
+  eq(out.task.complete, false);
+  eq(out.task.cutKind, 'prose');
+  ok(run.events.some((e) => e.type === 'task.incomplete' && e.data && e.data.taskId === out.task.taskId && e.data.cutKind === 'prose'), 'expected task.incomplete event');
+});
+
+await test('runTask 记录续写补全并追加 task.repaired 事件', async () => {
+  const run = MAState.createRun({ goal: '截断续写', agents: ['demo'], maxTurns: 2, timeoutMs: 1000, options: {} });
+  const orch = new HxOrchestrator(baseOpts(run, {
+    taskRunner: async () => ({
+      ok: true, text: '完整正文含续写', handoff: '交接', artifacts: [], hints: {},
+      source: 'dom', finishSignal: 'dom_stable', complete: true, cutKind: '', repairKind: 'prose', repairAdded: 12
+    })
+  }));
+  const out = await orch.runTask('demo', '执行', 1000, {});
+  eq(out.task.complete, true);
+  eq(out.task.repairKind, 'prose');
+  eq(out.task.repairAdded, 12);
+  ok(run.events.some((e) => e.type === 'task.repaired' && e.data && e.data.taskId === out.task.taskId && e.data.repairKind === 'prose' && e.data.repairAdded === 12), 'expected task.repaired event');
+  ok(!run.events.some((e) => e.type === 'task.incomplete'), 'repaired task should not emit task.incomplete');
+});
+
 await test('run() 写入 runFlow 返回的 stopReason', async () => {
   class FlowOrch extends HxOrchestrator {
     async runFlow() { return 'integrated'; }

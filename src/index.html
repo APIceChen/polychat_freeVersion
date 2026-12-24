@@ -73,6 +73,7 @@
     <svg viewBox="0 0 16 16" width="14" height="14"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
   <nav class="tabs" id="tabs">
+    <div class="feature-tabs" id="featureTabs" role="tablist" aria-label="功能页面">
     <button class="tab active" data-tab="aggregate">
       <svg viewBox="0 0 16 16" width="13" height="13"><path d="M2 3h12M2 8h12M2 13h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
       聚合对话
@@ -91,7 +92,8 @@
     <button class="tab tab-opencode" data-tab="opencode" title="OpenCode 工作台：外部本地应用，请先启动 opencode web">
       <span class="tdot" style="--hue:200"></span>OpenCode
     </button>
-    <!-- 站点 tab 动态生成 -->
+    </div>
+    <div class="site-tabs" id="siteTabs" role="tablist" aria-label="站点标签"></div>
   </nav>
   <button class="tab-scroll" id="tabScrollR" title="向右滚动标签" aria-label="向右滚动标签">
     <svg viewBox="0 0 16 16" width="14" height="14"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -99,6 +101,11 @@
 </div>
 
 <div class="layout">
+  <!-- ============ 主区：聚合 + 站点窗口 ============ -->
+  <main class="main">
+    <section class="stage">
+      <!-- 聚合视图 -->
+      <div class="view aggregate-view active" id="aggregateView">
   <!-- ============ 左侧会话栏：多会话历史常驻，链接窗口收进二级页 ============ -->
   <aside class="sidebar">
     <div class="side-head">
@@ -145,57 +152,7 @@
     </div>
   </aside>
 
-  <!-- 会话关联：与左侧会话同级的内嵌面板，不遮挡主区；可拖宽 / 关闭 -->
-  <aside class="bind-dock" id="bindScrim" hidden aria-label="会话关联面板">
-    <header class="bind-dock-head">
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M8 12 12 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M9.5 6 11.4 4.1a3 3 0 0 1 4.2 4.2L13.7 10.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M10.5 14 8.6 15.9a3 3 0 0 1-4.2-4.2L6.3 9.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-      <div class="bind-dock-title"><b>会话关联</b><span>本地会话 ↔ 网页侧会话 · 每站可多条，首条默认</span></div>
-      <button class="bind-dock-close" id="bindClose" title="关闭关联面板（Esc）" aria-label="关闭">
-        <svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      </button>
-    </header>
-    <div class="bind-dock-top">
-      <label class="bind-dock-sess">本地会话
-        <select id="bindSession"></select>
-      </label>
-      <div class="bind-idrow">
-        <span>会话 ID</span>
-        <code class="mono" id="bindSid">—</code>
-        <button class="btn ghost small" id="bindSidCopy" title="复制本地会话 ID">复制</button>
-      </div>
-    </div>
-    <div class="bind-providers" id="bindProviders" aria-label="选择站点"></div>
-    <div class="bind-dock-body">
-      <section class="bind-sec">
-        <h4>当前窗口 <button class="btn ghost small" id="bindAllBtn" title="把已连接站点的当前会话一次性关联到本会话">关联全部已连站点</button></h4>
-        <div class="bind-cur" id="bindCurInfo"></div>
-        <button class="pbtn bind-cur-btn" id="bindCurBtn">关联当前窗口会话</button>
-      </section>
-      <section class="bind-sec">
-        <h4>已关联 <span class="rail-count" id="bindCount"></span></h4>
-        <div class="bind-list" id="bindList"></div>
-      </section>
-      <section class="bind-sec">
-        <h4>站点历史 <span class="rail-sub">自动读取</span> <button class="btn ghost small" id="bindHistBtn" title="重新只读枚举站点侧栏的会话列表">重新读取</button></h4>
-        <input class="mem-search" id="bindHistSearch" placeholder="搜索历史会话标题 / ID…">
-        <div class="bind-hist-list" id="bindHistList"></div>
-      </section>
-      <p class="relay-note">「打开」导航到该会话；「抓取」经接力页抓取回复；首条为默认关联。解绑可撤销。</p>
-    </div>
-    <div class="bind-dock-foot bind-manual">
-      <input id="bindManual" placeholder="手动粘贴网页侧会话链接或会话 ID…">
-      <button class="btn ghost small bind-wide" id="bindManualBtn">手动关联</button>
-    </div>
-    </aside>
-  <button class="bind-edge" id="bindEdge" type="button" title="展开会话关联" aria-label="展开会话关联" aria-expanded="false">
-    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  </button>
-
-  <!-- ============ 主区：聚合 + 站点窗口 ============ -->
-  <main class="main">
-    <section class="stage">
-      <!-- 聚合视图 -->
-      <div class="view aggregate-view active" id="aggregateView">
+        <div class="agg-column">
         <div class="agg-body">
         <div class="thread" id="thread">
           <div class="hero" id="hero">
@@ -286,6 +243,54 @@
           <input type="file" id="fileInput" multiple hidden
                  accept="image/*,.txt,.md,.markdown,.json,.csv,.log,.js,.ts,.py,.java,.c,.cpp,.html,.css,.xml,.yaml,.yml,.pdf,.docx,.xlsx">
         </div>
+        </div>
+
+  <!-- 会话关联：与左侧会话同级的内嵌面板，不遮挡主区；可拖宽 / 关闭 -->
+  <aside class="bind-dock" id="bindScrim" hidden aria-label="会话关联面板">
+    <header class="bind-dock-head">
+      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M8 12 12 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M9.5 6 11.4 4.1a3 3 0 0 1 4.2 4.2L13.7 10.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M10.5 14 8.6 15.9a3 3 0 0 1-4.2-4.2L6.3 9.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      <div class="bind-dock-title"><b>会话关联</b><span>本地会话 ↔ 网页侧会话 · 每站可多条，首条默认</span></div>
+      <button class="bind-dock-close" id="bindClose" title="关闭关联面板（Esc）" aria-label="关闭">
+        <svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </header>
+    <div class="bind-dock-top">
+      <label class="bind-dock-sess">本地会话
+        <select id="bindSession"></select>
+      </label>
+      <div class="bind-idrow">
+        <span>会话 ID</span>
+        <code class="mono" id="bindSid">—</code>
+        <button class="btn ghost small" id="bindSidCopy" title="复制本地会话 ID">复制</button>
+      </div>
+    </div>
+    <div class="bind-providers" id="bindProviders" aria-label="选择站点"></div>
+    <div class="bind-dock-body">
+      <section class="bind-sec">
+        <h4>当前窗口 <button class="btn ghost small" id="bindAllBtn" title="把已连接站点的当前会话一次性关联到本会话">关联全部已连站点</button></h4>
+        <div class="bind-cur" id="bindCurInfo"></div>
+        <button class="pbtn bind-cur-btn" id="bindCurBtn">关联当前窗口会话</button>
+      </section>
+      <section class="bind-sec">
+        <h4>已关联 <span class="rail-count" id="bindCount"></span></h4>
+        <div class="bind-list" id="bindList"></div>
+      </section>
+      <section class="bind-sec">
+        <h4>站点历史 <span class="rail-sub">自动读取</span> <button class="btn ghost small" id="bindHistBtn" title="重新只读枚举站点侧栏的会话列表">重新读取</button></h4>
+        <input class="mem-search" id="bindHistSearch" placeholder="搜索历史会话标题 / ID…">
+        <div class="bind-hist-list" id="bindHistList"></div>
+      </section>
+      <p class="relay-note">「打开」导航到该会话；「抓取」经接力页抓取回复；首条为默认关联。解绑可撤销。</p>
+    </div>
+    <div class="bind-dock-foot bind-manual">
+      <input id="bindManual" placeholder="手动粘贴网页侧会话链接或会话 ID…">
+      <button class="btn ghost small bind-wide" id="bindManualBtn">手动关联</button>
+    </div>
+    </aside>
+  <button class="bind-edge" id="bindEdge" type="button" title="展开会话关联" aria-label="展开会话关联" aria-expanded="false">
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+
       </div>
 
       <!-- Agent 工作台：Harness 循环（感知 + 工具 + 过程控制） -->
@@ -385,18 +390,33 @@
 
       <!-- MultiAgent：多个独立网页 AI 协作、共享中间信息 -->
       <div class="view agent-view multi-view" id="multiView">
-        <aside class="agent-rail ma-rail">
-          <section class="rail-sec ma-rail-sec">
+        <aside class="ma-history" id="maHistoryPane" aria-label="MultiAgent 运行历史">
+          <div class="side-head">
+            <h2>运行历史</h2>
+            <span class="side-sub" id="maHistCount">0 条</span>
+          </div>
+          <div class="ma-hist-list" id="maHistList"></div>
+          <div class="ma-hist-foot">
+            <button type="button" class="btn ghost small" id="maHistClear" title="清空全部 MultiAgent 运行历史（不影响当前时间线）">清空历史</button>
+          </div>
+        </aside>
+        <aside class="agent-rail ma-rail" aria-label="MultiAgent 配置">
+          <section class="rail-sec ma-rail-sec ma-members ma-rail-block" data-mablock="members">
             <div class="ma-rail-head">
               <h4>成员与角色</h4>
               <span class="rail-count" id="maCount">0</span>
+              <span class="flex-sp"></span>
+              <button type="button" class="ibtn ma-help-btn" data-mahelp="members" data-tip="成员与角色：勾选成员、查看角色与登录提示" aria-label="查看成员与角色说明"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.2"/><path d="M7.2 7.1a1.9 1.9 0 0 1 3.7.6c0 1.3-1.9 1.5-1.9 2.8"/><circle cx="9" cy="12.7" r=".8" fill="currentColor" stroke="none"/></svg></button>
             </div>
             <div class="relay-targets ma-agents" id="maAgents"></div>
-            <p class="ma-hint" id="maRoleHint">勾选站点后，可在手动编排中指定一位 Orchestrator。</p>
           </section>
 
-          <section class="rail-sec ma-rail-sec">
-            <h4>协作方式</h4>
+          <section class="rail-sec ma-rail-sec ma-rail-block" data-mablock="flow">
+            <div class="ma-rail-head">
+              <h4>协作方式</h4>
+              <span class="flex-sp"></span>
+              <button type="button" class="ibtn ma-help-btn" data-mahelp="flow" data-tip="协作方式：串行接力 / 手动编排 / 推举编排说明" aria-label="查看协作方式说明"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.2"/><path d="M7.2 7.1a1.9 1.9 0 0 1 3.7.6c0 1.3-1.9 1.5-1.9 2.8"/><circle cx="9" cy="12.7" r=".8" fill="currentColor" stroke="none"/></svg></button>
+            </div>
             <div class="ma-flow" id="maFlow" role="group" aria-label="协作流程">
               <button type="button" class="ibtn ma-flow-btn on" data-maflow="relay" data-tip="串行接力：成员按站点顺序轮流发言，受最大轮次限制" aria-label="串行接力" aria-pressed="true"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h5.2"/><path d="m6.2 3.5 2 2-2 2"/><path d="M15 12.5H9.8"/><path d="m11.8 10.5-2 2 2 2"/></svg></button>
               <button type="button" class="ibtn ma-flow-btn" data-maflow="manual" data-tip="手动编排：指定 Orchestrator 规划与整合，其余成员作为 Specialist 执行" aria-label="手动编排" aria-pressed="false"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="5.6" r="2.2"/><path d="M4.2 15c.4-2.6 2.2-4.1 4.8-4.1s4.4 1.5 4.8 4.1"/></svg></button>
@@ -408,13 +428,16 @@
             <label class="switch rail-sw ma-parallel-sw" id="maParallelWrap" data-tip="手动/推举编排下，Specialist 分别处理分到的子任务后同时执行；同一站点仍保持单并发">
               <input type="checkbox" id="maParallel"><i></i><span>Specialist 并行执行</span>
             </label>
-            <p class="ma-hint" id="maFlowHint">串行接力：成员轮流发言；轮数上限见下。</p>
           </section>
 
-          <section class="rail-sec ma-rail-sec">
-            <h4>运行参数</h4>
-            <div class="rail-grid">
-              <label class="rail-l">最大轮次
+          <section class="rail-sec ma-rail-sec ma-rail-block" data-mablock="params">
+            <div class="ma-rail-head">
+              <h4>运行参数</h4>
+              <span class="flex-sp"></span>
+              <button type="button" class="ibtn ma-help-btn" data-mahelp="params" data-tip="运行参数：轮次、超时、新会话与工具批准" aria-label="查看运行参数说明"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.2"/><path d="M7.2 7.1a1.9 1.9 0 0 1 3.7.6c0 1.3-1.9 1.5-1.9 2.8"/><circle cx="9" cy="12.7" r=".8" fill="currentColor" stroke="none"/></svg></button>
+            </div>
+            <div class="rail-grid" id="maParamRow">
+              <label class="rail-l" id="maMaxTurnsWrap">最大轮次
                 <select id="maMaxTurns"><option value="2">2 轮</option><option value="4" selected>4 轮</option><option value="6">6 轮</option><option value="8">8 轮</option></select>
               </label>
               <label class="rail-l">单步超时
@@ -423,19 +446,18 @@
             </div>
             <label class="switch rail-sw"><input type="checkbox" id="maNewSession" checked><i></i><span>开始时各站开启新对话</span></label>
             <label class="switch rail-sw" title="开启后每位成员轮内走统一 Harness：只读工具自动执行，写入/非只读执行需在时间线内批准"><input type="checkbox" id="maTools"><i></i><span>允许成员调用本机工具</span></label>
-            <div class="rail-grid">
+            <div class="rail-grid single" id="maToolStepsRow">
               <label class="rail-l">每轮工具步数
                 <select id="maToolSteps"><option value="2" selected>2 步</option><option value="4">4 步</option></select>
               </label>
             </div>
           </section>
 
-          <div class="ma-rail-actions">
+          <div class="ma-rail-actions ma-rail-block" data-mablock="foot">
             <button type="button" class="ibtn" id="maClear" data-tip="清空本次运行记录与时间线" aria-label="清空本次运行记录"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 5.5h11"/><path d="M6 5.5V4.2a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1.3"/><path d="M4.8 5.5l.7 8.3a1.5 1.5 0 0 0 1.5 1.4h4a1.5 1.5 0 0 0 1.5-1.4l.7-8.3"/><path d="M7.5 8.3v4.2M10.5 8.3v4.2"/></svg></button>
             <span class="flex-sp"></span>
-            <span class="ma-rail-note">运行 / 停止在输入框右侧</span>
+            <button type="button" class="ibtn ma-help-btn" id="maGuideOpen" data-mahelp="run" data-tip="使用引导：四步完成协作并可填入示例目标" aria-label="打开 MultiAgent 使用引导"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.2"/><path d="M7.2 7.1a1.9 1.9 0 0 1 3.7.6c0 1.3-1.9 1.5-1.9 2.8"/><circle cx="9" cy="12.7" r=".8" fill="currentColor" stroke="none"/></svg></button>
           </div>
-          <p class="ma-note" id="maModeNote">串行执行：每轮把任务、共享接力记录与交接块交给下一位成员；最后一轮负责整合交付。开启本机工具后，成员轮内复用 Agent Harness 工具闸门。</p>
         </aside>
         <div class="agent-main">
           <div class="agent-status">
@@ -566,6 +588,47 @@
       <span class="flex-sp"></span>
       <button class="btn ghost small" id="clearCancel">取消</button>
       <button class="btn primary small" id="clearConfirm">清空</button>
+    </div>
+  </div>
+</div>
+
+<!-- MultiAgent 使用引导二级页：配置项说明 + 按分区定位 + 示例目标 -->
+<div class="modal-scrim" id="maHelpScrim" hidden>
+  <div class="tuner ma-help-modal" role="dialog" aria-modal="true" aria-labelledby="maHelpTitle">
+    <div class="ma-help-head">
+      <div>
+        <h3 id="maHelpTitle">MultiAgent 使用引导</h3>
+        <p class="tuner-sub">四步完成一次协作：选成员 → 选方式 → 调参数 → 运行并查看执行路径。</p>
+      </div>
+      <button type="button" class="acct-x" id="maHelpClose" data-tip="关闭（Esc）" aria-label="关闭使用引导">✕</button>
+    </div>
+    <div class="ma-guide-flow" aria-label="使用步骤">
+      <span data-maguide="members"><b>1</b>选成员</span><i>→</i>
+      <span data-maguide="flow"><b>2</b>选方式</span><i>→</i>
+      <span data-maguide="params"><b>3</b>调参数</span><i>→</i>
+      <span data-maguide="run"><b>4</b>运行</span>
+    </div>
+    <div class="ma-guide-card" data-maguide="members">
+      <b><span>1</span>成员与角色</b>
+      <p>勾选至少两个站点参与协作；勾选未就绪站点会自动打开站点窗口以便登录。串行接力按站点顺序轮转；手动编排从「Orchestrator」选择主持成员；推举编排在运行后由全体成员提案并匿名投票产生 Orchestrator，其余已选成员自动成为 Specialist。</p>
+    </div>
+    <div class="ma-guide-card" data-maguide="flow">
+      <b><span>2</span>协作方式</b>
+      <p><strong>串行接力</strong>：成员轮流发言，每轮把任务、共享接力记录与交接块交给下一位，最后一轮整合交付。<br><strong>手动编排</strong>：Orchestrator 先规划分工，Specialist 执行后由 Orchestrator 整合。<br><strong>推举编排</strong>：全员先提交方案并匿名投票选出 Orchestrator，再进入规划、执行与整合；手动/推举下可开启「Specialist 并行执行」，同一站点仍保持单并发。</p>
+      <em class="ma-guide-now" id="maGuideFlowNow"></em>
+    </div>
+    <div class="ma-guide-card" data-maguide="params">
+      <b><span>3</span>运行参数</b>
+      <p><strong>最大轮次</strong>仅用于串行接力；<strong>单步超时</strong>控制单次站点等待。开启「开始时各站开启新对话」可切断站点侧旧上下文。开启本机工具后，只读工具自动执行；写入或非只读执行需在时间线内批准，可用「每轮工具步数」限制调用次数。</p>
+    </div>
+    <div class="ma-guide-card" data-maguide="run">
+      <b><span>4</span>运行与查看</b>
+      <p>在底部输入联合任务目标，按 <b>Ctrl+Enter</b> 或点击输入框右侧运行按钮；运行中停止按钮同样位于输入框右侧。时间线顶部的「执行路径」显示阶段进度、采集路径与截断告警，并支持定位任务卡或跳转到来源站点对话。</p>
+    </div>
+    <div class="tuner-actions">
+      <button type="button" class="btn ghost small" id="maHelpFill">填入示例目标</button>
+      <span class="flex-sp"></span>
+      <button type="button" class="btn primary small" id="maHelpOk">知道了</button>
     </div>
   </div>
 </div>

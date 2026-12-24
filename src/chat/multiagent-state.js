@@ -40,7 +40,7 @@
       taskId: 'task-' + run.taskSeq, i: o.i || 0, pid: o.pid || '', name: o.name || '',
       hue: o.hue || '', role: o.role || '', kind: o.kind || 'turn', final: !!o.final, status: 'streaming',
       text: '', ts: now(), ms: 0, source: '', finishSignal: '', complete: true, cutKind: '',
-      handoff: '', artifacts: [], artifactRefs: [], steps: [], hints: {}, envelope: null
+      repairKind: '', repairAdded: 0, handoff: '', artifacts: [], artifactRefs: [], steps: [], hints: {}, envelope: null
     };
     run.tasks.push(task);
     appendEvent(run, 'task.start', {
@@ -78,6 +78,8 @@
     task.finishSignal = r.finishSignal || '';
     task.complete = r.complete !== false;
     task.cutKind = r.cutKind || '';
+    task.repairKind = r.repairKind || '';
+    task.repairAdded = Number(r.repairAdded) || 0;
     task.handoff = r.handoff || '';
     task.hints = r.hints || {};
     task.steps = Array.isArray(r.steps) ? r.steps.slice() : (task.steps || []);

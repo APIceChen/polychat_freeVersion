@@ -52,6 +52,17 @@ class HxOrchestrator {
         hints: parsed.hints || {},
         envelope: envelope || null
       }));
+      if (out.repairKind && this.model && typeof this.model.appendEvent === 'function') {
+        this.model.appendEvent(this.runState, 'task.repaired', {
+          taskId: task.taskId, pid, repairKind: out.repairKind, repairAdded: Number(out.repairAdded) || 0
+        });
+      }
+      if ((out.complete === false || out.cutKind) && this.model && typeof this.model.appendEvent === 'function') {
+        this.model.appendEvent(this.runState, 'task.incomplete', {
+          taskId: task.taskId, pid, source: out.source || 'dom', finishSignal: out.finishSignal || '',
+          complete: out.complete !== false, cutKind: out.cutKind || ''
+        });
+      }
       this.hook('paint');
       return { task, result: out, parsed, envelope };
     } catch (e) {

@@ -181,7 +181,7 @@ function isSvgDumpText(text) {
   return !!hits && hits.length >= 2;
 }
 // 各站共用：隐藏的「查看代码」、编译后的 SVG/CSS、页面上很小的头像/图标。内容图（渲染尺寸大）保留。
-function slimReplyClone(live) {
+function slimReplyClone(live, cfg) {
   const root = replyRoot(live);
   const marked = [];
   try {
@@ -195,6 +195,8 @@ function slimReplyClone(live) {
     });
     const clone = root.cloneNode(true);
     clone.querySelectorAll('[hidden]').forEach((el) => el.remove());
+    const thinkSels = ((cfg && cfg.thinking) || []).join(',');
+    if (thinkSels) { try { clone.querySelectorAll(thinkSels).forEach((el) => el.remove()); } catch (_) {} }
     Array.from(clone.querySelectorAll('[style]')).forEach((el) => {
       if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(el.getAttribute('style') || '')) el.remove();
     });
@@ -222,11 +224,12 @@ function guestPoll(cfg) {
   };
   // 思考占位词（整行）
   const THINK_PLACEHOLDER = /^(正在思考|思考中|深度思考中|正在深度思考|正在搜索|搜索中|正在阅读|阅读中|正在执行|执行中|Thinking|Reasoning|Searching|Executing)(…|\.{3})?$/;
-  // 搜索/阅读进度行：「搜索 30 个网页」「阅读 12 个网页」等，均非正文
+  // 搜索/阅读进度行：「搜索 30 个网页」「阅读 12 个网页」「已完成分析，参考了 10 篇资料」等，均非正文
   const PROGRESS_LINE = /^(搜索|阅读|浏览|查阅|参考|已搜索|已阅读)\s*\d*\s*个?(网页|页面|篇|结果|来源)?\s*(…|\.{3})?$/;
+  const ANALYSIS_LINE = /^(?:已完成分析|分析完成|已完成思考|思考完成|已完成检索|检索完成)(?:[，,、\s]*(?:参考|阅读|搜索)了?\s*\d+\s*(?:篇|个)?(?:资料|网页|页面|来源))?[。.]?$/;
   // 纯数字可能是正常答案（「4」）。只有同一行还含思考/进度词时才按占位处理。
   const isPlaceLine = (s) => {
-    if (THINK_PLACEHOLDER.test(s) || PROGRESS_LINE.test(s) || /^搜索确认/.test(s)) return true;
+    if (THINK_PLACEHOLDER.test(s) || PROGRESS_LINE.test(s) || ANALYSIS_LINE.test(s) || /^搜索确认/.test(s)) return true;
     const ws = s.split(/\s+/);
     return ws.length > 1 &&
       ws.some((w) => THINK_PLACEHOLDER.test(w) || PROGRESS_LINE.test(w)) &&
@@ -238,7 +241,12 @@ function guestPoll(cfg) {
   const RESP_CHROME = /(__code|__hd|__inner|__lang|__option|__expand|__table|__actions|__toolbar|__footer|__header|actions-sticky)/;
   let nodes = [];
   try { nodes = Array.from(document.querySelectorAll(cfg.response.join(','))).filter((n) => !RESP_CHROME.test(String(n.className))); } catch (_) {}
-  const last = nodes[nodes.length - 1];
+  const thinkSels = (cfg.thinking || []).join(',');
+  const allRespNodes = nodes.slice();
+  if (thinkSels) { try { const clean = nodes.filter((n) => !n.closest(thinkSels)); if (clean.length) nodes = clean; } catch (_) {} }
+  // 同一回复常同时命中外层气泡与内层正文：优先保留最末的叶子节点，避免外层把思考/工具栏拼进正文
+  nodes = nodes.filter((n, i) => !nodes.some((o, j) => j !== i && n.contains(o)));
+  const last = nodes[nodes.length - 1] || allRespNodes[allRespNodes.length - 1];
   const stopEl = q(cfg.stop);
   const stopVisible = !!(stopEl && stopEl.getClientRects().length > 0);
   const sendEl = q(cfg.send);
@@ -278,15 +286,15 @@ function guestPoll(cfg) {
     }
   }
   // 规范化文本：去掉零宽字符与流式光标块，避免「光标闪烁」导致永远判定为仍在生成
-  const view = last ? slimReplyClone(last) : null;
+  const view = last ? slimReplyClone(last, cfg) : null;
   const rawText = view ? (view.innerText || '') : '';
   const text0 = rawText
     .replace(/[​-‍﻿]/g, '')
+    .replace(/^(?:已思考(?:（用时[^）]*）|\([^)]*\))?|思考已完成|已完成思考|已完成分析(?:[，,、\s]*参考了?\s*\d+\s*(?:篇|个)?(?:资料|网页|页面|来源))?)\s*\n?/, '')
     .replace(/[▀-▟█▌▍▎▏\s]+$/, '')
     .trim();
   // Kimi 等站点思考/搜索阶段只渲染进度占位：末条节点含思考容器且尚无「有正文的」markdown → 无内容、仍在生成。
   // 空 markdown 骨架不算正文：搜索阶段站点会先挂空容器，进度词仍留在思考子树里（旧逻辑据此误收尾）。
-  const thinkSels = (cfg.thinking || []).join(',');
   let thinkOnly = false;
   if (last && thinkSels) {
     try {

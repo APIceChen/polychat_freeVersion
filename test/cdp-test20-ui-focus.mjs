@@ -46,25 +46,25 @@ const hist0 = (() => { const ss = JSON.parse(S['pc.sessions'] || '[]'); const ac
 const joined0 = S['pc.joined'], focused0 = S['pc.focused'] ?? null, def0 = S['pc.defaultPrimary'] ?? null;
 console.log('snapshot: rounds=' + hist0 + ' keys=' + Object.keys(S).length);
 
-// ---------- A. 左侧会话轨：常驻所有视图 ----------
+// ---------- A. 左侧会话轨：聚合页面自有，切页不占位 ----------
 const a0 = await ev(`(()=>{const bar=document.querySelector('#sessionBar');const b=bar.getBoundingClientRect();return JSON.stringify({inSidebar:!!bar.closest('.sidebar'),w:b.width,h:b.height,chips:document.querySelectorAll('#sessChips .sess-chip').length,n:window.PolyChatDebug.getSessions().length,total:document.querySelector('#sessTotal').textContent})})()`);
 const A0 = JSON.parse(a0);
 check('会话轨位于左侧侧栏且可见', A0.inSidebar && A0.w > 100 && A0.h > 60, a0);
 check('会话轨渲染全部会话（当前卡片 + 其它会话 chips）', A0.chips + 1 === A0.n && /条会话/.test(A0.total), a0);
 await clickTab('agent');
-check('Agent 视图下会话轨仍可见（修复旧会话条只在聚合视图的陷阱）', await ev(`document.querySelector('#sessionBar').getBoundingClientRect().width>100`));
-check('Agent 视图下「会话关联」入口可直接真实点击', await ev(`document.querySelector('#sessBindBtn').getBoundingClientRect().width>0`));
+check('Agent 视图下聚合会话轨隐藏不占位', await ev(`document.querySelector('#sessionBar').getBoundingClientRect().width===0 && document.querySelector('.sidebar').getBoundingClientRect().width===0 && document.querySelector('#agentView .agent-rail').getBoundingClientRect().left<60`));
+check('Agent 视图下「会话关联」入口随聚合页隐藏', await ev(`document.querySelector('#sessBindBtn').getBoundingClientRect().width===0`));
 await shot('95-session-rail-agent');
-// 新建两条会话 → chip 全量渲染 + 真实点击切换
+// 新建两条会话 → chip 全量渲染 + 真实点击切换（聚合页自有侧栏）
 const sidA = await ev(`window.PolyChatDebug.getActiveSession()`);
 const sidB = await ev(`window.PolyChatDebug.newSessionAgg('UI20-乙').id`); await sleep(500);
 const sidC = await ev(`window.PolyChatDebug.newSessionAgg('UI20-丙').id`); await sleep(500);
+await clickTab('aggregate');
 check('其它会话 chip 数 = 会话数 - 1（当前会话只出现一次）', await ev(`document.querySelectorAll('#sessChips .sess-chip').length===window.PolyChatDebug.getSessions().length-1`));
-check('真实点击 chip 切回原会话（Agent 视图下直接可用）', await realClick(`#sessChips .sess-chip[data-sess="${sidA}"]`));
+check('聚合视图下真实点击 chip 切回原会话', await realClick(`#sessChips .sess-chip[data-sess="${sidA}"]`));
 await sleep(800);
 check('切换后当前会话名更新', await ev(`window.PolyChatDebug.getActiveSession()===${JSON.stringify(sidA)} && document.querySelector('#sessCurName').textContent===window.PolyChatDebug.getSessions().find(s=>s.id===${JSON.stringify(sidA)}).name`));
 check('chip 带轮数与关联徽标结构', await ev(`!!document.querySelector('#sessChips .sess-chip .sess-chip-name') && !!document.querySelector('#sessChips .sess-chip .sess-chip-meta')`));
-await clickTab('aggregate');
 check('聚合视图下会话轨同样可见', await ev(`document.querySelector('#sessionBar').getBoundingClientRect().width>100`));
 await shot('96-session-rail-aggregate');
 

@@ -142,7 +142,7 @@ async function snapshotRun(cfg, meta) {
   return JSON.parse(await ev(`(()=>{const s=window.PolyChatDebug.getMultiState();return JSON.stringify({
     status:s.status,error:s.error||'',goal:s.goal||'',flow:s.flow,parallel:!!s.parallel,tools:!!s.tools,
     orchestrator:s.orchestrator||'',elected:s.elected||'',stopReason:s.stopReason||'',agents:s.agents||[],
-    tasks:(s.turns||[]).map(t=>({taskId:t.taskId,pid:t.pid,name:t.name,kind:t.kind,role:t.role,status:t.status,final:!!t.final,ts:t.ts,ms:t.ms,source:t.source||'',complete:t.complete,text:(t.text||'').slice(0,1800),handoff:(t.handoff||'').slice(0,400),artifacts:t.artifacts||[],steps:(t.steps||[]).filter(x=>x&&x.tool).map(x=>({tool:x.tool,perm:x.perm||'',ok:!!(x.obs&&x.obs.ok)}))})),
+    tasks:(s.turns||[]).map(t=>({taskId:t.taskId,pid:t.pid,name:t.name,kind:t.kind,role:t.role,status:t.status,final:!!t.final,ts:t.ts,ms:t.ms,source:t.source||'',complete:t.complete,cutKind:t.cutKind||'',repairKind:t.repairKind||'',repairAdded:t.repairAdded||0,text:(t.text||'').slice(0,1800),handoff:(t.handoff||'').slice(0,400),artifacts:t.artifacts||[],steps:(t.steps||[]).filter(x=>x&&x.tool).map(x=>({tool:x.tool,perm:x.perm||'',ok:!!(x.obs&&x.obs.ok)}))})),
     events:(s.run&&s.run.events||[]).map(e=>({seq:e.seq,type:e.type,data:e.data||{}})),
     run:s.run?{id:s.run.id,status:s.run.status,stopReason:s.run.stopReason||'',artifacts:(s.run.artifacts||[]).length}:null,
     stateText:(document.querySelector('#maStateText')||{}).textContent||'',
@@ -259,6 +259,11 @@ try {
       }
       await shot('129-live78-case' + n);
       console.log('[' + cfg.name + '] status=' + r.status + ' stop=' + r.stopReason + ' tasks=' + r.tasks.length + ' elapsed=' + (wr.elapsed / 1000).toFixed(1) + 's');
+      const capSse = r.tasks.filter((t) => t.source === 'sse').length;
+      const capDom = r.tasks.filter((t) => t.source === 'dom').length;
+      const capInc = r.tasks.filter((t) => t.cutKind || t.complete === false).length;
+      const capFix = r.tasks.filter((t) => t.repairKind).length;
+      console.log('  [capture] SSE ' + capSse + ' · DOM ' + capDom + ' · 不完整 ' + capInc + ' · 已续写 ' + capFix + ' · task.repaired 事件 ' + eventTypes(r, 'task.repaired').length);
       r.tasks.forEach((t, i) => console.log('  ' + (i + 1) + '. ' + t.pid + ' · ' + t.kind + ' · ' + t.role + ' · ' + (t.text || '').replace(/\s+/g, ' ').slice(0, 100)));
     } catch (e) {
       console.log('ERROR | ' + cfg.name + ' | ' + (e && e.stack || e));
